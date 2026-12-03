@@ -1,6 +1,6 @@
 import {
   AppWrap, actionToggleWrapCore, actionToggleArrowBindingCore, actionToggleLinearEditorCore, actionFinalizeCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
-  actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
+  actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
@@ -134,14 +134,13 @@ export function createNativeActionRuntime(options: Options) {
   // document transaction is retained across a file picker or clipboard read.
   for (const metadata of [
     actionCopyMetadata, actionCutMetadata, actionPasteMetadata,
-    actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
+    actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
     actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata,
   ]) {
     manager.registerAction({
       ...metadata,
       // Native browser cut/paste events already supply the data transfer.
       keyTest: metadata.name === "cut" ? undefined :
-        metadata.name === "saveFileToDisk" ? (event) => (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" :
         ("keyTest" in metadata ? metadata.keyTest : undefined),
       perform: (_elements, _state, value) => { options.hostCommand(metadata.name, value); return false; },
     });
@@ -174,7 +173,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "toggleLinearEditor", "increaseFontSize", "decreaseFontSize",
-    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints",
+    "saveToActiveFile", "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints",
   ]);
   return {
     resetWrap() { wrap.reset(); },
