@@ -71,7 +71,7 @@ export function finalizeLinearDraft(
 export const canEditLinearPoints = canEditNativeLinearPoints;
 
 /** Production editor uses graph-aware eligibility; legacy independent helpers remain compatible. */
-export const canEditLinearInDocument = (scene: Pick<SceneFile, "elements">, element: ExcalidrawElement): element is ExcalidrawLinearElement => canEditCoreLinearGraph(scene.elements, element);
+export const canEditLinearInDocument = <T extends ExcalidrawElement>(scene: Pick<SceneFile, "elements">, element: T): element is T & ExcalidrawLinearElement => canEditCoreLinearGraph(scene.elements, element);
 
 export function linearPointLocations(
   element: ExcalidrawElement,
