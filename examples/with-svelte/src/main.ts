@@ -13,8 +13,10 @@ if (!target) {
 }
 
 async function start() {
-  const russian = languages.find((lang) => lang.code === "ru-RU");
-  if (russian) await setLanguage(russian);
+  let preferred = "ru-RU";
+  try { preferred = localStorage.getItem("excalidraw-svelte-language") || preferred; } catch { /* optional preference */ }
+  const language = languages.find((lang) => lang.code === preferred) ?? languages.find((lang) => lang.code === "ru-RU");
+  if (language) await setLanguage(language);
   mount(App, { target: target! });
 }
 
