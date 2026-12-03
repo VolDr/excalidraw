@@ -18,6 +18,7 @@ export function canEditCoreLinearGraph<T extends ExcalidrawElement>(
       ![element.x, element.y, element.width, element.height, element.angle].every(Number.isFinite) ||
       element.width < 0 || element.height < 0 ||
       !element.points.every(p => p.length === 2 && p.every(Number.isFinite))) return false;
+  if (element.type === "arrow" && "fixedSegments" in element && element.fixedSegments != null) return false;
   if (element.type === "line" && element.polygon) {
     const first = element.points[0], last = element.points.at(-1)!;
     if (element.points.length < 4 || first[0] !== last[0] || first[1] !== last[1]) return false;
@@ -70,11 +71,13 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
   const element = scene.getNonDeletedElement(id);
   if (!element || !canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element)) return false;
   const map = scene.getNonDeletedElementsMap();
-  if (Math.abs(element.points[0][0]) > 1e-8 || Math.abs(element.points[0][1]) > 1e-8) {
-    scene.mutateElement(element, LinearElementEditor.getNormalizeElementPointsAndCoords(element));
-  }
   const before = LinearElementEditor.getPointsGlobalCoordinates(element, map);
   if (!before.every(p => p.every(Number.isFinite))) return false;
+  if (Math.abs(element.points[0][0]) > 1e-8 || Math.abs(element.points[0][1]) > 1e-8) {
+    scene.mutateElement(element, LinearElementEditor.getNormalizeElementPointsAndCoords(element));
+    const normalized = LinearElementEditor.getPointsGlobalCoordinates(element, map);
+    if (normalized.length !== before.length || normalized.some((p,i) => !p.every(Number.isFinite) || Math.hypot(p[0]-before[i][0],p[1]-before[i][1]) > 0.01)) return false;
+  }
   const start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
   let expected: readonly GlobalPoint[] = before;
   if (edit.kind === "endpoint") {
