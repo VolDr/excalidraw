@@ -12,7 +12,7 @@
   import { ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -47,11 +47,6 @@
     pickNativeComplexElbowEndpoint,
     reconnectNativeComplexElbowEndpoint,
   } from "./native/complexElbowEndpoints";
-  import {
-    editNativeComplexElbowLabel,
-    nativeComplexElbowLabel,
-    nativeComplexElbowLabelLayout,
-  } from "./native/complexElbowLabel";
   import { missingNativeImportedBindings, repairNativeImportedBindings } from "./native/importedBindings";
   import {
     missingNativeImportedOrbitBindings,
@@ -60,16 +55,10 @@
   import { canMoveNativeLayer, type NativeLayerMove } from "./native/zOrder";
   import { type NativeViewportFit } from "./native/viewport";
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
-  import { editNativeStickyLabel, nativeStickyLabel } from "./native/stickyNotes";
+  import { editNativeCaption, nativeCaptionTarget } from "./native/stickyNotes";
   import { nativeStyleTarget, nativeStyleTargets, type NativeStyleChange } from "./native/styles";
   import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
-  import { nativeCompositeCaptionTarget, updateNativeCompositeCaption } from "./native/complexCaptions";
-  import {
-    nativeBoundLabelLayout,
-    nativeEditableLabel,
-    updateNativeBoxLabel,
-  } from "./native/boundText";
   import {
     addNativeImage,
     NativeImageCache,
@@ -912,6 +901,13 @@
   let textEditor = $state<{
     id: string | null;
     boxId: string | null;
+    epoch: number;
+    interaction: number;
+    sourceVersion: number | null;
+    sourceNonce: number | null;
+    ownerVersion: number | null;
+    ownerNonce: number | null;
+    angle: number;
     at: Point;
     value: string;
     width: number | null;
@@ -1134,12 +1130,15 @@
       if (name === "toggleShortcuts") return true;
       if (name === "changeBucketFillBackgroundColor") return state.activeTool.type === "bucketfill" && !ids.length;
       if (name === "copyElementLink") return !linear?.isEditing && !!getLinkIdAndTypeFromSelection(roots, state);
-      if (name === "toggleLinearEditor") return roots.length === 1 && canEditLinearPoints(roots[0]) && !linear?.isEditing;
+      if (name === "toggleLinearEditor") return roots.length === 1 && ids.length === 1 && canEditLinearPoints(roots[0]) && !linear?.isEditing;
       if (name === "finalize") return !!linear?.isEditing && roots.length === 1 && canEditLinearPoints(roots[0]);
       if (linear?.isEditing && (name === "duplicateSelection" || name === "deleteSelectedElements")) {
         const el = roots[0]; const points = linear.selectedPointsIndices;
-        return roots.length === 1 && el && canEditLinearPoints(el) && !!points?.length && points.every(i => i >= 0 && i < el.points.length) &&
-          (name === "duplicateSelection" ? el.points.length + points.length <= 128 : points.length === el.points.length || el.points.length - points.length >= 2);
+        if (roots.length !== 1 || !el || !canEditLinearPoints(el) || !points?.length || !points.every(i => Number.isInteger(i) && i >= 0 && i < el.points.length)) return false;
+        const polygon = el.type === "line" && el.polygon;
+        if (name === "duplicateSelection") return el.points.length + points.length <= 128 && (!polygon || !points.includes(el.points.length - 1));
+        return points.length === el.points.length || (el.points.length - points.length >= (polygon ? 4 : 2) &&
+          (!polygon || !points.includes(0) && !points.includes(el.points.length - 1)));
       }
       if (linear?.isEditing && !["deselect", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport", "commandPalette"].includes(name)) return false;
       if (name === "deselect") return true;
@@ -1162,8 +1161,8 @@
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
       if (name === "bindText") return !state.editingGroupId && roots.length === 2 && roots.every(el => !el.locked && !el.groupIds.length && !el.frameId && !el.boundElements?.length) &&
-        roots.some(el => el.type === "text" && !el.containerId) && roots.some(el => ["rectangle","diamond","ellipse","stickynote"].includes(el.type));
-      if (name === "unbindText") return roots.length === 1 && !!(roots[0].type === "stickynote" ? nativeStickyLabel(document, roots[0]) : nativeEditableLabel(document, roots[0])) && !roots[0].locked && !roots[0].groupIds.length && !roots[0].frameId;
+        roots.some(el => el.type === "text" && !el.containerId) && roots.some(isValidTextContainer);
+      if (name === "unbindText") return roots.length === 1 && !!nativeCaptionTarget(document, roots[0]);
       if (name === "wrapTextInContainer") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "text" && !el.containerId);
       if (name === "autoResize") return roots.length === 1 && roots[0].type === "text" && !roots[0].autoResize && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
       if (name === "togglePolygon") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "line");
@@ -1656,32 +1655,32 @@
           existing.containerId !== boxId) ||
         existing.locked ||
         existing.isDeleted ||
-        existing.angle !== 0)
+        (!boxId && existing.angle !== 0))
     ) {
       return;
     }
     if (textEditor) {
       finishText();
     }
+    const owner = boxId ? editorSession.document.elements.find(el => el.id === boxId && !el.isDeleted) : null;
+    if (boxId && (!owner || nativeCaptionTarget(editorSession.document, owner) === undefined)) return;
     textEditor = {
       id: existing?.id ?? null,
       boxId,
+      epoch: documentEpoch,
+      interaction: interactionEpoch,
+      sourceVersion: existing?.version ?? null,
+      sourceNonce: existing?.versionNonce ?? null,
+      ownerVersion: owner?.version ?? null,
+      ownerNonce: owner?.versionNonce ?? null,
+      angle: existing?.angle ?? (owner?.type === "arrow" ? 0 : owner?.angle ?? 0),
       at: boxId ? at : existing ? { x: existing.x, y: existing.y } : at,
       value:
         existing?.type === "text"
           ? (existing.originalText ?? existing.text)
           : "",
-      width: boxId
-        ? scene.elements.find((item) => item.id === boxId)?.type === "arrow"
-          ? Math.max(80, existing?.width ?? 180)
-          : Math.max(
-              40,
-              (scene.elements.find((item) => item.id === boxId)?.width ?? 220) -
-                24,
-            )
-        : existing?.type === "text" && !existing.autoResize
-          ? existing.width
-          : null,
+      width: owner ? Math.max(40, getBoundTextMaxWidth(owner, existing?.type === "text" ? existing : null))
+        : existing?.type === "text" && !existing.autoResize ? existing.width : null,
       fontSize: existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize,
       fontFamily: existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily,
       lineHeight: existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily),
@@ -1699,21 +1698,15 @@
     }
     textEditor = null;
     const value = editor.value.trimEnd();
+    if (editor.epoch !== documentEpoch || editor.interaction !== interactionEpoch || appState.viewModeEnabled) return;
+    const source = editor.id ? durableScene.elements.find(el => el.id === editor.id && !el.isDeleted && !el.locked) : null;
+    if (editor.id && (!source || source.version !== editor.sourceVersion || source.versionNonce !== editor.sourceNonce)) return;
     if (editor.boxId) {
-      const container = scene.elements.find((item) => item.id === editor.boxId);
-      const next = container?.type === "arrow"
-        ? editNativeComplexElbowLabel(scene, editor.boxId, value, editorSession)
-        : container?.type === "stickynote"
-          ? editNativeStickyLabel(scene, editor.boxId, value, coreController.getAppState())
-          : nativeCompositeCaptionTarget(scene, editor.boxId)
-          ? updateNativeCompositeCaption(scene, editor.boxId, value, editorSession)
-          : updateNativeBoxLabel(scene, editor.boxId, value);
-      if (next !== scene) {
-        commit(scene, next);
-      }
-      // Keep the whole native group selected after editing an internal label.
-      setSelectedIds(container?.type === "arrow" || container?.type === "stickynote"
-        ? coreController.getSelectionUnit(editor.boxId) : selectionUnit(next, editor.boxId));
+      const owner = durableScene.elements.find(el => el.id === editor.boxId && !el.isDeleted && !el.locked);
+      if (!owner || owner.version !== editor.ownerVersion || owner.versionNonce !== editor.ownerNonce) return;
+      const next = editNativeCaption(durableScene, editor.boxId, value, coreController.getAppState());
+      if (next !== durableScene) commit(durableScene, next);
+      setSelectedIds(coreController.getSelectionUnit(editor.boxId));
     } else if (!value.trim()) {
       if (editor.id) {
         commit(scene, deleteById(scene, editor.id));
@@ -1751,6 +1744,17 @@
     event.stopPropagation();
   }
 
+  async function beginCaption(owner: ExcalidrawElement) {
+    const label = nativeCaptionTarget(durableScene, owner);
+    if (label === undefined) return;
+    const map = new Map(durableScene.elements.filter(isNonDeletedElement).map(el => [el.id, el])) as ElementsMap;
+    const positioned = label ? getTextElementWithAccuratePosition(label, map) : null;
+    const width = Math.max(40, getBoundTextMaxWidth(owner, label));
+    const at = positioned ? { x: positioned.x, y: positioned.y }
+      : { x: owner.x + (owner.width - width) / 2, y: owner.y + owner.height / 2 - appState.currentItemFontSize / 2 };
+    await beginText(at, label ?? undefined, owner.id);
+  }
+
   function doubleClick(event: MouseEvent) {
     if (multiDraft) { event.preventDefault(); finishMultiDraft(); return; }
     if (performance.now() - multiFinishedAt < 400) return;
@@ -1765,10 +1769,7 @@
       const hit = event.altKey ? null : pickElement(scene.elements, at, 8 / zoom);
       if (!hit) void beginText(at);
       else if (hit.type === "text" && !hit.containerId && !hit.locked && hit.angle === 0) void beginText({ x: hit.x, y: hit.y }, hit);
-      else if (!hit.locked && hit.angle === 0) {
-        const label = hit.type === "stickynote" ? nativeStickyLabel(scene, hit) : nativeEditableLabel(scene, hit);
-        if (label !== undefined) void beginText(label ? { x: label.x, y: label.y } : at, label ?? undefined, hit.id);
-      }
+      else if (!hit.locked) void beginCaption(hit);
       return;
     }
     if (tool !== "selection") return;
@@ -1809,47 +1810,11 @@
       actions.execute("toggleLinearEditor");
       return;
     }
-    if (hit.type === "arrow") {
-      const label = nativeComplexElbowLabel(scene, hit.id);
-      const layout = nativeComplexElbowLabelLayout(scene, hit.id);
-      if (label && layout) {
-        void beginText({ x: layout.x, y: layout.y }, label, hit.id);
-        return;
-      }
-    }
-    if (
-      hit.type === "text" &&
-      hit.containerId === null &&
-      !hit.locked &&
-      hit.angle === 0
-    ) {
+    if (hit.type === "text" && hit.containerId === null && !hit.locked && hit.angle === 0) {
       void beginText({ x: hit.x, y: hit.y }, hit);
       return;
     }
-    if (hit.type === "stickynote" && hit.angle === 0) {
-      const label = nativeStickyLabel(scene, hit);
-      if (label !== undefined) void beginText(label ? { x: label.x, y: label.y } : { x: hit.x + 16, y: hit.y + 16 }, label ?? undefined, hit.id);
-      return;
-    }
-    if (
-      (hit.type === "rectangle" ||
-        hit.type === "ellipse" ||
-        hit.type === "diamond") &&
-      hit.angle === 0
-    ) {
-      const label = nativeEditableLabel(scene, hit);
-      const composite = nativeCompositeCaptionTarget(scene, hit.id);
-      if (label !== undefined || composite) {
-        const chosen = label ?? composite;
-        const position = chosen ? nativeBoundLabelLayout(scene, chosen) : null;
-        const at = position
-          ? { x: position.x, y: position.y }
-          : chosen
-            ? { x: chosen.x, y: chosen.y }
-            : { x: hit.x + 12, y: hit.y + 12 };
-        void beginText(at, chosen ?? undefined, hit.id);
-      }
-    }
+    void beginCaption(hit);
   }
 
   function getPoint(event: Pick<PointerEvent, "clientX" | "clientY">): Point {
@@ -2469,16 +2434,12 @@
     let draft: ExcalidrawElement | null = null;
 
     if (action === "move") {
-      const group = !event.shiftKey
-        ? transformableGroup(scene, selectedIds)
-        : null;
-      const groupBounds = !event.shiftKey
-        ? group?.bounds ?? coreTransformBounds(selectedIds)
-        : null;
+      const group = transformableGroup(scene, selectedIds);
+      const groupBounds = group?.bounds ?? coreTransformBounds(selectedIds);
       const groupHandle = groupBounds
         ? pickGroupHandle(groupBounds, start, 9 / zoom)
         : null;
-      const frameHandle = !event.shiftKey && selectedId
+      const frameHandle = selectedId
         ? pickNativeFrameHandle(scene, selectedId, start, zoom, 9 / zoom)
         : null;
       const selected = scene.elements.find((element) => element.id === selectedId);
@@ -2492,7 +2453,7 @@
       const elbowSegment = !event.shiftKey && selected && !endpoint
         ? pickNativeComplexElbowSegment(scene, selected.id, start, 9 / zoom)
         : null;
-      handle = !event.shiftKey && selected
+      handle = selected
         ? pickCoreAvailableHandle(selected, scene, start, zoom, 9 / zoom)
         : null;
       if (frameHandle && selectedId) {
@@ -3464,7 +3425,7 @@
       {#if selectedIds.length === 2}
         <button onclick={() => actions.execute("bindText")}>{t("labels.bindText")}</button>
       {/if}
-      {#if selectedId && scene.elements.some(el => el.id === selectedId && !!(el.type === "stickynote" ? nativeStickyLabel(scene, el) : nativeEditableLabel(scene, el)))}
+      {#if selectedId && scene.elements.some(el => el.id === selectedId && !!nativeCaptionTarget(scene, el))}
         <button onclick={() => actions.execute("unbindText")}>{t("labels.unbindText")}</button>
       {/if}
       {#if styleTargets.length && styleTargets.every(el => el.type === "text")}
@@ -3927,6 +3888,8 @@
         style:font-family={getFontFamilyString({ fontFamily: textEditor.fontFamily })}
         style:line-height={String(textEditor.lineHeight)}
         style:text-align={textEditor.textAlign}
+        style:transform={`rotate(${textEditor.angle}rad)`}
+        style:transform-origin="center"
         style:width={textEditor.width === null ? undefined : (Math.max(180, textEditor.width * zoom + 8) + "px")}
         onpointerdown={(event) => event.stopPropagation()}
         onkeydown={textKeyDown}
