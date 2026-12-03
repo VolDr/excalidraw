@@ -5,6 +5,7 @@ import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { editableNativeGroupSelection } from "./groupEditing";
 import { canEditIndependently, editableSelection } from "./groups";
 import { isNativeShape } from "./scene";
+import { nativeStickyLabel } from "./stickyNotes";
 
 import type { SceneFile } from "./scene";
 
@@ -29,6 +30,8 @@ export function nativeStyleTarget(
   }
   const element = scene.elements.find((candidate) => candidate.id === id);
   if (!element || !isNativeShape(element) || element.type === "frame") return null;
+  if (element.type === "stickynote" && !editingGroupId && !element.groupIds.length && !element.frameId &&
+      !element.boundElements?.some(ref => ref.type !== "text") && nativeStickyLabel(scene, element) !== undefined) return element;
   if (editingGroupId) {
     if (
       editableNativeGroupSelection(scene, [id], editingGroupId).length !== 1 ||
