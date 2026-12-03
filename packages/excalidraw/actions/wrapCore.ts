@@ -122,7 +122,7 @@ export class AppWrap {
     if (!this.unwrapped) return;
     const byId = new Map(elements.map(el => [el.id, el]));
     if (this.unwrapped.containers.some(entry =>
-      !entry.remoteDependencies || entry.remoteDependencies.some(dep => {
+      !entry.remoteDependencies || entry.remoteDependencies.length !== new Set([entry.textId, ...entry.arrows.map(arrow => arrow.id)]).size || entry.remoteDependencies.some(dep => {
         const current = byId.get(dep.id);
         return !current || current.version !== dep.version || current.versionNonce !== dep.versionNonce;
       })
