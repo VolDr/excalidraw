@@ -338,22 +338,26 @@
   // Replace the undo stack after an explicit file import or editor reset.
   $effect(() => {
     documentEpoch;
-    // Track only file imports, not every parent scene/gesture update.
-    editorSession.reset(untrack(() => scene));
-    lastPastedText = null;
-    pasteNumber = 0;
-    setSelectedIds([]);
-    setEditingGroupId(null);
-    marquee = null;
-    lassoPoints = [];
-    laserOutline = [];
-    laserStroke = null;
-    if (laserClearTimer !== null) {
-      clearTimeout(laserClearTimer);
-      laserClearTimer = null;
-    }
-    undoAvailable = false;
-    redoAvailable = false;
+    // Only the epoch may invalidate this effect. Controller notifications
+    // and selection changes must never reset document history.
+    untrack(() => {
+      editorSession.reset(scene);
+      lastPastedText = null;
+      pasteNumber = 0;
+      gesture = null;
+      preview = null;
+      textEditor = null;
+      marquee = null;
+      lassoPoints = [];
+      laserOutline = [];
+      laserStroke = null;
+      if (laserClearTimer !== null) {
+        clearTimeout(laserClearTimer);
+        laserClearTimer = null;
+      }
+      undoAvailable = false;
+      redoAvailable = false;
+    });
   });
 
   function refreshHistory() {
@@ -503,7 +507,7 @@
     const next = cropNativeImageCenter(scene, selectedId, {
       width: raster.naturalWidth,
       height: raster.naturalHeight,
-    });
+    }, editorSession);
     if (next !== scene) {
       commit(scene, next);
     }
@@ -513,7 +517,7 @@
     if (!selectedRaster || !selectedId || gesture || textEditor) {
       return;
     }
-    const next = resetNativeImageCrop(scene, selectedId);
+    const next = resetNativeImageCrop(scene, selectedId, editorSession);
     if (next !== scene) {
       commit(scene, next);
     }
@@ -652,9 +656,9 @@
     if (editor.boxId) {
       const container = scene.elements.find((item) => item.id === editor.boxId);
       const next = container?.type === "arrow"
-        ? editNativeComplexElbowLabel(scene, editor.boxId, value)
+        ? editNativeComplexElbowLabel(scene, editor.boxId, value, editorSession)
         : nativeCompositeCaptionTarget(scene, editor.boxId)
-          ? updateNativeCompositeCaption(scene, editor.boxId, value)
+          ? updateNativeCompositeCaption(scene, editor.boxId, value, editorSession)
           : updateNativeBoxLabel(scene, editor.boxId, value);
       if (next !== scene) {
         commit(scene, next);
