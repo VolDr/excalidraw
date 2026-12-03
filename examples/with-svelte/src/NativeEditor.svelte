@@ -280,9 +280,13 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file) {
-      return;
-    }
+    if (file) await insertRasterFile(file);
+  }
+
+  let editorAlive = true;
+  async function insertRasterFile(file: File, at?: Point) {
+    if (gesture || textEditor) return;
+    const epoch = documentEpoch;
     imageError = "";
     if (!NATIVE_IMAGE_TYPES.some((type) => type === file.type) ||
         file.size > 12 * 1024 * 1024) {
@@ -302,7 +306,8 @@
         image.onerror = () => reject(new Error("Не удалось открыть изображение."));
         image.src = dataURL;
       });
-      const center = {
+      if (!editorAlive || epoch !== documentEpoch || gesture || textEditor) return;
+      const center = at ?? {
         x: (viewSize.x / 2 - pan.x) / zoom,
         y: (viewSize.y / 2 - pan.y) / zoom,
       };
@@ -419,7 +424,15 @@
     if (gesture || textEditor || !event.clipboardData) {
       return;
     }
-    const encoded = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json") || event.clipboardData.getData("text/plain");
+    const files = Array.from(event.clipboardData.files);
+    const raster = files.find((file) => NATIVE_IMAGE_TYPES.some((type) => type === file.type));
+    if (raster) {
+      event.preventDefault();
+      void insertRasterFile(raster);
+      return;
+    }
+    const canonical = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json");
+    const encoded = canonical || event.clipboardData.getData("text/plain");
     const nextPasteNumber = encoded === lastPastedText ? pasteNumber + 1 : 1;
     const result = pasteNativeSelection(scene, encoded, nextPasteNumber * 24);
     if (result.ids.length) {
@@ -429,7 +442,43 @@
       commit(scene, result.scene);
       setSelectedIds(result.ids);
       setTool("selection");
+      return;
     }
+    // Never turn a rejected Excalidraw payload into text or silently paste
+    // part of it. Plain clipboard text uses the original text constructor.
+    if (!encoded.trim() || encoded.length > 100_000 || canonical) return;
+    try {
+      const parsed = JSON.parse(encoded);
+      if (typeof parsed?.type === "string" && parsed.type.startsWith("excalidraw")) return;
+    } catch { /* ordinary text */ }
+    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
+    const text = createText(center, encoded);
+    commit(scene, { ...scene, elements: [...scene.elements, text] });
+    setSelectedIds([text.id]);
+    setTool("selection");
+    event.preventDefault();
+  }
+
+  function dragOver(event: DragEvent) {
+    if (event.dataTransfer?.types.includes("Files")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+  }
+
+  function dropFile(event: DragEvent) {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    const file = Array.from(event.dataTransfer.files)
+      .find((item) => NATIVE_IMAGE_TYPES.some((type) => type === item.type));
+    if (!file) {
+      imageError = "Перетащите поддерживаемое растровое изображение.";
+      return;
+    }
+    const rect = viewport.getBoundingClientRect();
+    const at = { x: (event.clientX - rect.left - pan.x) / zoom,
+      y: (event.clientY - rect.top - pan.y) / zoom };
+    void insertRasterFile(file, at);
   }
 
   async function importLibrary(event: Event) {
@@ -1823,6 +1872,8 @@
       if (laserClearTimer !== null) clearTimeout(laserClearTimer);
       laserClearTimer = null;
       laserStroke = null;
+      editorAlive = false;
+      touchPoints.clear();
       unsubscribeCore();
       editorSession.destroy();
     };
@@ -2235,6 +2286,8 @@
     oncopy={copySelected}
     oncut={cutSelected}
     onpaste={pasteSelected}
+    ondragover={dragOver}
+    ondrop={dropFile}
   >
     <canvas bind:this={canvas}></canvas>
     {#if textEditor}
