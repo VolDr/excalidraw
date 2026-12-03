@@ -903,7 +903,7 @@ const renderBindingHighlightForBindableElement = (
   context.restore();
 };
 
-type ElementSelectionBorder = {
+export type ElementSelectionBorder = {
   angle: number;
   x1: number;
   y1: number;
@@ -917,7 +917,7 @@ type ElementSelectionBorder = {
   padding?: number;
 };
 
-const renderSelectionBorder = (
+export const renderSelectionBorder = (
   context: CanvasRenderingContext2D,
   appState: InteractiveCanvasAppState,
   elementProperties: ElementSelectionBorder,
