@@ -92,3 +92,5 @@ export { actionFinalizeCore, finalizePathGeometry } from "./actions/finalizeActi
 
 export { getNumericStatsFields, applyNumericStats } from "./components/Stats/statsCore";
 export type { NumericStatsField, NumericStatsProperty } from "./components/Stats/statsCore";
+
+export { TOOL_CONFIG, findToolByKey } from "./components/toolShortcuts";
