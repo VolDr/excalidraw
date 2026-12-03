@@ -90,7 +90,7 @@ export function applyNumericStats(
   state: AppState,
   property: NumericStatsProperty,
   change: number | { delta: number; step: boolean; finalize: boolean },
-): { elements: readonly ExcalidrawElement[]; gridStep?: number } {
+): { elements: readonly ExcalidrawElement[]; gridStep?: number; highlights?: AppState["elementsToHighlight"] } {
   const relative = typeof change !== "number";
   const value = Number((relative ? change.delta : change).toFixed(2));
   if (!Number.isFinite(value)) throw new Error("Invalid statistics value");
@@ -108,6 +108,7 @@ export function applyNumericStats(
     const originalElementsMap = new Map(scene.getNonDeletedElements().map(el => [el.id, structuredClone(el)])) as ElementsMap;
     const selected = roots(scene.getElementsIncludingDeleted(), state);
     const originalElements = selected.map(el => structuredClone(el));
+    let highlights: AppState["elementsToHighlight"] = null;
     const commonArgs = {
       // Each preview starts from the immutable gesture baseline, so even
       // incremental crop handlers receive the entire delta exactly once.
@@ -115,7 +116,9 @@ export function applyNumericStats(
       shouldKeepAspectRatio: false, shouldChangeByStepSize: relative && change.step, scene,
       nextValue: relative ? undefined : value, originalAppState: state, setInputValue: (_value: number) => {},
       app: { state, renderEnvironment: getRenderEnvironment() },
-      setAppState: (_patch: Partial<AppState>) => {},
+      setAppState: (patch: Partial<AppState>) => {
+        if (patch.elementsToHighlight !== undefined) highlights = patch.elementsToHighlight;
+      },
     };
     const single = selected.length === 1;
     switch (property) {
@@ -147,6 +150,6 @@ export function applyNumericStats(
         scene.replaceAllElements(replaceAllElementsInFrame(scene.getElementsIncludingDeleted(), children, latest));
       }
     }
-    return { elements: tx.adopt("stats", { elements: scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY }) };
+    return { elements: tx.adopt("stats", { elements: scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY }), highlights: relative && !change.finalize ? highlights : null };
   } finally { tx.destroy(); }
 }
