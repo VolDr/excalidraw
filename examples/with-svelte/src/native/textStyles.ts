@@ -1,5 +1,5 @@
-import { FONT_FAMILY, getLineHeight } from "@excalidraw/common";
-import { getTextAnchorRatios, redrawTextBoundingBox } from "@excalidraw/element";
+import { FONT_FAMILY } from "@excalidraw/common";
+import { CoreEditorSession, type CoreEditorTypographyChange } from "@excalidraw/element";
 
 import type {
   ExcalidrawTextElement,
@@ -8,7 +8,6 @@ import type {
 
 import { nativeEditableLabel } from "./boundText";
 import { isSafeBoundBox } from "./bindings";
-import { withNativeCoreScene } from "./coreAdapter";
 import { nativeStyleTarget } from "./styles";
 
 import type { SceneFile } from "./scene";
@@ -19,10 +18,7 @@ import type { SceneFile } from "./scene";
  * wrapping, font metrics and growing bound-text containers. Never implement
  * a second text layout pipeline or mutate imported source elements.
  */
-export type NativeTypographyChange =
-  | { key: "fontFamily"; value: FontFamilyValues }
-  | { key: "fontSize"; value: number }
-  | { key: "textAlign"; value: ExcalidrawTextElement["textAlign"] };
+export type NativeTypographyChange = CoreEditorTypographyChange;
 
 const ALLOWED_FONT_FAMILIES: readonly FontFamilyValues[] = [
   FONT_FAMILY.Virgil,
@@ -77,66 +73,16 @@ export const applyNativeTypography = (
   id: string,
   change: NativeTypographyChange,
   editingGroupId: string | null = null,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile => {
   const initial = nativeTypographyTarget(scene, id, editingGroupId);
-  if (!initial || initial[change.key] === change.value) {
-    return scene;
+  if (!initial) return scene;
+  if (change.key === "fontFamily" && !ALLOWED_FONT_FAMILIES.includes(change.value)) return scene;
+  if (change.key === "fontSize" && !ALLOWED_FONT_SIZES.includes(change.value)) return scene;
+  const core = session ?? new CoreEditorSession(scene);
+  try {
+    return core.previewTypographyDocument(scene, initial.id, change);
+  } finally {
+    if (!session) core.destroy();
   }
-
-  if (change.key === "fontFamily" && !ALLOWED_FONT_FAMILIES.includes(change.value)) {
-    return scene;
-  }
-  if (change.key === "fontSize" && !ALLOWED_FONT_SIZES.includes(change.value)) {
-    return scene;
-  }
-  if (change.key === "textAlign" &&
-      change.value !== "left" &&
-      change.value !== "center" &&
-      change.value !== "right") {
-    return scene;
-  }
-
-  return withNativeCoreScene(scene, (core) => {
-    const element = core.getNonDeletedElement(initial.id);
-    if (!element || element.type !== "text") {
-      return;
-    }
-    const container = initial.containerId
-      ? core.getNonDeletedElement(initial.containerId)
-      : null;
-    if (initial.containerId && !container) {
-      return;
-    }
-
-    // The Scene implementation, not the Svelte host, owns element versioning
-    // and the font metrics pipeline. One core transaction = one undo step.
-    if (change.key === "fontFamily") {
-      core.mutateElement(element, {
-        fontFamily: change.value,
-        lineHeight: getLineHeight(change.value),
-      });
-    } else if (change.key === "fontSize") {
-      core.mutateElement(element, {
-        fontSize: change.value,
-        baseFontSize: null,
-      });
-    } else {
-      core.mutateElement(element, { textAlign: change.value });
-    }
-    redrawTextBoundingBox(element, container, core);
-
-    // The same anchor ratios that Excalidraw uses to create standalone text
-    // prevent growth from unexpectedly shifting center/right-aligned labels.
-    const updated = core.getNonDeletedElement(initial.id);
-    if (!updated || updated.type !== "text") {
-      return;
-    }
-    if (!container && change.key !== "textAlign") {
-      const anchor = getTextAnchorRatios(initial);
-      core.mutateElement(updated, {
-        x: initial.x + (initial.width - updated.width) * anchor.x,
-        y: initial.y + (initial.height - updated.height) * anchor.y,
-      });
-    }
-  });
 };
