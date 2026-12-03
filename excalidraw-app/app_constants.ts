@@ -7,17 +7,9 @@ export const SYNC_FULL_SCENE_INTERVAL_MS = 20000;
 export const SYNC_BROWSER_TABS_TIMEOUT = 50;
 export const CURSOR_SYNC_TIMEOUT = 33; // ~30fps
 
-// should be aligned with MAX_ALLOWED_FILE_BYTES
-export const FILE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024; // 4 MiB
-// 1 year (https://stackoverflow.com/a/25201898/927631)
-export const FILE_CACHE_MAX_AGE_SEC = 31536000;
-
 export { WS_EVENTS, WS_SUBTYPES, ROOM_ID_BYTES, DELETED_ELEMENT_TIMEOUT } from "@excalidraw/excalidraw/data/collaboration";
 
-export const FIREBASE_STORAGE_PREFIXES = {
-  shareLinkFiles: `/files/shareLinks`,
-  collabFiles: `/files/rooms`,
-};
+export { FILE_UPLOAD_MAX_BYTES, FILE_CACHE_MAX_AGE_SEC, FIREBASE_STORAGE_PREFIXES } from "./data/storageConstants";
 
 export const STORAGE_KEYS = {
   LOCAL_STORAGE_ELEMENTS: "excalidraw",
