@@ -23,6 +23,7 @@ import type { AppState, NullableGridSize } from "../../excalidraw/types";
 import {
   CoreEditorHistory,
   type CoreEditorDocumentLike,
+  type CoreHistoryStateTransition,
 } from "./EditorHistory";
 
 /**
@@ -350,7 +351,7 @@ export class CoreEditorSession<
 
   /** A peer update or server revision advances the original Store baseline,
    * without recording a local action or resetting either history stack. */
-  synchronizeCollaborativeDocument(document: TDoc): void {
+  synchronizeCollaborativeDocument(document: TDoc, state = this.controller.getAppState()): void {
     this.assertOpen();
     const store = this.collaborative?.store;
     if (!store) return;
@@ -359,7 +360,7 @@ export class CoreEditorSession<
     for (const [id, element] of store.snapshot.elements) {
       if (!elements.has(id) && element.isDeleted) elements.set(id, element);
     }
-    store.snapshot = StoreSnapshot.create(elements, this.controller.getAppState());
+    store.snapshot = StoreSnapshot.create(elements, state);
   }
 
   get document(): TDoc {
@@ -983,19 +984,19 @@ export class CoreEditorSession<
    * intermediate pointer positions. The controller and history agree on the
    * exact next document at the transaction boundary.
    */
-  commit(previous: TDoc, next: TDoc): TDoc {
+  commit(previous: TDoc, next: TDoc, transition?: CoreHistoryStateTransition): TDoc {
     this.assertOpen();
     if (previous === next) return next;
     const indexed = indexCoreInsertedElements(previous, next);
     if (this.collaborative) {
-      this.synchronizeCollaborativeDocument(previous);
+      this.synchronizeCollaborativeDocument(previous, transition?.before);
       const { store, history } = this.collaborative;
       store.scheduleCapture();
-      store.commit(this.documentMap(indexed), this.controller.getAppState());
+      store.commit(this.documentMap(indexed), transition?.after ?? this.controller.getAppState());
       // Match the native editor\'s bounded undo policy without cloning scenes.
       if (history.undoStack.length > 100) history.undoStack.shift();
     } else {
-      this.history.commit(previous, indexed);
+      this.history.commit(previous, indexed, transition);
     }
     this.replaceDocument(indexed);
     return indexed;
@@ -1005,8 +1006,13 @@ export class CoreEditorSession<
     this.assertOpen();
     if (!this.canUndo) return current;
     if (this.collaborative) return this.applyCollaborativeHistory(current, "undo");
-    const next = this.history.undo(current);
+    let restored: AppState | undefined;
+    const next = this.history.undo(current, {
+      current: this.controller.getAppState(),
+      restore: state => { restored = state; },
+    });
     this.replaceDocument(next);
+    if (restored) this.controller.setAppState(restored);
     return next;
   }
 
@@ -1014,8 +1020,13 @@ export class CoreEditorSession<
     this.assertOpen();
     if (!this.canRedo) return current;
     if (this.collaborative) return this.applyCollaborativeHistory(current, "redo");
-    const next = this.history.redo(current);
+    let restored: AppState | undefined;
+    const next = this.history.redo(current, {
+      current: this.controller.getAppState(),
+      restore: state => { restored = state; },
+    });
     this.replaceDocument(next);
+    if (restored) this.controller.setAppState(restored);
     return next;
   }
 
@@ -1028,8 +1039,10 @@ export class CoreEditorSession<
     // Keep the current room files and metadata; undo applies only the
     // original history delta, not a previous peer scene snapshot.
     const next = { ...current, elements: [...elements.values()] } as TDoc;
-    this.controller.setAppState(appState);
+    // Restored selections may reference an element resurrected by this delta.
+    // Install the new scene first, otherwise setSelection filters it out.
     this.replaceDocument(next);
+    this.controller.setAppState(appState);
     store.scheduleAction(CaptureUpdateAction.NEVER);
     store.commit(elements, appState);
     return next;
