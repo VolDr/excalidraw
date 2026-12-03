@@ -9,6 +9,7 @@ import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { newElementWith, isInitializedImageElement, syncInvalidIndices } from "@excalidraw/element";
 import type { FileId, OrderedExcalidrawElement } from "@excalidraw/element/types";
 import { io, type Socket } from "socket.io-client";
+import { ACTIVE_THRESHOLD, IDLE_THRESHOLD, UserIdleState } from "@excalidraw/common";
 import { FileManager, encodeFilesForUpload } from "../../../../excalidraw-app/data/FileManager";
 import { loadFromFirebase, saveToFirebase, loadFilesFromFirebase, saveFilesToFirebase } from "../../../../excalidraw-app/data/firebase";
 import { FILE_UPLOAD_MAX_BYTES, FIREBASE_STORAGE_PREFIXES } from "../../../../excalidraw-app/data/storageConstants";
@@ -17,6 +18,7 @@ import { blankScene, type SceneFile } from "./scene";
 export type RoomLinkData = { roomId: string; roomKey: string };
 export type RoomState = "connecting" | "active" | "disconnected";
 export type RoomCursor = SocketUpdateDataSource["MOUSE_LOCATION"]["payload"];
+export type RoomPresence = { socketId: string; username?: string; userState?: UserIdleState };
 
 /**
  * Undo of an insertion must transmit a tombstone; undo of a property edit
@@ -70,6 +72,7 @@ type Options = {
   onState: (state: RoomState) => void;
   onError: (message: string) => void;
   onCursors: (cursors: RoomCursor[]) => void;
+  onPresence?: (members: RoomPresence[]) => void;
   username: string;
 };
 
@@ -85,6 +88,11 @@ export class NativeRoom {
   private timer: ReturnType<typeof setInterval> | null = null;
   private initializationTimer: ReturnType<typeof setTimeout> | null = null;
   private cursors = new Map<string, RoomCursor>();
+  private members = new Map<string, RoomPresence>();
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeTimer: ReturnType<typeof setInterval> | null = null;
+  private userState = UserIdleState.ACTIVE;
+  private cursorButton: RoomCursor["button"] | null = null;
   private sentVersions = new Map<string, number>();
   private cursorAt = 0;
   private dirty = false;
@@ -133,6 +141,10 @@ export class NativeRoom {
     const socket = io(url, { transports: ["websocket", "polling"], autoConnect: false });
     this.socket = socket;
     this.options.onState("connecting");
+    document.addEventListener("pointermove", this.reportActivity);
+    document.addEventListener("keydown", this.reportActivity);
+    document.addEventListener("visibilitychange", this.visibilityChanged);
+    this.visibilityChanged();
     socket.on("init-room", () => {
       if (this.stopped) return;
       socket.emit("join-room", this.roomId);
@@ -151,19 +163,32 @@ export class NativeRoom {
       }).catch(() => undefined);
     });
     socket.on("room-user-change", (ids: string[]) => {
-      const current = new Set(ids);
+      const current = new Set(ids.filter(id => id !== socket.id));
       for (const id of this.cursors.keys()) if (!current.has(id)) this.cursors.delete(id);
+      for (const id of this.members.keys()) if (!current.has(id)) this.members.delete(id);
+      for (const id of current) if (!this.members.has(id)) this.members.set(id, { socketId: id });
+      this.options.onPresence?.([...this.members.values()]);
       this.options.onCursors([...this.cursors.values()]);
     });
     socket.on("client-broadcast", (encrypted: ArrayBuffer, iv: Uint8Array<ArrayBuffer>) => {
+      const connectionId = socket.id;
+      const isCurrent = () => !this.stopped && this.socket === socket && socket.connected && socket.id === connectionId;
       void this.enqueue(async () => {
+        if (!isCurrent()) return;
         const data = await decodeCollaborationMessage(iv, encrypted, this.roomKey);
-        if (this.stopped) return;
+        if (!isCurrent()) return;
         if (data.type === WS_SUBTYPES.INIT || data.type === WS_SUBTYPES.UPDATE) {
           if (!Array.isArray(data.payload?.elements)) return;
           await this.merge(data.payload.elements as readonly RemoteExcalidrawElement[]);
-          if (!this.active) await this.initialize();
-         } else if (data.type === WS_SUBTYPES.MOUSE_LOCATION) {
+          if (isCurrent() && !this.active) await this.initialize();
+        } else if (data.type === WS_SUBTYPES.IDLE_STATUS) {
+          const member = data.payload;
+          if (!member || typeof member.socketId !== "string" || member.socketId === socket.id ||
+              typeof member.username !== "string" || !Object.values(UserIdleState).includes(member.userState) ||
+              !this.members.has(member.socketId)) return;
+          this.members.set(member.socketId, { ...member, username: member.username.slice(0, 64) });
+          this.options.onPresence?.([...this.members.values()]);
+        } else if (data.type === WS_SUBTYPES.MOUSE_LOCATION) {
           const cursor = data.payload;
           if (!cursor || typeof cursor.socketId !== "string" || cursor.socketId === socket.id ||
               typeof cursor.username !== "string" || !Number.isFinite(cursor.pointer?.x) ||
@@ -171,6 +196,13 @@ export class NativeRoom {
               (cursor.button !== "down" && cursor.button !== "up") ||
               !cursor.selectedElementIds || typeof cursor.selectedElementIds !== "object" ||
               Array.isArray(cursor.selectedElementIds)) return;
+          if (!this.members.has(cursor.socketId)) return;
+          const member = this.members.get(cursor.socketId)!;
+          const username = cursor.username.slice(0, 64);
+          if (member.username !== username) {
+            this.members.set(cursor.socketId, { ...member, username });
+            this.options.onPresence?.([...this.members.values()]);
+          }
           this.cursors.set(cursor.socketId, cursor);
           this.options.onCursors([...this.cursors.values()]);
         }
@@ -182,7 +214,10 @@ export class NativeRoom {
     socket.on("disconnect", () => {
       this.active = false;
       this.cursors.clear();
+      this.members.clear();
+      this.cursorButton = null;
       this.options.onCursors([]);
+      this.options.onPresence?.([]);
       this.options.onState("disconnected");
     });
     socket.on("connect_error", () => this.options.onState("disconnected"));
@@ -213,6 +248,7 @@ export class NativeRoom {
     const initialCreate = this.options.creating && !this.initialized;
     this.initialized = true;
     this.options.onState("active");
+    this.broadcastPresence();
     if (initialCreate || this.dirty) await this.publish(true);
   }
 
@@ -317,11 +353,59 @@ export class NativeRoom {
     if (unchanged && this.changeRevision === revision) this.dirty = false;
   }
 
+  private broadcastPresence() {
+    const socket = this.socket;
+    if (!this.active || !socket?.connected || !socket.id || this.stopped) return;
+    const connectionId = socket.id;
+    const state = this.userState;
+    const data = {
+      type: WS_SUBTYPES.IDLE_STATUS,
+      payload: { socketId: connectionId, username: this.options.username, userState: state },
+    } as SocketUpdateData;
+    void encodeCollaborationMessage(data, this.roomKey).then(({ encryptedBuffer, iv }) => {
+      if (!this.stopped && this.socket === socket && socket.connected && socket.id === connectionId && this.userState === state) {
+        socket.volatile.emit(WS_EVENTS.SERVER_VOLATILE, this.roomId, encryptedBuffer, iv);
+      }
+    }).catch(() => undefined);
+  }
+
+  private clearPresenceTimers() {
+    if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+    if (this.activeTimer !== null) clearInterval(this.activeTimer);
+    this.idleTimer = this.activeTimer = null;
+  }
+
+  private reportActivity = () => {
+    if (document.hidden || this.stopped) return;
+    if (this.userState !== UserIdleState.ACTIVE) {
+      this.userState = UserIdleState.ACTIVE;
+      this.broadcastPresence();
+    }
+    if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.clearPresenceTimers();
+      this.userState = UserIdleState.IDLE;
+      this.broadcastPresence();
+    }, IDLE_THRESHOLD);
+    if (this.activeTimer === null) this.activeTimer = setInterval(() => this.broadcastPresence(), ACTIVE_THRESHOLD);
+  };
+
+  private visibilityChanged = () => {
+    if (document.hidden) {
+      this.clearPresenceTimers();
+      this.userState = UserIdleState.AWAY;
+      this.broadcastPresence();
+    } else {
+      this.reportActivity();
+    }
+  };
+
   cursor(pointer: RoomCursor["pointer"], button: RoomCursor["button"], selectedElementIds: RoomCursor["selectedElementIds"]) {
     const socket = this.socket;
     const now = performance.now();
-    if (!this.active || !socket?.connected || !socket.id || now - this.cursorAt < 33) return;
+    if (!this.active || !socket?.connected || !socket.id || (button === this.cursorButton && now - this.cursorAt < 33)) return;
     this.cursorAt = now;
+    this.cursorButton = button;
     const connectionId = socket.id;
     const data = {
       type: WS_SUBTYPES.MOUSE_LOCATION,
@@ -344,6 +428,10 @@ export class NativeRoom {
   close() {
     this.stopped = true;
     this.active = false;
+    this.clearPresenceTimers();
+    document.removeEventListener("pointermove", this.reportActivity);
+    document.removeEventListener("keydown", this.reportActivity);
+    document.removeEventListener("visibilitychange", this.visibilityChanged);
     if (this.timer) clearInterval(this.timer);
     if (this.publishTimer !== null) clearTimeout(this.publishTimer);
     this.publishTimer = null;
@@ -353,5 +441,6 @@ export class NativeRoom {
     this.socket = null;
     this.fileManager.reset();
     this.cursors.clear();
+    this.members.clear();
   }
 }
