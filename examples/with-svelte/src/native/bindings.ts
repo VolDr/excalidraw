@@ -1,5 +1,6 @@
 import {
   getGlobalFixedPointForBindableElement,
+  isCoreGraphTransitionValid,
   getSnapOutlineMidPoint,
   intersectElementWithLineSegment,
   isElbowArrow,
@@ -24,6 +25,7 @@ import {
   updateNativeElement,
   DEFAULT_NATIVE_BINDING_SNAPPING,
   type NativeBindingSnapping,
+  withNativeCoreScene,
 } from "./coreAdapter";
 import { hitTest } from "./scene";
 
@@ -53,6 +55,15 @@ export const isTwoPointArrow = (
   (allowGrouped || el.groupIds.length === 0) &&
   !el.boundElements?.length;
 
+/** Ordinary multi-vertex arrows are a distinct capability; do not broaden
+ * two-point layout/transform assumptions elsewhere in the native host. */
+const isMultiArrowCandidate = (el: ExcalidrawElement): el is ExcalidrawArrowElement =>
+  el.type === "arrow" && !el.elbowed && !el.isDeleted && !el.locked &&
+  !el.frameId && !el.groupIds.length && !el.boundElements?.length &&
+  el.points.length > 2 && el.points.length <= 128 &&
+  [el.x, el.y, el.width, el.height, el.angle].every(Number.isFinite) &&
+  el.points.every(p => p.length === 2 && p.every(Number.isFinite));
+
 export const validBinding = (
   binding: ExcalidrawArrowElement["startBinding"],
 ): boolean =>
@@ -69,6 +80,7 @@ export const validBinding = (
 export function isSafeBoundBox(
   scene: SceneFile,
   el: ExcalidrawElement,
+  allowMulti = false,
 ): el is Box {
   if (
     !isBox(el) ||
@@ -108,7 +120,7 @@ export function isSafeBoundBox(
     return (
       ref.type === "arrow" &&
       !!arrow &&
-      (isTwoPointArrow(arrow) && validBinding(arrow.startBinding) &&
+      ((isTwoPointArrow(arrow) || (allowMulti && isMultiArrowCandidate(arrow))) && validBinding(arrow.startBinding) &&
         validBinding(arrow.endBinding) ||
         isNativeOrbitLinkedArrow(scene, arrow)) &&
       (arrow.startBinding?.elementId === el.id ||
@@ -145,6 +157,64 @@ export function isNativeLinkedArrow(
     }
   }
   return true;
+}
+
+/** Validate the actual endpoint graph before allowing multi-point editing. */
+export function isNativeMultiLinkedArrow(scene: SceneFile, el: ExcalidrawElement): el is ExcalidrawArrowElement {
+  if (!isMultiArrowCandidate(el) || (!el.startBinding && !el.endBinding) ||
+      !validBinding(el.startBinding) || !validBinding(el.endBinding) ||
+      (el.startBinding && el.startBinding.elementId === el.endBinding?.elementId)) return false;
+  const ids = new Set([el.startBinding?.elementId, el.endBinding?.elementId].filter(Boolean));
+  if (scene.elements.some(other => !other.isDeleted && other.id !== el.id &&
+    ((other.type === "text" && other.containerId === el.id) ||
+      other.boundElements?.some(ref => ref.id === el.id && (ref.type !== "arrow" || !ids.has(other.id)))))) return false;
+  return [...ids].every(id => {
+    const target = scene.elements.find(other => other.id === id);
+    return !!target && isSafeBoundBox(scene, target, true) &&
+      target.boundElements?.some(ref => ref.type === "arrow" && ref.id === el.id);
+  });
+}
+
+const multiPoints = (scene: SceneFile, el: ExcalidrawArrowElement) =>
+  LinearElementEditor.getPointsGlobalCoordinates(el, nativeElementsMap(scene));
+
+export function nativeMultiLinkedPoints(scene: SceneFile, el: ExcalidrawElement): Point[] | null {
+  if (!isNativeMultiLinkedArrow(scene, el)) return null;
+  const points = multiPoints(scene, el);
+  return points.every(p => p.every(Number.isFinite)) ? points.map(([x, y]) => ({ x, y })) : null;
+}
+
+function preservesMultiVertices(before: SceneFile, after: SceneFile, id: string, moving: ReadonlySet<number>): boolean {
+  const a = before.elements.find(el => el.id === id);
+  const b = after.elements.find(el => el.id === id);
+  if (!a || !b || !isMultiArrowCandidate(a) || !isMultiArrowCandidate(b) || a.points.length !== b.points.length) return false;
+  const source = multiPoints(before, a);
+  const next = multiPoints(after, b);
+  return isCoreGraphTransitionValid(before.elements, after.elements) &&
+    next.every((p, index) => p.every(Number.isFinite) && (moving.has(index) ||
+      Math.hypot(p[0] - source[index][0], p[1] - source[index][1]) < 0.01));
+}
+
+export function moveNativeMultiLinkedPoint(scene: SceneFile, id: string, index: number, at: Point): SceneFile {
+  const el = scene.elements.find(item => item.id === id);
+  if (!el || !isNativeMultiLinkedArrow(scene, el) || !Number.isInteger(index) ||
+      index <= 0 || index >= el.points.length - 1 || ![at.x, at.y].every(Number.isFinite)) return scene;
+  try {
+    const next = withNativeCoreScene(scene, core => {
+      const current = core.getNonDeletedElement(id);
+      if (!current || current.type !== "arrow" || current.elbowed) return;
+      const point = LinearElementEditor.createPointAt(current, core.getNonDeletedElementsMap(), at.x, at.y, null);
+      LinearElementEditor.movePoints(current, core, new Map([[index, { point }]]));
+    });
+    const updated = next.elements.find(item => item.id === id);
+    if (!updated || !isNativeMultiLinkedArrow(next, updated) ||
+        !preservesMultiVertices(scene, next, id, new Set([index])) ||
+        JSON.stringify(updated.startBinding) !== JSON.stringify(el.startBinding) ||
+        JSON.stringify(updated.endBinding) !== JSON.stringify(el.endBinding) ||
+        next.elements.some((item, i) => item.id !== id && item !== scene.elements[i])) return scene;
+    const point = multiPoints(next, updated)[index];
+    return Math.hypot(point[0] - at.x, point[1] - at.y) < 0.01 ? next : scene;
+  } catch { return scene; }
 }
 
 /**
@@ -632,11 +702,11 @@ export function syncNativeBindings(scene: SceneFile): SceneFile {
   return changed ? { ...scene, elements } : scene;
 }
 
-const findTarget = (scene: SceneFile, at: Point): Box | null => {
+const findTarget = (scene: SceneFile, at: Point, allowMulti = false): Box | null => {
   const elementsMap = nativeElementsMap(scene);
   for (let i = scene.elements.length - 1; i >= 0; i--) {
     const element = scene.elements[i];
-    if (isSafeBoundBox(scene, element) && hitTest(element, at, 10, elementsMap)) {
+    if (isSafeBoundBox(scene, element, allowMulti) && hitTest(element, at, 10, elementsMap)) {
       return element;
     }
   }
@@ -662,6 +732,28 @@ export function appendNativeArrow(
   bindingEnabled = true,
   snapping?: NativeBindingSnapping,
 ): SceneFile {
+  if (bindingEnabled && isMultiArrowCandidate(element)) {
+    const created = { ...scene, elements: [...scene.elements, element] };
+    const vertices = multiPoints(created, element);
+    const startBox = findTarget(scene, startAt, true);
+    const endBox = findTarget(scene, endAt, true);
+    const endTarget = endBox?.id === startBox?.id ? null : endBox;
+    if (!startBox && !endTarget) return created;
+    const start = startBox ? nativeBindingAnchor(scene, startBox, startAt, { x: vertices[1][0], y: vertices[1][1] }, snapping) : startAt;
+    const adjacent = vertices[vertices.length - 2];
+    const end = endTarget ? nativeBindingAnchor(scene, endTarget, endAt, { x: adjacent[0], y: adjacent[1] }, snapping) : endAt;
+    try {
+      const next = bindNewNativeArrowWithCore(created, element.id, startBox?.id ?? null, endTarget?.id ?? null, { start, end });
+      const result = next.elements.find(item => item.id === element.id);
+      const moving = new Set<number>();
+      if (startBox) moving.add(0);
+      if (endTarget) moving.add(element.points.length - 1);
+      return result && isNativeMultiLinkedArrow(next, result) &&
+        preservesMultiVertices(created, next, element.id, moving) &&
+        result.startBinding?.elementId === startBox?.id &&
+        result.endBinding?.elementId === endTarget?.id ? next : created;
+    } catch { return created; }
+  }
   if (!bindingEnabled || !isTwoPointArrow(element)) {
     return { ...scene, elements: [...scene.elements, element] };
   }
@@ -721,7 +813,7 @@ export function nativeLinkedEndpoints(
   scene: SceneFile,
   element: ExcalidrawElement,
 ): { start: Point; end: Point } | null {
-  return isNativeLinkedArrow(scene, element) ? worldEndpoints(element) : null;
+  return isNativeLinkedArrow(scene, element) || isNativeMultiLinkedArrow(scene, element) ? worldEndpoints(element) : null;
 }
 
 /**
@@ -740,7 +832,7 @@ export function reconnectNativeEndpoint(
     return scene;
   }
   const el = scene.elements.find((item) => item.id === arrowId);
-  if (!el || !isNativeLinkedArrow(scene, el)) {
+  if (!el || !(isNativeLinkedArrow(scene, el) || isNativeMultiLinkedArrow(scene, el))) {
     return scene;
   }
   const opposite = endpoint === "start" ? "end" : "start";
@@ -748,9 +840,11 @@ export function reconnectNativeEndpoint(
   const oldBinding = endpoint === "start" ? el.startBinding : el.endBinding;
   const otherBinding =
     opposite === "start" ? el.startBinding : el.endBinding;
-  const found = bindingEnabled ? findTarget(scene, pointer) : null;
+  const multi = el.points.length > 2;
+  const found = bindingEnabled ? findTarget(scene, pointer, multi) : null;
   const shape = found?.id === otherBinding?.elementId ? null : found;
-  const target = shape ? nativeBindingAnchor(scene, shape, pointer, before[opposite], snapping) : pointer;
+  const adjacent = multi ? multiPoints(scene, el)[endpoint === "start" ? 1 : el.points.length - 2] : null;
+  const target = shape ? nativeBindingAnchor(scene, shape, pointer, adjacent ? { x: adjacent[0], y: adjacent[1] } : before[opposite], snapping) : pointer;
   if (
     !shape &&
     !oldBinding &&
@@ -777,13 +871,14 @@ export function reconnectNativeEndpoint(
   const resultArrow = updated.elements.find((item) => item.id === arrowId);
   if (
     !resultArrow ||
-    (!isNativeLinkedArrow(updated, resultArrow) &&
-      !(isTwoPointArrow(resultArrow) &&
+    (!isNativeLinkedArrow(updated, resultArrow) && !isNativeMultiLinkedArrow(updated, resultArrow) &&
+      !((isTwoPointArrow(resultArrow) || isMultiArrowCandidate(resultArrow)) &&
         !resultArrow.startBinding &&
         !resultArrow.endBinding))
   ) {
     return scene;
   }
+  if (multi && !preservesMultiVertices(scene, updated, arrowId, new Set([endpoint === "start" ? 0 : el.points.length - 1]))) return scene;
   const retained =
     opposite === "start" ? resultArrow.startBinding : resultArrow.endBinding;
   if (
