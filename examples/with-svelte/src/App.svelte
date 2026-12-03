@@ -76,7 +76,7 @@
     exportingImage = true;
     status = "";
     try {
-      const { exportScene } = await import("@excalidraw/excalidraw");
+      const { exportScene } = await import("@excalidraw/excalidraw/headless");
       const bg = typeof scene.appState.viewBackgroundColor === "string"
         ? scene.appState.viewBackgroundColor
         : "#ffffff";
@@ -129,7 +129,13 @@
       return;
     }
     try {
-      const imported = parseScene(await file.text());
+      // Decode embedded scenes using the same metadata reader as React.
+      // Keep the original JSON instead of discarding extensions during restore.
+      const { parseFileContents } = await import("@excalidraw/excalidraw/headless");
+      const mime = /\.png$/i.test(file.name) ? "image/png"
+        : /\.svg$/i.test(file.name) ? "image/svg+xml" : file.type;
+      const blob = mime === file.type ? file : new Blob([file], { type: mime });
+      const imported = parseScene(await parseFileContents(blob));
       scene = imported;
       // Reset native undo history and recreate a loaded React editor.
       documentEpoch++;
@@ -155,7 +161,7 @@
       <input
         class="file-input"
         type="file"
-        accept=".excalidraw,application/vnd.excalidraw+json"
+        accept=".excalidraw,.json,.png,.svg,application/vnd.excalidraw+json,image/png,image/svg+xml"
         bind:this={input}
         onchange={importFile}
         aria-label="Импортировать .excalidraw"
