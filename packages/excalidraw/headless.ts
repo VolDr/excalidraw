@@ -39,3 +39,5 @@ export { actionToggleElementLockCore, actionUnlockAllElementsCore } from "./acti
 
 export { DocumentActionTransaction } from "./actions/documentActionCore";
 export type { Action, ActionName, ActionResult, ActionSource } from "./actions/types";
+
+export { actionChangeStrokeColorCore, actionChangeBackgroundColorCore, actionChangeBucketFillBackgroundColorCore, actionChangeFillStyleCore, actionChangeStrokeWidthCore, actionChangeSloppinessCore, actionChangeFreedrawModeCore, actionChangeStrokeStyleCore, actionChangeOpacityCore, actionChangeFontSizeCore, actionDecreaseFontSizeCore, actionIncreaseFontSizeCore, actionChangeFontFamilyCore, actionChangeTextAlignCore, actionChangeVerticalAlignCore, actionChangeRoundnessCore, actionChangeArrowheadCore, actionChangeArrowTypeCore } from "./actions/propertyActionsCore";

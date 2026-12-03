@@ -54,7 +54,7 @@ export class DocumentActionTransaction {
       }
       if (!old) return candidate;
       const updated = orderChanged ? candidate : { ...candidate, index: old.index } as ExcalidrawElement;
-      return updated.version > old.version ? updated : newElementWith(updated, { version: old.version }, true);
+      return updated.version > old.version ? updated : newElementWith(updated, { version: old.version + 1 }, true);
     });
     if (orderChanged) {
       validateFractionalIndices(next, { shouldThrow: true, ignoreLogs: true, includeBoundTextValidation: false });
