@@ -7,12 +7,13 @@
   import { canEditNativeEmbed, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
+  import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, newElementWith, isCursorInFrame, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { DocumentActionTransaction, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -327,7 +328,7 @@
       coreController.setAppState({ croppingElementId: null, isCropping: false });
     }
   }
-  const drawingTools = new Set(["rectangle", "diamond", "ellipse", "line", "arrow", "freedraw", "text", "embeddable", "stickynote", "bucketfill"]);
+  const drawingTools = new Set(["rectangle", "diamond", "ellipse", "line", "arrow", "freedraw", "text", "embeddable", "stickynote", "bucketfill", "autoshape"]);
   function chooseTool(nextTool: NativeTool) {
     if (nextTool === "selection" || nextTool === "lasso") {
       coreController.setAppState({ preferredSelectionTool: { type: nextTool, initialized: true } });
@@ -513,6 +514,7 @@
   }
   let marquee = $state<{ start: Point; end: Point } | null>(null);
   let lassoPoints = $state<Point[]>([]);
+  let autoShapeTrail = $state.raw<Point[]>([]);
   let lassoMode = $state<NativeLassoMode>("contain");
   let laserOutline = $state<Point[]>([]);
   let laserStroke: NativeLaserStroke | null = null;
@@ -977,7 +979,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill";
+    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "autoshape";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -991,6 +993,7 @@
     pointIndex: number | null;
     pointIndices?: readonly number[];
     pointBaseline?: SceneFile;
+    recognitionMap?: ElementsMap;
     priorLinearSelection?: AppState["selectedLinearElement"];
     initialSelection: string[];
     draft: ExcalidrawElement | null;
@@ -1075,6 +1078,7 @@
       textEditor = null;
       marquee = null;
       lassoPoints = [];
+      autoShapeTrail = [];
       laserOutline = [];
       laserStroke = null;
       if (laserClearTimer !== null) {
@@ -1730,7 +1734,8 @@
       commit(scene, { ...scene, elements: [...scene.elements, element] });
       setSelectedIds([element.id]);
     }
-    finishDrawing();
+    if (tool === "autoshape") setSelectedIds([]);
+    else finishDrawing();
   }
 
   function textKeyDown(event: KeyboardEvent) {
@@ -1753,6 +1758,17 @@
     if (appState.viewModeEnabled) {
       const hit = pickElement(scene.elements, getPoint(event), 8 / zoom);
       if (hit?.type === "embeddable") activateEmbed(hit);
+      return;
+    }
+    if (tool === "autoshape") {
+      const at = getPoint(event);
+      const hit = event.altKey ? null : pickElement(scene.elements, at, 8 / zoom);
+      if (!hit) void beginText(at);
+      else if (hit.type === "text" && !hit.containerId && !hit.locked && hit.angle === 0) void beginText({ x: hit.x, y: hit.y }, hit);
+      else if (!hit.locked && hit.angle === 0) {
+        const label = hit.type === "stickynote" ? nativeStickyLabel(scene, hit) : nativeEditableLabel(scene, hit);
+        if (label !== undefined) void beginText(label ? { x: label.x, y: label.y } : at, label ?? undefined, hit.id);
+      }
       return;
     }
     if (tool !== "selection") return;
@@ -2127,6 +2143,15 @@
       });
       paintHandles(handles);
     }
+    if (autoShapeTrail.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = theme === "dark" ? "rgba(255,255,255,.25)" : "rgba(0,0,0,.25)";
+      ctx.lineWidth = Math.max(1.25, Math.min(4, getStrokeWidthByKey("line", appState.currentItemStrokeWidthKey) * .65 * zoom)) / zoom;
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(autoShapeTrail[0].x, autoShapeTrail[0].y);
+      for (const p of autoShapeTrail.slice(1)) ctx.lineTo(p.x, p.y);
+      ctx.stroke(); ctx.restore();
+    }
     if (laserOutline.length > 2) {
       ctx.save();
       ctx.fillStyle = theme === "dark" ? "#ff8585" : "#eb3d54";
@@ -2167,6 +2192,7 @@
     selectedIds;
     marquee;
     lassoPoints;
+    autoShapeTrail;
     laserOutline;
     zoom;
     pan;
@@ -2433,7 +2459,7 @@
               ? "erase"
             : tool === "freedraw"
               ? "free"
-              : tool === "bucketfill" ? "bucketfill" : "draw";
+              : tool === "bucketfill" ? "bucketfill" : tool === "autoshape" ? "autoshape" : "draw";
     let id: string | null = null;
     let ids: string[] = [];
     let handle: Handle | null = null;
@@ -2521,6 +2547,9 @@
       laserClearTimer = null;
       laserStroke = new NativeLaserStroke(zoom);
       laserOutline = laserStroke.add(start, event.pressure || 0.5);
+    } else if (action === "autoshape") {
+      autoShapeTrail = [start];
+      setSelectedIds([]);
     } else if (action === "bucketfill") {
       setSelectedIds([]);
     } else if (action === "draw" && tool === "frame") {
@@ -2639,6 +2668,19 @@
         kind: "move", width: crop.width, height: crop.height, offset: delta,
       }, crop, editorSession);
       applyGesturePreview(g, next);
+    } else if (g.action === "autoshape") {
+      const last = g.points.at(-1)!;
+      if (g.points.length < 4096 && Math.hypot(point.x - last.x, point.y - last.y) >= 1 / zoom) {
+        g.points.push(point);
+        autoShapeTrail = [...g.points];
+        if (g.points.length >= 3) {
+          const map = g.recognitionMap ??= new Map(g.original.elements.filter(isNonDeletedElement).map(el => [el.id, el]));
+          const recognized = convertToShape(g.points.map(p => pointFrom<GlobalPoint>(p.x,p.y)), appState, map, preview);
+          if (recognized && recognized.type !== "line") {
+            preview = { ...recognized, id: preview?.type === recognized.type ? preview.id : recognized.id, seed: 1, opacity: ELEMENT_PENDING_DRAW_SHAPE_OPACITY };
+          } else preview = null;
+        }
+      }
     } else if (g.action === "erase") {
       eraseAt(point);
     } else if (g.action === "laser") {
@@ -2769,6 +2811,24 @@
     }
   }
 
+  function applyAutoShape(g: Gesture, event: PointerEvent) {
+    if (g.original !== durableScene || appState.viewModeEnabled || g.points.length < 3) return;
+    const tx = new DocumentActionTransaction(g.original.elements, { ...coreController.getAppState(), isBindingEnabled: bindingEnabled(event) });
+    try {
+      const core = tx.scene;
+      const element = finalizeRecognizedShape(g.points.map(p => pointFrom<GlobalPoint>(p.x,p.y)), core, tx.state,
+        preview && isNonDeletedElement(preview) ? preview : null, item => {
+          const index = item.frameId ? getFrameChildrenInsertionIndex(core.getElementsIncludingDeleted(), item.frameId) : null;
+          core.insertElementsAtIndex([item], index);
+        });
+      if (!element) return;
+      const elements = tx.adopt("finalize", { elements: core.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+      if (elements !== g.original.elements) commit(g.original, { ...g.original, elements: [...elements] });
+      actionError = "";
+    } catch (error) { actionError = error instanceof Error ? error.message : String(error); }
+    finally { tx.destroy(); }
+  }
+
   function applyBucketFill(source: SceneFile, point: Point) {
     if (source !== durableScene || appState.viewModeEnabled) return;
     const tx = new DocumentActionTransaction(source.elements, coreController.getAppState());
@@ -2828,6 +2888,9 @@
       if (committed !== g.latest) onChange(committed);
       if (committed !== g.original) onCommit?.(committed);
       refreshHistory();
+    } else if (g.action === "autoshape") {
+      applyAutoShape(g, event);
+      autoShapeTrail = [];
     } else if (g.action === "bucketfill") {
       applyBucketFill(g.original, g.start);
     } else if (g.action === "laser") {
@@ -2950,6 +3013,7 @@
       setSelectedIds(g.initialSelection);
     }
     lassoPoints = [];
+    autoShapeTrail = [];
     if (g.action === "laser") {
       laserOutline = [];
       laserStroke = null;
@@ -3079,7 +3143,7 @@
     if (event.key.toLowerCase() === "q" && !event.shiftKey) { event.preventDefault(); if (!event.repeat) toggleToolLock(); return; }
     const nextTool = event.shiftKey && event.key.toLowerCase() === "a" ? "elbow" : findToolByKey(event.key, appState.preferredSelectionTool.type, event.shiftKey);
     if (nextTool === "image") { event.preventDefault(); imageInput?.click(); return; }
-    if (!nextTool || nextTool === "autoshape") return;
+    if (!nextTool) return;
     if (editingGroupId && (nextTool === "eraser" || nextTool === "frame")) return;
     event.preventDefault();
     if (event.repeat) return;
@@ -3183,6 +3247,7 @@
       ["text", t("toolBar.text")],
       ["stickynote", t("toolBar.stickynote")],
       ["bucketfill", t("toolBar.bucketfill")],
+      ["autoshape", t("toolBar.autoshape")],
       ["embeddable", t("toolBar.embeddable")],
       ["hand", t("toolBar.hand")],
     ] as item}
@@ -3694,7 +3759,7 @@
       <div class="native-palette">
         <strong>{t("helpDialog.shortcuts")}</strong>
         <dl class="native-shortcuts">
-          {#each ["selection", "rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "stickynote", "bucketfill", "image", "eraser", "frame", "laser", "hand"] as name}
+          {#each ["selection", "rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "stickynote", "bucketfill", "autoshape", "image", "eraser", "frame", "laser", "hand"] as name}
             <dt>{t(`toolBar.${name}` as Parameters<typeof t>[0])}</dt><dd>{toolShortcut(name)}</dd>
           {/each}
           <dt>{t("labels.arrowtype_elbowed")}</dt><dd>{toolShortcut("elbow")}</dd>
