@@ -99,6 +99,8 @@ export type InteractiveCanvasRenderConfig = {
   // extra options passed to the renderer
   // ---------------------------------------------------------------------------
   renderScrollbars?: boolean;
+  /** Hosts still migrating pointer gestures can retain their guarded handle set. */
+  renderLocalTransformHandles?: boolean;
 };
 
 export type RenderInteractiveSceneCallback = {
@@ -120,8 +122,12 @@ export type InteractiveSceneRenderAnimationState = {
   bindingHighlight: { runtime: number } | undefined;
 };
 
+export type InteractiveRendererHost = Pick<AppClassProperties,
+  "lastPointerMoveEvent" | "lastPointerMoveCoords" | "bindModeHandler"
+> & { state: Pick<AppState, "bindMode"> };
+
 export type InteractiveSceneRenderConfig = {
-  app: AppClassProperties;
+  app: InteractiveRendererHost;
   canvas: HTMLCanvasElement | null;
   elementsMap: RenderableElementsMap;
   visibleElements: readonly NonDeletedExcalidrawElement[];

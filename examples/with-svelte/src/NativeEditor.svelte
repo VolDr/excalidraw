@@ -2,12 +2,14 @@
   import { onMount, tick, untrack } from "svelte";
   import rough from "roughjs/bin/rough";
 
-  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint } from "@excalidraw/common";
+  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH } from "@excalidraw/common";
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, getElementAbsoluteCoords, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
-  import { t, Fonts, gridModeActionCore, renderStaticScene, renderSelectionBorder, renderRemoteCursors, getClientColor, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
+  import { t, Fonts, gridModeActionCore, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
+  import type { TransformHandles } from "@excalidraw/element";
+  import type { EditorInterface } from "@excalidraw/common";
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
@@ -81,7 +83,6 @@
     createText,
     replaceText,
     deleteById,
-    elementBounds,
     isNativeShape,
     pickElement,
     unsupportedCount,
@@ -983,6 +984,10 @@
     }).catch(() => undefined);
   });
 
+  let lastPointerMoveEvent: PointerEvent | null = null;
+  let lastPointerMoveCoords: Point | null = null;
+  const userAgent = createUserAgentDescriptor(navigator.userAgent);
+  const desktopUIMode = loadDesktopUIModePreference() ?? "full";
   let frameRequest: number | null = null;
   let staticInvalidation = 0;
   let staticKey: readonly unknown[] | null = null;
@@ -1081,7 +1086,8 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, pixelWidth, pixelHeight);
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y);
-    const overlayState = { ...appState, scrollX: 0, scrollY: 0 };
+    const snappedState = snapScrollToDevicePixels(appState, dpr);
+    const overlayState = { ...snappedState, scrollX: 0, scrollY: 0 };
     const remoteConfig: InteractiveCanvasRenderConfig = {
       remoteSelectedElementIds: new Map(),
       remotePointerViewportCoords: new Map(),
@@ -1089,6 +1095,7 @@
       remotePointerUsernames: new Map(),
       remotePointerButton: new Map(),
       selectionColor: "#6965db",
+      renderLocalTransformHandles: false,
       lastViewportPosition: { x: 0, y: 0 },
     };
     for (const cursor of roomCursors) {
@@ -1106,57 +1113,56 @@
         remoteConfig.remoteSelectedElementIds.set(id, clients);
       }
     }
-    for (const [id, clients] of remoteConfig.remoteSelectedElementIds) {
+    const selectedElements = selectedIds.flatMap((id) => {
       const element = allElementsMap.get(id);
-      if (!element) continue;
-      const [x1, y1, x2, y2, cx, cy] = getElementAbsoluteCoords(element, allElementsMap, true);
-      renderSelectionBorder(ctx, overlayState, {
-        x1, y1, x2, y2, cx, cy, angle: element.angle,
-        selectionColors: clients.map((id) => getClientColor(id, appState.collaborators.get(id))),
-        dashed: true, activeEmbeddable: false,
-      });
-    }
-    const selectionSet = new Set(selectedIds);
-    for (const element of scene.elements) {
-      if (!selectionSet.has(element.id) || element.isDeleted || !isNativeShape(element)) {
-        continue;
+      return element ? [element] : [];
+    });
+    const editorInterface: EditorInterface = {
+      formFactor: getFormFactor(w, h),
+      desktopUIMode,
+      userAgent,
+      isTouchScreen: navigator.maxTouchPoints > 0,
+      canFitSidebar: w >= MQ_RIGHT_SIDEBAR_MIN_WIDTH,
+      isLandscape: w > h,
+    };
+    renderInteractiveScene({
+      app: { state: appState, bindModeHandler: null, lastPointerMoveEvent, lastPointerMoveCoords },
+      canvas: overlayCanvas,
+      elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
+      visibleElements,
+      selectedElements,
+      allElementsMap,
+      scale: dpr,
+      appState,
+      renderConfig: remoteConfig,
+      editorInterface,
+      callback: () => undefined,
+      deltaTime: 0,
+    });
+    // The original interactive layer owns borders, cursors, and available
+    // state-driven highlights. Retain the guarded native gesture handles
+    // until their hit-testing and pointer state are completely migrated.
+    ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom,
+      dpr * zoom * snappedState.scrollX, dpr * zoom * snappedState.scrollY);
+    const paintHandles = (centers: Partial<Record<Handle, Point>>, angle = 0) => {
+      const handles: TransformHandles = {};
+      for (const key of ["nw", "ne", "sw", "se", "rotate"] as const) {
+        const point = centers[key];
+        if (!point) continue;
+        const size = (key === "rotate" ? 12 : 10) / zoom;
+        handles[key === "rotate" ? "rotation" : key] = [
+          point.x - size / 2, point.y - size / 2, size, size,
+        ];
       }
-      const { x, y, width, height } = elementBounds(element);
-      renderSelectionBorder(ctx, overlayState, {
-        x1: x, y1: y, x2: x + width, y2: y + height,
-        cx: x + width / 2, cy: y + height / 2, angle: element.angle,
-        selectionColors: [remoteConfig.selectionColor],
-        dashed: true, activeEmbeddable: false,
-      });
-
+      ctx.save();
+      ctx.fillStyle = applyDarkModeFilter("#fff", theme === "dark");
+      renderTransformHandles(ctx, remoteConfig, overlayState, handles, angle);
+      ctx.restore();
+    };
+    for (const element of selectedElements) {
+      if (!isNativeShape(element)) continue;
       if (selectedId === element.id) {
-        const handles = coreAvailableHandles(element, scene, zoom);
-        const nw = handles.nw;
-        const ne = handles.ne;
-        const rotate = handles.rotate;
-        ctx.save();
-        ctx.strokeStyle = "#6965db";
-        ctx.lineWidth = 1.5 / zoom;
-        if (nw && ne && rotate) {
-          ctx.beginPath();
-          ctx.moveTo((nw.x + ne.x) / 2, (nw.y + ne.y) / 2);
-          ctx.lineTo(rotate.x, rotate.y);
-          ctx.stroke();
-        }
-        ctx.fillStyle = theme === "dark" ? "#282637" : "#ffffff";
-        for (const key of ["nw", "ne", "sw", "se"] as const) {
-          const p = handles[key];
-          if (!p) continue;
-          ctx.fillRect(p.x - 5 / zoom, p.y - 5 / zoom, 10 / zoom, 10 / zoom);
-          ctx.strokeRect(p.x - 5 / zoom, p.y - 5 / zoom, 10 / zoom, 10 / zoom);
-        }
-        if (rotate) {
-          ctx.beginPath();
-          ctx.arc(rotate.x, rotate.y, 6 / zoom, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-        ctx.restore();
+        paintHandles(coreAvailableHandles(element, scene, zoom), element.angle);
       }
       if (selectedId === element.id) {
         const linked = nativeLinkedEndpoints(scene, element);
@@ -1217,46 +1223,19 @@
       }
     }
     if (selectedFrame && selectedId) {
-      const handles = nativeFrameHandleLocations(scene, selectedId, zoom);
-      ctx.save();
-      ctx.lineWidth = 1.5 / zoom;
-      ctx.strokeStyle = "#6965db";
-      ctx.fillStyle = theme === "dark" ? "#282637" : "#ffffff";
-      for (const key of ["nw", "ne", "sw", "se"] as const) {
-        const point = handles[key];
-        if (!point) continue;
-        ctx.fillRect(point.x - 5 / zoom, point.y - 5 / zoom, 10 / zoom, 10 / zoom);
-        ctx.strokeRect(point.x - 5 / zoom, point.y - 5 / zoom, 10 / zoom, 10 / zoom);
-      }
-      ctx.restore();
+      paintHandles(nativeFrameHandleLocations(scene, selectedId, zoom));
     }
     const selectedBounds = transformableGroup(scene, selectedIds)?.bounds ??
       coreTransformBounds(selectedIds);
     if (selectedBounds) {
       const { x, y, width, height } = selectedBounds;
       const handles = groupHandleLocations(selectedBounds);
-      const pad = 5 / zoom;
-      ctx.save();
-      ctx.strokeStyle = "#6965db";
-      ctx.lineWidth = 1.5 / zoom;
-      ctx.setLineDash([5 / zoom, 3 / zoom]);
-      ctx.strokeRect(x - pad, y - pad, width + pad * 2, height + pad * 2);
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(x + width / 2, y);
-      ctx.lineTo(handles.rotate.x, handles.rotate.y);
-      ctx.stroke();
-      ctx.fillStyle = theme === "dark" ? "#282637" : "#ffffff";
-      for (const key of ["nw", "ne", "sw", "se"] as const) {
-        const p = handles[key];
-        ctx.fillRect(p.x - 5 / zoom, p.y - 5 / zoom, 10 / zoom, 10 / zoom);
-        ctx.strokeRect(p.x - 5 / zoom, p.y - 5 / zoom, 10 / zoom, 10 / zoom);
-      }
-      ctx.beginPath();
-      ctx.arc(handles.rotate.x, handles.rotate.y, 6 / zoom, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+      renderSelectionBorder(ctx, overlayState, {
+        x1: x, y1: y, x2: x + width, y2: y + height,
+        cx: x + width / 2, cy: y + height / 2, angle: 0,
+        selectionColors: [remoteConfig.selectionColor], dashed: true, activeEmbeddable: false,
+      });
+      paintHandles(handles);
     }
     if (laserOutline.length > 2) {
       ctx.save();
@@ -1283,18 +1262,8 @@
       ctx.restore();
     }
     if (marquee) {
-      const { x, y, width, height } = rectangleBetween(marquee.start, marquee.end);
-      ctx.save();
-      ctx.fillStyle = "rgba(105, 101, 219, 0.09)";
-      ctx.strokeStyle = "#6965db";
-      ctx.lineWidth = 1 / zoom;
-      ctx.setLineDash([6 / zoom, 4 / zoom]);
-      ctx.fillRect(x, y, width, height);
-      ctx.strokeRect(x, y, width, height);
-      ctx.restore();
+      renderSelectionElement(rectangleBetween(marquee.start, marquee.end), ctx, overlayState, remoteConfig.selectionColor);
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderRemoteCursors({ context: ctx, renderConfig: remoteConfig, appState, normalizedWidth: w, normalizedHeight: h });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
@@ -1593,6 +1562,8 @@
   }
 
   function pointerMove(event: PointerEvent) {
+    lastPointerMoveEvent = event;
+    lastPointerMoveCoords = getPoint(event);
     if (trackTouchMove(event)) return;
     publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
