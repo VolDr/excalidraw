@@ -5,7 +5,18 @@ second geometry/binding engine. Svelte is the UI host. This file tracks
 actual imports and the remaining architectural debt; the current PR is
 still an unverified draft.
 
-## Shared style and typography commands (current continuation)
+## Native host integration milestone (current draft)
+
+- Core document session additionally owns reciprocal caption layout and image crop/reset operations. Svelte adapters call the persistent session.
+- The Svelte canvas now invokes the original `renderStaticScene` with core AppState, original image bitmap cache and the same scene rendering options; the native overlay remains separate.
+- A separate built `@excalidraw/excalidraw/headless` export supplies original renderer, viewport, file decoding/export, library merge, encryption, reconciliation and backend serialization helpers. The React editor is not mounted by this path; transitive dependency elimination still requires audit.
+- Clipboard uses original Excalidraw JSON MIME/payload for compatible graphs, accepts older native payloads, and handles plain text and raster files. Native library import/export uses original file parser, serializer and merge algorithm.
+- Svelte persists committed scene/library/theme atomically in its own IndexedDB workspace. Pointer previews are not saved or exported. PWA build configuration reuses the repository's existing plugin; pinch uses the original viewport zoom calculation.
+- Original socket event names, room keys, message formats, encryption/decryption, restore/reconciliation sequence and backend services are shared. Native room UI explicitly creates/joins rooms, broadcasts committed scenes, saves encrypted scenes and files via the same Firebase service, receives peer changes and cursors. A joined room starts separately from the private local workspace; newly created room strips deleted objects and unrelated file data.
+- Encrypted snapshot links reuse the existing backend, encryption, and file storage. Room commits preserve deletion tombstones and monotonic versions on undo. Remote element changes reset snapshot history instead of undoing peer changes; granular collaborative undo/redo and follow/idle parity remain open.
+- No typecheck, build, tests, network room smoke or offline checks run per user direction. Production React entry point and fallback remain; this is implementation progress, not verified complete parity.
+
+## Shared style and typography commands (previous continuation)
 
 - `CoreEditorSession.previewStyleDocument` owns the existing style-property validation, roundness selection, immutable Excalidraw revision updates and document graph validation.
 - `CoreEditorSession.previewTypographyDocument` owns text-property mutations, original font metrics and bound-container reflow via `redrawTextBoundingBox`, and standalone text anchor preservation using `getTextAnchorRatios`. The command runs through the controller's existing preview transaction.
