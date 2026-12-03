@@ -1,15 +1,5 @@
-import {
-  compressData,
-  decompressData,
-} from "@excalidraw/excalidraw/data/encode";
-import {
-  decryptData,
-  generateEncryptionKey,
-  IV_LENGTH_BYTES,
-} from "@excalidraw/excalidraw/data/encryption";
-import { serializeAsJSON } from "@excalidraw/excalidraw/data/json";
+import { compressData, decompressData, decryptData, generateEncryptionKey, IV_LENGTH_BYTES, serializeAsJSON, t } from "@excalidraw/excalidraw/headless";
 import { isInitializedImageElement } from "@excalidraw/element";
-import { t } from "@excalidraw/excalidraw/i18n";
 
 import type { ImportedDataState } from "@excalidraw/excalidraw/data/types";
 import type {
@@ -22,7 +12,7 @@ import type {
   BinaryFiles,
 } from "@excalidraw/excalidraw/types";
 
-import { FILE_UPLOAD_MAX_BYTES } from "../app_constants";
+import { FILE_UPLOAD_MAX_BYTES } from "./storageConstants";
 
 import { encodeFilesForUpload } from "./FileManager";
 import { saveFilesToFirebase } from "./firebase";
@@ -30,11 +20,11 @@ import { saveFilesToFirebase } from "./firebase";
 export {
   isSyncableElement, getSyncableElements, isCollaborationLink,
   getCollaborationLinkData, generateCollaborationLinkData, getCollaborationLink,
-} from "@excalidraw/excalidraw/data/collaboration";
+} from "@excalidraw/excalidraw/headless";
 export type {
   SyncableExcalidrawElement, EncryptedData, SocketUpdateDataSource,
   SocketUpdateDataIncoming, SocketUpdateData,
-} from "@excalidraw/excalidraw/data/collaboration";
+} from "@excalidraw/excalidraw/headless";
 
 const BACKEND_V2_GET = import.meta.env.VITE_APP_BACKEND_V2_GET_URL;
 const BACKEND_V2_POST = import.meta.env.VITE_APP_BACKEND_V2_POST_URL;
@@ -161,10 +151,13 @@ export const exportToBackend = async (
       url.hash = `json=${json.id},${encryptionKey}`;
       const urlString = url.toString();
 
-      await saveFilesToFirebase({
+      const uploaded = await saveFilesToFirebase({
         prefix: `/files/shareLinks/${json.id}`,
         files: filesToUpload,
       });
+      if (uploaded.erroredFiles.length) {
+        return { url: null, errorMessage: t("alerts.couldNotCreateShareableLink") };
+      }
 
       return { url: urlString, errorMessage: null };
     } else if (json.error_class === "RequestTooLargeError") {
