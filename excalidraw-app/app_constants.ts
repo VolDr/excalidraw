@@ -11,21 +11,7 @@ export { WS_EVENTS, WS_SUBTYPES, ROOM_ID_BYTES, DELETED_ELEMENT_TIMEOUT } from "
 
 export { FILE_UPLOAD_MAX_BYTES, FILE_CACHE_MAX_AGE_SEC, FIREBASE_STORAGE_PREFIXES } from "./data/storageConstants";
 
-export const STORAGE_KEYS = {
-  LOCAL_STORAGE_ELEMENTS: "excalidraw",
-  LOCAL_STORAGE_APP_STATE: "excalidraw-state",
-  LOCAL_STORAGE_COLLAB: "excalidraw-collab",
-  LOCAL_STORAGE_THEME: "excalidraw-theme",
-  LOCAL_STORAGE_DEBUG: "excalidraw-debug",
-  VERSION_DATA_STATE: "version-dataState",
-  VERSION_FILES: "version-files",
-
-  IDB_LIBRARY: "excalidraw-library",
-  IDB_TTD_CHATS: "excalidraw-ttd-chats",
-
-  // do not use apart from migrations
-  __LEGACY_LOCAL_STORAGE_LIBRARY: "excalidraw-library",
-} as const;
+export { STORAGE_KEYS } from "./data/storageConstants";
 
 export const COOKIES = {
   AUTH_STATE_COOKIE: "excplus-auth",

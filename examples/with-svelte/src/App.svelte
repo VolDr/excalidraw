@@ -3,7 +3,7 @@
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
   import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor } from "./native/room";
-  import { generateCollaborationLinkData, getCollaborationLinkData, languages, setLanguage, t } from "@excalidraw/excalidraw/headless";
+  import { generateCollaborationLinkData, getCollaborationLinkData, t } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
   import type { ExportSceneData } from "@excalidraw/excalidraw";
@@ -49,9 +49,6 @@
     let alive = true;
     const restore = async () => {
       try {
-        const russian = languages.find((lang) => lang.code === "ru-RU");
-        if (russian) await setLanguage(russian);
-        if (!alive) return;
         storage = new WorkspaceStorage();
         const saved = await storage.load();
         if (!alive) return;
@@ -242,7 +239,7 @@
       const { openEncryptedSnapshot } = await import("./native/shareSnapshot");
       const next = await openEncryptedSnapshot(snapshotInput);
       // Do not replace edits made while the network request was pending.
-      if (room || committedScene !== before) throw new Error("Рисунок изменился во время загрузки. Откройте ссылку повторно.");
+      if (room || roomBusy || committedScene !== before || scene !== committedScene) throw new Error("Рисунок изменился во время загрузки. Откройте ссылку повторно.");
       scene = committedScene = next;
       documentEpoch++;
       persistWorkspace();
