@@ -76,6 +76,7 @@
   } from "./native/images";
   import {
     appendNativeArrow,
+    canReconnectNativeArrow,
     isNativeLinkedArrow,
     isNativeMultiLinkedArrow,
     nativeMultiLinkedPoints,
@@ -612,7 +613,8 @@
       }
       actionError = "";
     } catch (error) {
-      cancelStatsDrag();
+      if (statsDrag) cancelStatsDrag();
+      else if (drag.source === durableScene && drag.latest !== drag.source) onChange(drag.source);
       actionError = error instanceof Error ? error.message : String(error);
     }
   }
@@ -2560,11 +2562,14 @@
                (g.endpoint || g.pointIndex !== null)) {
       if (Math.hypot(dx, dy) > 0.2) {
         const element = g.original.elements.find((item) => item.id === g.id);
+        const ordinaryEnd = element && canReconnectNativeArrow(g.original, element)
+          ? g.endpoint ?? (!g.pointIndices && g.pointIndex === 0 ? "start" :
+            !g.pointIndices && g.pointIndex === element.points.length - 1 ? "end" : null)
+          : null;
         const next = g.pointIndices
           ? translateLinearPoints(g.original, g.id, g.pointIndices, { x: dx, y: dy })
-          : g.endpoint && element &&
-          (isNativeLinkedArrow(g.original, element) || isNativeMultiLinkedArrow(g.original, element))
-          ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
+          : ordinaryEnd
+          ? reconnectNativeEndpoint(g.original, g.id, ordinaryEnd, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
             ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && canEditElbowEndpoints(element)
@@ -2703,7 +2708,11 @@
         // Elbow routing uses the original core algorithm. Do not silently
         // insert a normal arrow if the route was rejected.
         const next = tool === "elbow"
-          ? routed
+          ? routed !== plain && bindingEnabled(event)
+            ? reconnectNativeOrbitEndpoint(
+                reconnectNativeOrbitEndpoint(routed, preview.id, "start", g.start, true, bindingSnapping(event)),
+                preview.id, "end", getPoint(event), true, bindingSnapping(event))
+            : routed
           : preview.type === "arrow"
             ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event), bindingEnabled(event), bindingSnapping(event))
             : plain;
