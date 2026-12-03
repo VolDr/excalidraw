@@ -4,7 +4,7 @@ import { pointFrom } from "@excalidraw/math";
 import type { LocalPoint, GlobalPoint } from "@excalidraw/math";
 import { finalizePathGeometry } from "@excalidraw/excalidraw/headless";
 import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
-import type { ExcalidrawElement } from "@excalidraw/element/types";
+import type { ExcalidrawElement, ExcalidrawLinearElement } from "@excalidraw/element/types";
 
 import {
   canEditNativeLinearPoints,
@@ -71,7 +71,7 @@ export function finalizeLinearDraft(
 export const canEditLinearPoints = canEditNativeLinearPoints;
 
 /** Production editor uses graph-aware eligibility; legacy independent helpers remain compatible. */
-export const canEditLinearInDocument = (scene: Pick<SceneFile, "elements">, element: ExcalidrawElement) => canEditCoreLinearGraph(scene.elements, element);
+export const canEditLinearInDocument = (scene: Pick<SceneFile, "elements">, element: ExcalidrawElement): element is ExcalidrawLinearElement => canEditCoreLinearGraph(scene.elements, element);
 
 export function linearPointLocations(
   element: ExcalidrawElement,
@@ -161,6 +161,8 @@ export function dragLinearPoints(
 }
 
 /** Midpoints are provided by Excalidraw's original segment geometry. */
+export function linearSegmentMidpoints(element: ExcalidrawElement): Point[] | null;
+export function linearSegmentMidpoints(element: ExcalidrawElement, document: Pick<SceneFile, "elements"> | undefined, state?: AppState): (Point | null)[] | null;
 export function linearSegmentMidpoints(
   element: ExcalidrawElement,
   document?: Pick<SceneFile, "elements">,
@@ -174,7 +176,8 @@ export function linearSegmentMidpoints(
       { length: element.points.length - 1 },
       (_, i) => LinearElementEditor.getSegmentMidPoint(element, i + 1, map),
     );
-    return midpoints.map(p => p && p.every(Number.isFinite) ? { x: p[0], y: p[1] } : null);
+    const result = midpoints.map(p => p && p.every(Number.isFinite) ? { x: p[0], y: p[1] } : null);
+    return !state && result.some(p => !p) ? null : result;
   } catch {
     // An unsupported imported path must never break pointer hit-testing.
     return null;
