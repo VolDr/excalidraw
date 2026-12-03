@@ -74,3 +74,5 @@ export { copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySuppo
 
 export { actionConvertIndependentShapeCore, canConvertIndependentShape } from "./actions/shapeConversionCore";
 export { actionLinkCore, isSafeNativeLink } from "./actions/hyperlinkCore";
+
+export { actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore } from "./actions/canvasActionsCore";

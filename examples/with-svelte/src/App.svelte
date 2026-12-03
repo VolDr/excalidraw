@@ -450,6 +450,7 @@
         collaborative={!!roomLink}
         onChange={sceneChanged}
         onCommit={sceneCommitted}
+        onThemeChange={(next) => { theme = next; persistWorkspace(); }}
         onSaveDocument={() => { if (ready && (!roomLink || roomReady) && !roomBusy) saveFile(); }}
         onOpenDocument={() => { if (ready && !roomLink && !roomBusy) input.click(); }}
         {library}

@@ -46,7 +46,7 @@ export class DocumentActionTransaction {
          (isConvertibleLinearType(old.type) && isConvertibleLinearType(candidate.type)));
       if (old && ((old.type !== candidate.type && !approvedConversion) || !same(old.customData, candidate.customData) ||
           (old.isDeleted && !candidate.isDeleted) ||
-          (old.locked && !lockAction) || (old.locked !== candidate.locked && !lockAction))) {
+          (old.locked && !lockAction && !(name === "clearCanvas" && same({ ...old, isDeleted: true, version: candidate.version, versionNonce: candidate.versionNonce, updated: candidate.updated, index: candidate.index }, candidate))) || (old.locked !== candidate.locked && !lockAction))) {
         throw new Error("Action modified protected element data");
       }
       if (![candidate.x, candidate.y, candidate.width, candidate.height, candidate.angle].every(Number.isFinite) ||

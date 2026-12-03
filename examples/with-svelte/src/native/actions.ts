@@ -1,5 +1,5 @@
 import {
-  ActionManagerCore, DocumentActionTransaction, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
+  ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -18,6 +18,7 @@ import type { AppState } from "@excalidraw/excalidraw/types";
 import type { EditorInterface } from "@excalidraw/common";
 import type { SceneFile } from "./scene";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
+import { advanceDuplicatedListMarkers } from "@excalidraw/element";
 
 type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
   perform: (...args: Parameters<Action<any, SceneActionHost>["perform"]>) => ActionResult;
@@ -25,6 +26,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore,
   actionConvertIndependentShapeCore, actionLinkCore,
   actionToggleObjectsSnapModeCore,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -48,7 +50,8 @@ type Options = {
   apply: (name: ActionName, previous: SceneFile, elements: readonly ExcalidrawElement[], result: Exclude<ActionResult, false>, before: AppState) => void;
   onError: (message: string) => void;
   history: (direction: "undo" | "redo") => void;
-  afterDuplicate: (ids: readonly string[]) => void;
+  confirmClear: () => boolean;
+  changeTheme: (theme: AppState["theme"]) => void;
   hostCommand: (name: ActionName, value: unknown) => void;
 };
 
@@ -68,7 +71,7 @@ export function createNativeActionRuntime(options: Options) {
     get state() { return current().tx.state; },
     get scene() { return current().tx.scene; },
     get editorInterface() { return options.getInterface(); },
-    props: { UIOptions: { canvasActions: {} } },
+    props: { UIOptions: { canvasActions: { changeViewBackgroundColor: true, clearCanvas: true, toggleTheme: true } }, onThemeChange: options.changeTheme },
     // The native host currently has no animated locked viewport transitions.
     viewport: { isLockedTransitionPending: false, getOffsets: () => ({ top: 24, bottom: 24, left: 24, right: 24 }) },
     duplicate: { advanceListMarkers: elements => { current().duplicatedIds = elements.map(el => el.id); } },
@@ -86,8 +89,15 @@ export function createNativeActionRuntime(options: Options) {
       const { source, tx, name } = current();
       if (!name || source !== options.getDocument()) throw new Error("Stale action result");
       if (result.files || result.replaceFiles) throw new Error("File actions require the native file host");
-      options.apply(name, source, tx.adopt(name, result), result, tx.state);
-      if (name === "duplicateSelection" && current().duplicatedIds?.length) options.afterDuplicate(current().duplicatedIds!);
+      let finalResult = result;
+      if (name === "duplicateSelection" && result.elements && current().duplicatedIds?.length) {
+        const ids = new Set(current().duplicatedIds);
+        tx.scene.replaceAllElements([...result.elements], { skipValidation: true });
+        const duplicated = tx.scene.getElementsIncludingDeleted().filter(el => ids.has(el.id));
+        advanceDuplicatedListMarkers(duplicated, tx.scene);
+        finalResult = { ...result, elements: tx.scene.getElementsIncludingDeleted() };
+      }
+      options.apply(name, source, tx.adopt(name, finalResult), finalResult, tx.state);
     },
     () => current().tx.state,
     () => current().tx.scene.getElementsIncludingDeleted(),
@@ -101,6 +111,7 @@ export function createNativeActionRuntime(options: Options) {
       ...action,
       perform: (elements, state, value, app) => {
         current().name = action.name;
+        if (action.name === "clearCanvas" && !options.confirmClear()) return false;
         return (action as NativeAction).perform.call(action, elements, state, value, app);
       },
     });
@@ -151,7 +162,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
-    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink",
+    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme",
   ]);
   return {
     listCommands() {

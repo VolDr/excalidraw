@@ -5,8 +5,8 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, advanceDuplicatedListMarkers, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
-  import { canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, DocumentActionTransaction, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
+  import { canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -145,13 +145,14 @@
     onCommit?: (scene: SceneFile) => void;
     onSaveDocument?: () => void;
     onOpenDocument?: () => void;
+    onThemeChange?: (theme: AppState["theme"]) => void;
     library?: LibraryItems;
     onLibraryChange?: (items: LibraryItems) => void;
     roomCursors?: readonly RoomCursor[];
     onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
+  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let libraryError = $state("");
@@ -353,7 +354,7 @@
       event.preventDefault();
       paletteIndex = Math.max(0, Math.min(paletteResults.length - 1, paletteIndex + (event.key === "ArrowDown" ? 1 : -1)));
       document.getElementById("native-command-" + paletteIndex)?.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" && event.target === paletteInput) {
       event.preventDefault();
       if (paletteResults[paletteIndex]) runPalette(paletteResults[paletteIndex].name);
     } else return;
@@ -560,11 +561,15 @@
         case "copyText": void copyRendered("text"); break;
       }
     },
-    afterDuplicate: ids => advanceDuplicateMarkers(ids),
+    confirmClear: () => window.confirm("Очистить весь рисунок? Это действие можно отменить."),
+    changeTheme: next => onThemeChange?.(next),
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       if (name === "deselect") return true;
+      if (name === "clearCanvas") return !collaborative && document.elements.some(el => !el.isDeleted);
+      if (name === "toggleTheme") return !!onThemeChange;
+      if (name === "changeViewBackgroundColor") return !collaborative;
       if (name === "toggleShapeSwitch") return roots.length > 0 && roots.length === ids.length && roots.every(canConvertIndependentShape);
       if (name === "hyperlink") return roots.length === 1 && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
       if (name === "loadScene") return !collaborative && !!onOpenDocument;
@@ -623,7 +628,6 @@
       return true;
     },
     apply: (name, previous, elements, result, before) => {
-      lastActionCommit = null;
       const patch: Partial<AppState> = {};
       // Actions generally return the entire AppState. Adopt only changed
       // fields, never overwrite unrelated state with a stale snapshot.
@@ -641,7 +645,14 @@
         const allowed = new Set(elements.filter((el) => !el.isDeleted && !el.locked && !isBoundToContainer(el)).map((el) => el.id));
         patch.selectedElementIds = Object.fromEntries(Object.entries(patch.selectedElementIds).filter(([id, selected]) => selected && allowed.has(id)));
       }
+      // Clear resets document content, not host dimensions or local preferences.
+      if (name === "clearCanvas") {
+        for (const key of Object.keys(patch) as (keyof AppState)[]) {
+          if (!["selectedElementIds", "selectedGroupIds", "editingGroupId", "activeTool", "viewBackgroundColor", "lockedMultiSelections", "croppingElementId", "isCropping", "showHyperlinkPopup"].includes(key)) delete patch[key];
+        }
+      }
       const metadata: Record<string, unknown> = {};
+      if (!collaborative && patch.viewBackgroundColor !== undefined) metadata.viewBackgroundColor = patch.viewBackgroundColor;
       if (!collaborative && patch.gridModeEnabled !== undefined) metadata.gridModeEnabled = patch.gridModeEnabled;
       if (!collaborative && patch.objectsSnapModeEnabled !== undefined) metadata.objectsSnapModeEnabled = patch.objectsSnapModeEnabled;
       if (patch.lockedMultiSelections !== undefined) metadata.lockedMultiSelections = patch.lockedMultiSelections;
@@ -654,7 +665,7 @@
       // and other editor-only preferences never create a scene history step.
       if (next !== previous) {
         if (result.captureUpdate === CaptureUpdateAction.IMMEDIATELY) {
-          lastActionCommit = commit(previous, next) ?? null;
+          commit(previous, next);
         } else {
           editorSession.replaceDocument(next);
           onChange(next);
@@ -686,18 +697,6 @@
     onError: (message) => { actionError = message; },
   });
 
-  let lastActionCommit: SceneFile | null = null;
-  function advanceDuplicateMarkers(ids: readonly string[]) {
-    const previous = lastActionCommit;
-    if (!previous) return;
-    const tx = new DocumentActionTransaction(previous.elements, coreController.getAppState());
-    try {
-      const duplicates = tx.scene.getElementsIncludingDeleted().filter(el => ids.includes(el.id));
-      if (!advanceDuplicatedListMarkers(duplicates, tx.scene).length) return;
-      const elements = tx.adopt("duplicateSelection", { elements: tx.scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
-      if (elements !== previous.elements) commit(previous, { ...previous, elements: [...elements] });
-    } finally { tx.destroy(); }
-  }
   function commit(previous: SceneFile, next: SceneFile) {
     if (previous === next) {
       return;
@@ -1640,7 +1639,7 @@
     }
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
-    if (appState.viewModeEnabled && tool !== "hand") return;
+    if (paletteOpen || (appState.viewModeEnabled && tool !== "hand")) return;
     clearSnapping();
     if (tool === "selection" && event.button === 0 && appState.croppingElementId) {
       const crop = cropHandleAt(start, event.pointerType);
@@ -2359,6 +2358,11 @@
     {/if}
     <span class="separator"></span>
     <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">Команды</button>
+    <button onclick={() => actions.execute("toggleTheme")}>{t(theme === "dark" ? "buttons.lightMode" : "buttons.darkMode")}</button>
+    {#if !collaborative}
+      <label>{t("labels.canvasBackground")}<input type="color" value={colorForInput(appState.viewBackgroundColor)} onchange={(event) => actions.execute("changeViewBackgroundColor", { viewBackgroundColor: event.currentTarget.value })} /></label>
+      <button onclick={() => actions.execute("clearCanvas")}>{t("labels.clearCanvas")}</button>
+    {/if}
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
     <button aria-pressed={appState.objectsSnapModeEnabled} onclick={() => actions.execute("objectsSnapMode")}>{t("buttons.objectsSnapMode")}</button>
     <button aria-pressed={appState.viewModeEnabled} onclick={() => actions.execute("viewMode")}>{t("labels.viewMode")}</button>
