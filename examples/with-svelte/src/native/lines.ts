@@ -1,9 +1,9 @@
 import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement } from "@excalidraw/element";
 import { getSizeFromPoints } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
-import type { LocalPoint } from "@excalidraw/math";
+import type { LocalPoint, GlobalPoint } from "@excalidraw/math";
 import { finalizePathGeometry } from "@excalidraw/excalidraw/headless";
-import type { AppState } from "@excalidraw/excalidraw/types";
+import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 
 import {
@@ -132,6 +132,27 @@ export function translateLinearPoints(
   return moveNativeLinearPointsWithCore(scene, id, new Map(indices.map(i => [
     i, { x: points[i].x + delta.x, y: points[i].y + delta.y },
   ] as const)));
+}
+
+/** Translate a selected vertex set using the original pointer drag modifiers. */
+export function dragLinearPoints(
+  scene: SceneFile, id: string, indices: readonly number[], referenceIndex: number,
+  start: Point, pointer: Point, gridSize: NullableGridSize, angleLocked: boolean,
+): SceneFile {
+  const element = scene.elements.find(el => el.id === id);
+  if (!element || !canEditLinearPoints(element) || !indices.includes(referenceIndex)) return scene;
+  try {
+    const map = nativeElementsMap(scene);
+    const reference = LinearElementEditor.getPointAtIndexGlobalCoordinates(element, referenceIndex, map);
+    const delta = LinearElementEditor.getPointDragDelta(
+      element, map, referenceIndex, pointFrom<GlobalPoint>(pointer.x, pointer.y),
+      { x: start.x - reference[0], y: start.y - reference[1] }, gridSize,
+      angleLocked && indices.length === 1,
+    );
+    const local = element.points[referenceIndex];
+    const target = LinearElementEditor.getPointGlobalCoordinates(element, pointFrom<LocalPoint>(local[0] + delta[0], local[1] + delta[1]), map);
+    return translateLinearPoints(scene, id, indices, { x: target[0] - reference[0], y: target[1] - reference[1] });
+  } catch { return scene; }
 }
 
 /** Midpoints are provided by Excalidraw's original segment geometry. */
