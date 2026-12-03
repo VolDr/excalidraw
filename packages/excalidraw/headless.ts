@@ -3,7 +3,7 @@
  * importing the React editor entry point or mounting an editor component.
  */
 export { renderStaticScene, cancelStaticSceneThrottle } from "./renderer/staticScene";
-export { zoomToFitBounds, DEFAULT_OVERSCROLL } from "./viewport";
+export { zoomToFitBounds, DEFAULT_OVERSCROLL, getViewportForZoomWithScrollConstraints } from "./viewport";
 export { exportScene } from "./scene/export";
 export { parseFileContents, loadLibraryFromBlob } from "./data/blob";
 export { serializeLibraryAsJSON } from "./data/json";
