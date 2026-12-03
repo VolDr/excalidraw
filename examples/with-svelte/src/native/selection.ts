@@ -91,6 +91,7 @@ export function duplicateSelection(
     return duplicateNativeFrameWithCore(scene, ids[0], offset);
   }
   const requested = new Set(editableSelection(scene, ids));
+  if (requested.size !== new Set(ids).size) return { scene, ids: [] };
   const selected = new Set<string>();
   const copiedParents = new Set<string>();
 
