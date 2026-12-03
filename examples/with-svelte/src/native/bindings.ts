@@ -1,5 +1,6 @@
 import {
   getGlobalFixedPointForBindableElement,
+  getSnapOutlineMidPoint,
   intersectElementWithLineSegment,
   isElbowArrow,
   LinearElementEditor,
@@ -21,6 +22,8 @@ import {
   reconnectNativeOrbitElbowWithCore,
   reconnectNativeArrowWithCore,
   updateNativeElement,
+  DEFAULT_NATIVE_BINDING_SNAPPING,
+  type NativeBindingSnapping,
 } from "./coreAdapter";
 import { hitTest } from "./scene";
 
@@ -356,6 +359,7 @@ export function reconnectNativeOrbitEndpoint(
   endpoint: End,
   pointer: Point,
   bindingEnabled = true,
+  snapping: NativeBindingSnapping = DEFAULT_NATIVE_BINDING_SNAPPING,
 ): SceneFile {
   if (![pointer.x, pointer.y].every(Number.isFinite)) {
     return scene;
@@ -429,6 +433,7 @@ export function reconnectNativeOrbitEndpoint(
     endpoint,
     pointer,
     selected?.id ?? null,
+    snapping,
   );
   if (next === scene) {
     return scene;
@@ -638,6 +643,16 @@ const findTarget = (scene: SceneFile, at: Point): Box | null => {
   return null;
 };
 
+/** Use the original midpoint candidate only when the actual pointer is within
+ * the zoom-dependent threshold. Otherwise retain the established outline
+ * anchor policy for supported native inside-mode arrows. */
+function nativeBindingAnchor(scene: SceneFile, shape: Box, at: Point, toward: Point, snapping?: NativeBindingSnapping): Point {
+  const midpoint = snapping?.midpoint
+    ? getSnapOutlineMidPoint(pointFrom<GlobalPoint>(at.x, at.y), shape, nativeElementsMap(scene), snapping.zoom, { elbowed: false })
+    : undefined;
+  return midpoint ? { x: midpoint[0], y: midpoint[1] } : outline(scene, shape, toward);
+}
+
 /** Create a new arrow and reciprocal bindings in one immutable transaction. */
 export function appendNativeArrow(
   scene: SceneFile,
@@ -645,6 +660,7 @@ export function appendNativeArrow(
   startAt: Point,
   endAt: Point,
   bindingEnabled = true,
+  snapping?: NativeBindingSnapping,
 ): SceneFile {
   if (!bindingEnabled || !isTwoPointArrow(element)) {
     return { ...scene, elements: [...scene.elements, element] };
@@ -653,10 +669,10 @@ export function appendNativeArrow(
   const foundEnd = findTarget(scene, endAt);
   const endBox = foundEnd?.id === startBox?.id ? null : foundEnd;
   const start = startBox
-    ? outline(scene, startBox, endBox ? center(endBox) : endAt)
+    ? nativeBindingAnchor(scene, startBox, startAt, endBox ? center(endBox) : endAt, snapping)
     : startAt;
   const end = endBox
-    ? outline(scene, endBox, startBox ? center(startBox) : startAt)
+    ? nativeBindingAnchor(scene, endBox, endAt, startBox ? center(startBox) : startAt, snapping)
     : endAt;
   const arrow = withEndpoints(element, start, end);
   const created = {
@@ -718,6 +734,7 @@ export function reconnectNativeEndpoint(
   endpoint: End,
   pointer: Point,
   bindingEnabled = true,
+  snapping?: NativeBindingSnapping,
 ): SceneFile {
   if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) {
     return scene;
@@ -733,7 +750,7 @@ export function reconnectNativeEndpoint(
     opposite === "start" ? el.startBinding : el.endBinding;
   const found = bindingEnabled ? findTarget(scene, pointer) : null;
   const shape = found?.id === otherBinding?.elementId ? null : found;
-  const target = shape ? outline(scene, shape, before[opposite]) : pointer;
+  const target = shape ? nativeBindingAnchor(scene, shape, pointer, before[opposite], snapping) : pointer;
   if (
     !shape &&
     !oldBinding &&
