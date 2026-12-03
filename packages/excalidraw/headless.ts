@@ -100,3 +100,5 @@ export { getShortcutKey } from "./shortcut";
 export { fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor } from "./components/bucketFillCore";
 
 export { finalizeRecognizedShape } from "./components/drawShapeCore";
+
+export { getEditableCaption, editDocumentCaption } from "./actions/captionEditingCore";
