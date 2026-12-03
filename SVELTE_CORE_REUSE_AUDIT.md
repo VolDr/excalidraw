@@ -1,5 +1,27 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Latest continuation from 26ae49d (implementation only)
+
+- Original grid toggle action extracted as `gridModeCore.ts`; React registers
+  the same action and native Svelte calls it. Native grid drawing/dragging
+  delegates to original grid and drag math. General action host and object
+  snapping are still outstanding.
+- Original `renderInteractiveScene` is mounted directly with a minimal
+  rendering host contract. Original selection, collaborator, marquee and
+  transform-handle painting is reused; protected specialized native gesture
+  affordances remain and must be reconciled with the original pointer path.
+- Live core scene synchronization is durable-only; preview computations
+  still use isolated scenes. Pointer-up and cancellation now account for
+  final coordinates, rejected previews and pointer-capture ownership.
+- Interactive raster crop delegates to `cropElement`, `uncropElementSides`,
+  `resizeTest`, `getResizeOffsetXY` and the original crop renderer. Original
+  crop content pan math is extracted as `moveCropRegion` and consumed by
+  both React and Svelte via their respective transaction paths.
+- Room-leave failure preserves the mounted native editor and local history.
+  Added regression fixtures for grid drag and crop resize/pan/uncrop.
+- No build, typecheck, unit/browser tests or CI executed. No parity or
+  React-free bundle claim. All previous acceptance requirements remain.
+
 ## Final-migration continuation (implementation only)
 
 - Original `History` and `HistoryDelta` now live in the element package; React

@@ -1,5 +1,6 @@
 import { CoreEditorSession, changeCoreDocumentGroups, deleteCoreDocumentElements, validateFractionalIndices } from "@excalidraw/element";
 import { describe, expect, it } from "vitest";
+import type { NullableGridSize } from "@excalidraw/excalidraw/types";
 
 import { blankScene, createShape } from "./scene";
 import { indexInsertedNativeElements } from "./ordering";
@@ -245,6 +246,27 @@ describe("shared collaboration-aware history", () => {
       const redone = session.redo();
       expect(redone.elements.find((el) => el.id === first.id)?.x).toBe(first.x + 12);
       expect(redone.elements.find((el) => el.id === second.id)?.y).toBe(second.y + 25);
+    } finally {
+      session.destroy();
+    }
+  });
+});
+
+describe("shared grid drag", () => {
+  it("snaps a gesture through the original drag engine without mutating its baseline", () => {
+    const first = createShape("rectangle", { x: 0, y: 0 }, { x: 80, y: 60 });
+    const original = { ...blankScene(), elements: [first] };
+    const session = new CoreEditorSession(original);
+    try {
+      const snapped = session.previewDragDocument(original, [first.id], 26, 34, 20 as NonNullable<NullableGridSize>);
+      expect(snapped.elements[0].x).toBeCloseTo(20);
+      expect(snapped.elements[0].y).toBeCloseTo(40);
+      const unsnapped = session.previewDragDocument(original, [first.id], 26, 34);
+      expect(unsnapped.elements[0].x).toBeCloseTo(26);
+      expect(unsnapped.elements[0].y).toBeCloseTo(34);
+      expect(first.x).toBe(0);
+      expect(first.y).toBe(0);
+      expect(session.document).toBe(original);
     } finally {
       session.destroy();
     }

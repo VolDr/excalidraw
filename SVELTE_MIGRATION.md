@@ -11,9 +11,9 @@ and production entry point are preserved until parity is established.
 
 | Area | Implemented | Remaining / not verified |
 | --- | --- | --- |
-| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility and extracted original action dispatcher | Specialized binding/linear/frame adapters; register and execute original actions in native host |
-| Rendering | Original static renderer and caches; separate interactive canvas, frame-batched rendering, shared selection-border and remote-cursor paint | Remaining native handle/gesture paint, original interactive renderer, snapping, all embedded/SVG and uncommon element editing, visual parity |
-| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch | Full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing |
+| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | Specialized binding/linear/frame adapters; register and execute original actions in native host |
+| Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, object snapping, embedded/SVG and uncommon element editing, visual parity |
+| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing |
 | Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
 | History | Existing offline ElementsDelta replay/snapshot fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
 | App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader and some shared labels; native library panel and PWA configuration | Older/invalid storage recovery, language selection and all labels, install/file handler/share-target parity, accessibility, production deployment |
@@ -67,6 +67,31 @@ not established.
 No compatibility fallback or production React entry point has been removed.
 The current work does not establish feature parity or a React-free bundle.
 The new collaborative-history regression fixture is added but not executed.
+
+## Continuation from 26ae49d (implementation only)
+
+- Native grid preference uses the original action and drag/drawing geometry.
+  Grid is not captured as an element edit. Object snapping and complete
+  modifier/resize parity remain open.
+- Native calls the original `renderInteractiveScene` using a narrowed,
+  framework-independent rendering contract. Guarded native gesture handles
+  remain until corresponding editing operations are safe; original React
+  renderer defaults are unchanged.
+- The persistent core scene receives durable documents rather than every
+  pointer preview. Pointer-up consumes the final coordinate, cancelled or
+  rejected gestures restore the correct baseline, and external document
+  replacement releases pointer capture. Isolated core transactions still
+  copy scene elements; large-scene performance is not measured.
+- Interactive raster cropping uses original crop/uncrop and resize-handle
+  hit testing, original crop rendering and modifiers. Crop-window content
+  panning is shared with React, including rotation, flip and edge clamping.
+  Existing native import/graph eligibility is retained.
+- Failed room-leave attempts no longer unmount the active editor and lose
+  its undo stack. Room/local boundaries retain independent session lifetimes.
+- Added grid and interactive crop regression fixtures; none were executed.
+  Full action dispatch, object snapping, all tools, rich text/links/embeds,
+  complete UI and localization, unified offline history, production cutover,
+  React removal and browser acceptance remain unfinished.
 
 ## Acceptance requirements
 

@@ -793,10 +793,18 @@
     }
   }
 
+  // Grid is an editor preference, not an element-history operation.
+  function preserveGridPreferences(document: SceneFile): SceneFile {
+    if (collaborative || document.appState.gridModeEnabled === appState.gridModeEnabled) return document;
+    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled } };
+    editorSession.replaceDocument(next);
+    return next;
+  }
+
   function undo() {
     if (gesture || textEditor) return;
     if (editorSession.canUndo) {
-      const previous = editorSession.undo(scene);
+      const previous = preserveGridPreferences(editorSession.undo(scene));
       onChange(previous);
       onCommit?.(previous);
       refreshHistory();
@@ -807,7 +815,7 @@
   function redo() {
     if (gesture || textEditor) return;
     if (editorSession.canRedo) {
-      const next = editorSession.redo(scene);
+      const next = preserveGridPreferences(editorSession.redo(scene));
       onChange(next);
       onCommit?.(next);
       refreshHistory();
@@ -1418,7 +1426,7 @@
         return;
       }
       const hit = pickElement(scene.elements, start, 8 / zoom);
-      if (hit?.id === appState.croppingElementId) {
+      if (hit && hit.id === appState.croppingElementId) {
         const image = hit.type === "image" && hit.fileId ? imageCache.get(hit.fileId) : null;
         if (hit.type === "image" && hit.crop && image) {
           viewport.setPointerCapture(event.pointerId);
