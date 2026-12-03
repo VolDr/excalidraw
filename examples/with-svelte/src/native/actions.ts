@@ -57,7 +57,7 @@ type Options = {
   confirmClear: () => boolean;
   changeTheme: (theme: AppState["theme"]) => void;
   hostCommand: (name: ActionName, value: unknown) => void;
-  duplicateComplex: (document: SceneFile, state: AppState) => ActionResult | undefined;
+  duplicateComplex?: (document: SceneFile, state: AppState) => ActionResult | undefined;
 };
 
 /**
@@ -124,7 +124,7 @@ export function createNativeActionRuntime(options: Options) {
         if (action.name === "toggleWrap") current().restorableIds = wrap.restorableIds(elements, state);
         if (action.name === "clearCanvas" && !options.confirmClear()) return false;
         if (action.name === "duplicateSelection" && !state.selectedLinearElement?.isEditing) {
-          const result = options.duplicateComplex(current().source, state);
+          const result = options.duplicateComplex?.(current().source, state);
           if (result !== undefined) {
             if (result && result.elements) {
               const existing = new Set(current().source.elements.map(el => el.id));
