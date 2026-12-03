@@ -552,35 +552,14 @@ export class LinearElementEditor {
       element.points.length - 1,
     );
 
-    // Determine if point movement should happen and how much
-    let deltaX = 0;
-    let deltaY = 0;
-    if (shouldRotateWithDiscreteAngle(event) && singlePointDragged) {
-      const [width, height] = LinearElementEditor._getShiftLockedDelta(
-        element,
-        elementsMap,
-        pivotPoint,
-        pointFrom(scenePointerX, scenePointerY),
-        event[KEYS.CTRL_OR_CMD] ? null : app.getEffectiveGridSize(),
-        customLineAngle,
-      );
-      const target = pointFrom<LocalPoint>(
-        width + pivotPoint[0],
-        height + pivotPoint[1],
-      );
-      deltaX = target[0] - draggingPoint[0];
-      deltaY = target[1] - draggingPoint[1];
-    } else {
-      const newDraggingPointPosition = LinearElementEditor.createPointAt(
-        element,
-        elementsMap,
-        scenePointerX - linearElementEditor.pointerOffset.x,
-        scenePointerY - linearElementEditor.pointerOffset.y,
-        event[KEYS.CTRL_OR_CMD] ? null : app.getEffectiveGridSize(),
-      );
-      deltaX = newDraggingPointPosition[0] - draggingPoint[0];
-      deltaY = newDraggingPointPosition[1] - draggingPoint[1];
-    }
+    const [deltaX, deltaY] = LinearElementEditor.getPointDragDelta(
+      element, elementsMap, lastClickedPoint,
+      pointFrom<GlobalPoint>(scenePointerX, scenePointerY),
+      linearElementEditor.pointerOffset,
+      event[KEYS.CTRL_OR_CMD] ? null : app.getEffectiveGridSize(),
+      shouldRotateWithDiscreteAngle(event) && singlePointDragged,
+      customLineAngle,
+    );
 
     // Apply the point movement if needed
     let suggestedBinding: AppState["suggestedBinding"] = null;
@@ -1915,6 +1894,32 @@ export class LinearElementEditor {
         y: element.y + rotatedOffset[1],
       });
     }
+  }
+
+  /** Original local-space vertex drag delta, shared by both editor hosts. */
+  static getPointDragDelta(
+    element: ExcalidrawLinearElement,
+    elementsMap: ElementsMap,
+    index: number,
+    pointer: GlobalPoint,
+    pointerOffset: { x: number; y: number },
+    gridSize: NullableGridSize,
+    angleLocked: boolean,
+    customLineAngle?: number,
+  ): LocalPoint {
+    const draggingPoint = element.points[index];
+    const pivotPoint = element.points[index === 0 ? 1 : index - 1];
+    if (angleLocked) {
+      const [width, height] = LinearElementEditor._getShiftLockedDelta(
+        element, elementsMap, pivotPoint, pointer, gridSize,
+        customLineAngle ?? determineCustomLinearAngle(pivotPoint, draggingPoint),
+      );
+      return pointFrom(width + pivotPoint[0] - draggingPoint[0], height + pivotPoint[1] - draggingPoint[1]);
+    }
+    const next = LinearElementEditor.createPointAt(
+      element, elementsMap, pointer[0] - pointerOffset.x, pointer[1] - pointerOffset.y, gridSize,
+    );
+    return pointFrom(next[0] - draggingPoint[0], next[1] - draggingPoint[1]);
   }
 
   private static _getShiftLockedDelta(
