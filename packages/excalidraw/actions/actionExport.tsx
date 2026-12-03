@@ -24,7 +24,7 @@ import "../components/ToolIcon.scss";
 
 import { register } from "./register";
 import { actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore } from "./exportPreferencesCore";
-import { actionSaveFileToDiskMetadata, actionLoadSceneMetadata } from "./hostActionMetadata";
+import { actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata } from "./hostActionMetadata";
 
 import type { JSONExportData } from "../data/json";
 
@@ -217,10 +217,8 @@ function prepareDataForJSONExport(
 // ---------------------------------------------------------------------------
 
 export const actionSaveToActiveFile = register({
-  name: "saveToActiveFile",
-  label: "buttons.save",
+  ...actionSaveToActiveFileMetadata,
   icon: ExportIcon,
-  trackEvent: { category: "export" },
   predicate: (elements, appState, props, app) => {
     return (
       !!app.props.UIOptions.canvasActions.saveToActiveFile &&
@@ -287,8 +285,6 @@ export const actionSaveToActiveFile = register({
       onExportInProgress = false;
     }
   },
-  keyTest: (event) =>
-    event.key === KEYS.S && event[KEYS.CTRL_OR_CMD] && !event.shiftKey,
 });
 
 export const actionSaveFileToDisk = register({
