@@ -1,6 +1,38 @@
 # Svelte migration: Excalidraw core reuse audit
 
-## Multi-point bindings, embeds and native UI continuation (implementation only)
+## Numeric drag, ordinary arrow binding and room lifecycle continuation (implementation only)
+
+- Native numeric fields now support mouse/touch/pen label dragging through
+  the original single and multiple selection stats handlers, including
+  stepped changes with Shift. Each animation-frame preview is recomputed
+  from the gesture baseline; release adopts one document transaction,
+  cancellation or a peer document replacement discards the preview.
+  Grid step remains a local preference. Frame resize candidate highlighting
+  uses the original callback output; final frame membership is applied only
+  on release. The pointer gesture is captured and cancelled on loss of
+  capture, stale selection, document replacement or Escape.
+- Fixed original shared statistics crop handlers: reflected Y coordinates,
+  scene-unit to natural-pixel conversion for relative changes, and vertical
+  minimum size. Arrow stats movement now detaches reciprocal bindings on
+  the live Scene element instead of mutating the gesture snapshot.
+- Previously unbound independent ordinary arrows can acquire endpoint
+  bindings using the existing core solver. Opposite endpoints, intermediate
+  vertices and unrelated elements are validated before adoption. Newly
+  drawn elbows attempt both endpoint bindings through the existing orbit
+  router; unsupported mixed graphs are not force-bound.
+- Shared geometry transition validation now includes freedraw points.
+- Room reconciliation retains unchanged element identities after the
+  original isolated restore/reconcile/bump pipeline. Image download errors
+  are eligible for retry on reconnect; duplicate requests are deduplicated
+  and asynchronous image loads do not overwrite existing files. Persistence
+  completion checks the connection identity before clearing the dirty flag.
+- Tests, typecheck, builds and CI were not manually run. The new interaction
+  paths, exact original gesture/visual parity, complex grouped/bound arrows,
+  mobile and stylus behavior, runtime dependencies, and measured performance
+  still require acceptance. React compatibility and production entry point
+  are unchanged.
+
+## Multi-point bindings, embeds and native UI continuation (historical implementation status)
 
 - Supported multi-point arrow endpoint rebinding/detachment and internal
   vertex movement use the original linear editor and binding solver, preserving
