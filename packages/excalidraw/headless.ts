@@ -1,0 +1,10 @@
+/**
+ * Framework host boundary. Import these existing core operations without
+ * importing the React editor entry point or mounting an editor component.
+ */
+export { renderStaticScene, cancelStaticSceneThrottle } from "./renderer/staticScene";
+export { zoomToFitBounds, DEFAULT_OVERSCROLL } from "./viewport";
+export { exportScene } from "./scene/export";
+export { parseFileContents, loadLibraryFromBlob } from "./data/blob";
+export { serializeLibraryAsJSON } from "./data/json";
+export { restoreElements, restoreLibraryItems } from "./data/restore";
