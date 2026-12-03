@@ -2,12 +2,12 @@
   import { onMount, tick, untrack } from "svelte";
   import rough from "roughjs/bin/rough";
 
-  import { applyDarkModeFilter, DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString } from "@excalidraw/common";
+  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString } from "@excalidraw/common";
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession } from "@excalidraw/element";
-  import { nativeElementsMap } from "./native/coreAdapter";
-  import { isCoreDrawableElement, paintCoreDrawableElement, paintCoreImageElement, paintCoreTextElement } from "./native/renderCore";
+  import { CoreEditorSession, elementWithCanvasCache, isNonDeletedElement } from "@excalidraw/element";
+  import { renderStaticScene } from "@excalidraw/excalidraw/headless";
+  import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
@@ -767,6 +767,8 @@
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
+  const renderedImageSources = new WeakMap<ExcalidrawElement, HTMLImageElement | null>();
+
   function redraw() {
     if (!canvas || viewSize.x <= 0 || viewSize.y <= 0) {
       return;
@@ -785,88 +787,51 @@
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    const canvasBackgroundColor = theme === "dark"
-      ? "#1e1e1e"
-      : appState.viewBackgroundColor;
-    ctx.fillStyle = canvasBackgroundColor;
-    ctx.fillRect(0, 0, w, h);
+    const visibleElements = [
+      ...scene.elements,
+      ...(preview ? [preview] : []),
+    ].filter(isNonDeletedElement);
+    const allElementsMap = new Map(visibleElements.map((element) => [element.id, element]));
+    const renderImages: StaticSceneRenderConfig["renderConfig"]["imageCache"] = new Map();
+    for (const element of visibleElements) {
+      if (element.type !== "image" || !element.fileId) continue;
+      const file = nativeImageSource(scene, element);
+      const decoded = file ? imageCache.get(file.id) : null;
+      // Original canvas bitmaps are cached by element identity. Image decoding
+      // changes pixels without changing the document or its element revisions.
+      if (renderedImageSources.get(element) !== decoded) {
+        elementWithCanvasCache.delete(element);
+        renderedImageSources.set(element, decoded);
+      }
+      if (decoded && file) {
+        renderImages.set(element.fileId, { image: decoded, mimeType: file.mimeType });
+      }
+    }
 
+    // The original static renderer owns backgrounds, grids, shape caches,
+    // frame clipping/opacity, bound text order, arrow-label holes and images.
+    // Svelte draws only its interaction overlays afterwards.
+    renderStaticScene({
+      canvas,
+      rc: rough.canvas(canvas),
+      elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
+      allElementsMap: allElementsMap as StaticSceneRenderConfig["allElementsMap"],
+      visibleElements,
+      scale: dpr,
+      appState,
+      renderConfig: {
+        canvasBackgroundColor: appState.viewBackgroundColor,
+        scale: dpr,
+        imageCache: renderImages,
+        renderGrid: appState.gridModeEnabled,
+        isExporting: false,
+        embedsValidationStatus: new Map(),
+        elementsPendingErasure: new Set(),
+        pendingFlowchartNodes: null,
+        theme,
+      },
+    });
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y);
-    const sketch = rough.canvas(canvas);
-    const elementsMap = nativeElementsMap(scene);
-
-    const draw = (element: ExcalidrawElement) => {
-      if (element.isDeleted) return;
-      if (element.type === "text" && element.containerId) {
-        const label = nativeComplexElbowLabelLayout(scene, element.containerId);
-        if (label?.id === element.id) {
-          paintCoreTextElement(ctx, label, theme);
-          return;
-        }
-      }
-      if (element.type === "frame") {
-        ctx.save();
-        ctx.strokeStyle = theme === "dark" ? "#9ba5c0" : "#8091b4";
-        ctx.lineWidth = 2 / zoom;
-        ctx.setLineDash([7 / zoom, 4 / zoom]);
-        ctx.strokeRect(element.x, element.y, element.width, element.height);
-        ctx.restore();
-        return;
-      }
-      const label = nativeBoundLabelLayout(scene, element);
-      if (label) {
-        paintCoreTextElement(ctx, label, theme);
-        return;
-      }
-      if (!isNativeShape(element)) {
-        return;
-      }
-      if (element.type === "image") {
-        const file = nativeImageSource(scene, element);
-        const image = file ? imageCache.get(file.id) : null;
-        if (file && image && paintCoreImageElement(ctx, element, image, file.mimeType, theme, dpr)) {
-          return;
-        }
-        // Keep unloaded/missing raster elements visible without mutating data.
-        ctx.save();
-        ctx.strokeStyle = theme === "dark" ? "#9494a8" : "#9c9cad";
-        ctx.lineWidth = 1 / zoom;
-        ctx.setLineDash([4 / zoom, 4 / zoom]);
-        ctx.strokeRect(element.x, element.y, element.width, element.height);
-        ctx.beginPath();
-        ctx.moveTo(element.x, element.y);
-        ctx.lineTo(element.x + element.width, element.y + element.height);
-        ctx.moveTo(element.x + element.width, element.y);
-        ctx.lineTo(element.x, element.y + element.height);
-        ctx.stroke();
-        ctx.restore();
-        return;
-      }
-      if (isCoreDrawableElement(element)) {
-        paintCoreDrawableElement(
-          ctx,
-          sketch,
-          element,
-          elementsMap,
-          theme,
-          canvasBackgroundColor,
-        );
-        return;
-      }
-
-      if (element.type === "text") {
-        paintCoreTextElement(ctx, element, theme);
-      }
-    };
-
-    for (const element of scene.elements) {
-      draw(element);
-    }
-    if (preview) {
-      draw(preview);
-    }
 
     for (const element of scene.elements) {
       if (!selectedIds.includes(element.id) || element.isDeleted || !isNativeShape(element)) {
