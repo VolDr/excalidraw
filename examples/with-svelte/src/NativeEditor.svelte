@@ -149,6 +149,7 @@
   };
 
   let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
+  const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let libraryError = $state("");
   let libraryInput: HTMLInputElement;
@@ -241,9 +242,10 @@
   // Changes from the React fallback or the parent document loader must
   // refresh the same controller, not spawn a new controller per gesture.
   $effect(() => {
-    syncCoreScene(scene);
-    const background = typeof scene.appState.viewBackgroundColor === "string"
-      ? scene.appState.viewBackgroundColor : "#ffffff";
+    // Gesture previews are rendered separately; only durable changes enter the live core Scene.
+    syncCoreScene(durableScene);
+    const background = typeof durableScene.appState.viewBackgroundColor === "string"
+      ? durableScene.appState.viewBackgroundColor : "#ffffff";
     if (coreController.getAppState().viewBackgroundColor !== background) {
       coreController.setAppState({ viewBackgroundColor: background });
     }
@@ -255,8 +257,10 @@
   });
   function coreTransformBounds(ids: readonly string[]) {
     if (ids.length < 2) return null;
-    const [x, y, right, bottom] =
-      coreController.getSelectionBounds(ids) ?? [NaN, NaN, NaN, NaN];
+    const selected = new Set(ids);
+    const elements = scene.elements.filter((element) => !element.isDeleted && selected.has(element.id));
+    if (elements.length !== selected.size) return null;
+    const [x, y, right, bottom] = getCommonBounds(elements, new Map(scene.elements.map((element) => [element.id, element])));
     return [x, y, right, bottom].every(Number.isFinite) &&
       right > x && bottom > y
       ? { x, y, width: right - x, height: bottom - y }
@@ -268,11 +272,11 @@
       element.id === selectedId && element.type === "frame" && !element.isDeleted
     ) as ExcalidrawFrameElement | undefined
   );
-  let layoutAvailable = $derived(canLayoutNativeSelection(scene, selectedIds));
-  let layoutUnits = $derived(nativeLayoutUnitCount(scene, selectedIds));
-  let layerAvailable = $derived(canMoveNativeLayer(scene, selectedIds));
-  let styleTarget = $derived(nativeStyleTarget(scene, selectedId, editingGroupId));
-  let typographyTarget = $derived(nativeTypographyTarget(scene, selectedId, editingGroupId));
+  let layoutAvailable = $derived(canLayoutNativeSelection(durableScene, selectedIds));
+  let layoutUnits = $derived(nativeLayoutUnitCount(durableScene, selectedIds));
+  let layerAvailable = $derived(canMoveNativeLayer(durableScene, selectedIds));
+  let styleTarget = $derived(nativeStyleTarget(durableScene, selectedId, editingGroupId));
+  let typographyTarget = $derived(nativeTypographyTarget(durableScene, selectedId, editingGroupId));
   let selectedRaster = $derived(
     scene.elements.find(
       (element) =>
@@ -292,8 +296,8 @@
   let undoAvailable = $state(false);
   let redoAvailable = $state(false);
   let imageError = $state("");
-  let unsupported = $derived(unsupportedCount(scene));
-  let recoverableLinks = $derived(missingNativeImportedBindings(scene).length + missingNativeImportedOrbitBindings(scene).length);
+  let unsupported = $derived(unsupportedCount(durableScene));
+  let recoverableLinks = $derived(missingNativeImportedBindings(durableScene).length + missingNativeImportedOrbitBindings(durableScene).length);
   let textEditor = $state<{
     id: string | null;
     boxId: string | null;
@@ -310,7 +314,7 @@
 
   // Imported and newly inserted files are decoded lazily and cached by fileId.
   $effect(() => {
-    imageCache.sync(scene, invalidateStatic);
+    imageCache.sync(durableScene, invalidateStatic);
   });
 
   async function importImage(event: Event) {
@@ -380,7 +384,7 @@
     points: Point[];
     pressures: number[];
   };
-  let gesture: Gesture | null = null;
+  let gesture = $state.raw<Gesture | null>(null);
   let lastPastedText: string | null = null;
   let pasteNumber = 0;
 
@@ -409,7 +413,12 @@
     untrack(() => {
       lastPastedText = null;
       pasteNumber = 0;
+      const activePointer = gesture?.pointerId;
       gesture = null;
+      if (activePointer !== undefined && viewport?.hasPointerCapture(activePointer)) viewport.releasePointerCapture(activePointer);
+      for (const id of touchPoints.keys()) {
+        if (viewport?.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+      }
       touchPoints.clear();
       multiTouch = false;
       pinch = null;
@@ -772,6 +781,7 @@
   }
 
   function undo() {
+    if (gesture || textEditor) return;
     if (editorSession.canUndo) {
       const previous = editorSession.undo(scene);
       onChange(previous);
@@ -782,6 +792,7 @@
   }
 
   function redo() {
+    if (gesture || textEditor) return;
     if (editorSession.canRedo) {
       const next = editorSession.redo(scene);
       onChange(next);
@@ -966,7 +977,7 @@
   let loadedFontSignature = "";
   let fontLoadSequence = 0;
   $effect(() => {
-    const texts = scene.elements.filter((element): element is ExcalidrawTextElement =>
+    const texts = durableScene.elements.filter((element): element is ExcalidrawTextElement =>
       element.type === "text" && !element.isDeleted);
     const signature = JSON.stringify(texts.map((element) => [element.fontFamily, element.text]));
     if (signature === loadedFontSignature) return;
@@ -1561,11 +1572,18 @@
     onRoomCursor({ ...point, tool: tool === "laser" ? "laser" : "pointer" }, button, appState.selectedElementIds);
   }
 
-  function pointerMove(event: PointerEvent) {
+  function applyGesturePreview(g: Gesture, next: SceneFile) {
+    if (g.latest === next) return;
+    g.latest = next;
+    g.changed = next !== g.original;
+    onChange(next);
+  }
+
+  function pointerMove(event: PointerEvent, publish = true) {
     lastPointerMoveEvent = event;
     lastPointerMoveCoords = getPoint(event);
     if (trackTouchMove(event)) return;
-    publishRoomCursor(event, event.buttons ? "down" : "up");
+    if (publish) publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
       return;
@@ -1614,22 +1632,14 @@
         const next = editorSession.previewDragDocument(
           g.original, g.ids, dx, dy, effectiveGrid(event),
         );
-        if (next !== g.original) {
-          g.changed = true;
-          g.latest = next;
-          onChange(next);
-        }
+        applyGesturePreview(g, next);
       }
     } else if (g.action === "transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
           g.original, [g.id], g.handle, g.handle === "rotate" ? point : snapPoint(point, event), event.shiftKey,
         );
-        if (next !== g.original) {
-          g.changed = true;
-          g.latest = next;
-          onChange(next);
-        }
+        applyGesturePreview(g, next);
       }
     } else if (g.action === "frame-transform" && g.id &&
                g.handle && g.handle !== "rotate") {
@@ -1637,22 +1647,14 @@
         const next = resizeNativeFrameWithCore(
           g.original, g.id, g.handle, snapPoint(point, event), editorSession,
         );
-        if (next !== g.original) {
-          g.changed = true;
-          g.latest = next;
-          onChange(next);
-        }
+        applyGesturePreview(g, next);
       }
     } else if (g.action === "group-transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
           g.original, g.ids, g.handle, g.handle === "rotate" ? point : snapPoint(point, event),
         );
-        if (next !== g.original) {
-          g.changed = true;
-          g.latest = next;
-          onChange(next);
-        }
+        applyGesturePreview(g, next);
       }
     } else if (g.action === "elbow-segment" && g.id &&
                g.pointIndex !== null) {
@@ -1660,11 +1662,7 @@
         const next = updateNativeComplexElbowSegment(
           g.original, g.id, g.pointIndex, point,
         );
-        if (next !== g.original) {
-          g.changed = true;
-          g.latest = next;
-          onChange(next);
-        }
+        applyGesturePreview(g, next);
       }
     } else if (g.action === "endpoint" && g.id &&
                (g.endpoint || g.pointIndex !== null)) {
@@ -1682,16 +1680,15 @@
             : g.pointIndex !== null
               ? updateLinearPoint(g.original, g.id, g.pointIndex, point)
               : g.original;
-        if (next !== g.original) {
-          g.changed = true;
-          g.latest = next;
-          onChange(next);
-        }
+        applyGesturePreview(g, next);
       }
     } else if (g.action === "select") {
       if (Math.hypot(dx, dy) > 4 / zoom) {
         g.changed = true;
         marquee = { start: g.start, end: point };
+      } else {
+        g.changed = false;
+        marquee = null;
       }
     } else if (g.action === "free" && g.draft) {
       const last = g.points[g.points.length - 1];
@@ -1727,6 +1724,8 @@
     if (!g || g.pointerId !== event.pointerId) {
       return;
     }
+    // Pointer-up may be delivered without a final move, e.g. on touch/pen.
+    pointerMove(event, false);
     if (viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
     }
@@ -1774,7 +1773,7 @@
       }
     } else if (g.action === "draw" && tool === "frame" && preview) {
       const created = createNativeFrameWithCore(
-        g.original, g.start, getPoint(event),
+        g.original, g.start, snapPoint(getPoint(event), event),
       );
       if (created) {
         commit(g.original, created.scene);
@@ -1792,7 +1791,7 @@
         const next = tool === "elbow"
           ? routed
           : preview.type === "arrow"
-            ? appendNativeArrow(g.original, preview, g.start, getPoint(event))
+            ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event))
             : plain;
         if (tool === "elbow" && routed === plain) {
           preview = null;
@@ -1825,7 +1824,7 @@
     ) {
       onChange(g.original);
     }
-    coreController.setViewport(zoom, g.initialPan);
+    if (g.action === "pan") coreController.setViewport(zoom, g.initialPan);
     if (g.action === "select" || g.action === "lasso") {
       setSelectedIds(g.initialSelection);
     }
@@ -1841,11 +1840,19 @@
     marquee = null;
     preview = null;
     gesture = null;
+    if (viewport.hasPointerCapture(g.pointerId)) viewport.releasePointerCapture(g.pointerId);
   }
 
   function handleKeys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
     if (target.closest("input,textarea,[contenteditable=true]")) {
+      return;
+    }
+    if (gesture) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelActiveGesture();
+      }
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
@@ -2012,7 +2019,7 @@
 </script>
 
 <div class="native-shell">
-  <div class="native-toolbar" aria-label="Инструменты Svelte">
+  <div class="native-toolbar" inert={!!gesture} aria-label="Инструменты Svelte">
     {#each [
       ["selection", t("toolBar.selection")],
       ["lasso", t("toolBar.lasso")],
@@ -2413,6 +2420,7 @@
     onpointermove={pointerMove}
     onpointerup={pointerUp}
     onpointercancel={pointerCancel}
+    onlostpointercapture={(event) => { if (gesture?.pointerId === event.pointerId) pointerCancel(event); }}
     ondblclick={doubleClick}
     onkeydown={handleKeys}
     oncopy={copySelected}

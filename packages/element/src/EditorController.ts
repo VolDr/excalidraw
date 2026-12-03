@@ -464,8 +464,9 @@ export class CoreEditorController {
         }
       }
       if (after.length !== baseline.length) {
+        const afterIds = new Set(after.map((element) => element.id));
         for (const old of baseline) {
-          if (!after.some((el) => el.id === old.id)) {
+          if (!afterIds.has(old.id)) {
             changedIds.add(old.id);
           }
         }
