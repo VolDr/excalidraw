@@ -1,5 +1,36 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Selected-vertex, click-path, room presence and file continuation (implementation only)
+
+- Native registry retains 77 shared synchronous action definitions and now
+  registers 14 host/history adapters, including distinct Save and Save As
+  commands with shared original action metadata.
+- Selected-vertex drag uses the original LinearElementEditor.movePoints in one
+  isolated operation; the native adapter validates selected and stationary
+  global coordinates before accepting the result. The gesture retains its
+  original baseline and commits only once. Click-built line/arrow drafts use
+  core point bounds and the same finalize path closure/polygon validity as
+  React; drafts never enter document history before completion. Multi-point
+  binding and complete linear interaction parity remain unimplemented.
+- Room roster and idle/active/away state use the original IDLE_STATUS message.
+  Follow and viewport updates use the original server follow events,
+  encrypted USER_VISIBLE_SCENE_BOUNDS and follow-room routing, and the core
+  viewport fitting helper. Disconnect and teardown clear native follow and
+  presence state. No protocol or encryption change was made.
+- Native Open and Save use the original browser filesystem wrapper and image
+  re-save helper. MIME normalization preserves File.handle. The active handle
+  is scoped to the local workspace, not serialized, and never used implicitly
+  to overwrite a private file from a collaborative room.
+- Remaining: full binding/midpoint/graph/linear gesture parity, collaborative
+  reversible wrap, internal links and embeds, editable stats and original
+  dialogs/mobile/accessibility/localization, unified offline history, bundle
+  dependency removal and performance audit. Cross-editor room and file
+  acceptance and comprehensive regression checks are outstanding.
+- No tests, typecheck, builds or CI were manually run. This section supersedes
+  historical statements below that presence/follow, active file handles and
+  selected-vertex/click-path creation were absent. It does not certify parity.
+
+
 ## Wrap, search, export and linear-editor continuation (implementation only)
 
 - Native registry includes 77 shared synchronous action definitions and
