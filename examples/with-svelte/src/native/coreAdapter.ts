@@ -355,13 +355,13 @@ export const canEditNativeLinearPoints = (
   (element.type === "line" || element.type === "arrow") &&
   !element.isDeleted &&
   !element.locked &&
-  element.frameId === null &&
-  element.groupIds.length === 0 &&
   !element.boundElements?.length &&
   !element.startBinding &&
   !element.endBinding &&
   (element.type === "line"
-    ? !element.polygon
+    ? !element.polygon || (element.points.length >= 4 &&
+        element.points[0]?.[0] === element.points.at(-1)?.[0] &&
+        element.points[0]?.[1] === element.points.at(-1)?.[1])
     : !element.elbowed &&
       !("fixedSegments" in element && element.fixedSegments != null)) &&
   element.points.length >= 2 &&
@@ -420,6 +420,14 @@ export function moveNativeLinearPointsWithCore(
     return scene;
   }
 
+  // The closing vertex is an alias of the first vertex, not an independent
+  // point. Match the original movePoints closure policy before validation.
+  const effectiveTargets = new Map(targets);
+  if (original.type === "line" && original.polygon) {
+    const last = original.points.length - 1;
+    const closure = effectiveTargets.get(0) ?? effectiveTargets.get(last);
+    if (closure) { effectiveTargets.set(0, closure); effectiveTargets.set(last, closure); }
+  }
   const sourceMap = nativeElementsMap(scene);
   const before = LinearElementEditor.getPointsGlobalCoordinates(
     original,
@@ -427,7 +435,7 @@ export function moveNativeLinearPointsWithCore(
   );
   if (
     !before.every((p) => p.every(Number.isFinite)) ||
-    [...targets].every(([index, target]) => Math.hypot(
+    [...effectiveTargets].every(([index, target]) => Math.hypot(
       before[index][0] - target.x,
       before[index][1] - target.y,
     ) < 1e-8)
@@ -435,7 +443,8 @@ export function moveNativeLinearPointsWithCore(
     return scene;
   }
 
-  const projected = withNativeCoreScene(scene, (core) => {
+  let projected: SceneFile;
+  try { projected = withNativeCoreScene(scene, (core) => {
     const current = core.getNonDeletedElement(id);
     if (!current || (current.type !== "line" && current.type !== "arrow")) {
       return;
@@ -451,12 +460,12 @@ export function moveNativeLinearPointsWithCore(
       core.mutateElement(current, normalized);
     }
     const map = core.getNonDeletedElementsMap();
-    const updates = new Map([...targets].map(([index, target]) => [
+    const updates = new Map([...effectiveTargets].map(([index, target]) => [
       index,
       { point: LinearElementEditor.createPointAt(current, map, target.x, target.y, null) },
     ] as const));
     LinearElementEditor.movePoints(current, core, updates);
-  });
+  }); } catch { return scene; }
   if (projected === scene) {
     return scene;
   }
@@ -482,8 +491,8 @@ export function moveNativeLinearPointsWithCore(
       (point, i) =>
         !point.every(Number.isFinite) ||
         Math.hypot(
-          point[0] - (targets.get(i)?.x ?? before[i][0]),
-          point[1] - (targets.get(i)?.y ?? before[i][1]),
+          point[0] - (effectiveTargets.get(i)?.x ?? before[i][0]),
+          point[1] - (effectiveTargets.get(i)?.y ?? before[i][1]),
         ) > 0.01,
     )
   ) {
@@ -555,7 +564,7 @@ function editNativeLinearTopologyWithCore(
       ? index < 0 || index >= original.points.length - 1 ||
         original.points.length >= 128
       : index <= 0 || index >= original.points.length - 1 ||
-        original.points.length <= 2) ||
+        original.points.length <= (original.type === "line" && original.polygon ? 4 : 2)) ||
     scene.elements.some(
       (other) =>
         !other.isDeleted &&
