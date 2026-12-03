@@ -2,6 +2,8 @@ import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { LinearElementEditor } from "./linearElementEditor";
 import { isBindableElement, isLinearElement, isElbowArrow } from "./typeChecks";
 import { handleBindTextResize } from "./textElement";
+import { bindOrUnbindBindingElement } from "./binding";
+import type { AppState, NullableGridSize } from "../../excalidraw/types";
 import type { Scene } from "./Scene";
 import type { ExcalidrawElement, ExcalidrawLinearElement } from "./types";
 
@@ -58,12 +60,13 @@ export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indic
 type Point = { x: number; y: number };
 export type CoreLinearEdit =
   | { kind: "move"; targets: ReadonlyMap<number, Point> }
+  | { kind: "endpoint"; index: number; target: Point; pointer: Point; bindingEnabled: boolean; angleLocked: boolean; altKey: boolean; gridSize: NullableGridSize }
   | { kind: "insert"; segment: number }
   | { kind: "remove"; index: number };
 
 /** Mutate an isolated core Scene. The caller adopts only validated changes.
  * Preserve every other world-space vertex and both existing binding records. */
-export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEdit): boolean {
+export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEdit, state: AppState): boolean {
   const element = scene.getNonDeletedElement(id);
   if (!element || !canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element)) return false;
   const map = scene.getNonDeletedElementsMap();
@@ -74,6 +77,24 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
   if (!before.every(p => p.every(Number.isFinite))) return false;
   const start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
   let expected: readonly GlobalPoint[] = before;
+  if (edit.kind === "endpoint") {
+    if (element.type !== "arrow" || (edit.index !== 0 && edit.index !== before.length - 1) ||
+        ![edit.target.x, edit.target.y, edit.pointer.x, edit.pointer.y].every(Number.isFinite)) return false;
+    const point = LinearElementEditor.createPointAt(element, map, edit.target.x, edit.target.y, null);
+    LinearElementEditor.movePoints(element, scene, new Map([[edit.index, { point }]]));
+    const local = element.points[edit.index];
+    const bindingState = { ...state, isBindingEnabled: edit.bindingEnabled };
+    bindOrUnbindBindingElement(element, new Map([[edit.index, { point: local }]]),
+      edit.pointer.x, edit.pointer.y, scene, bindingState, {
+        angleLocked: edit.angleLocked, altKey: edit.altKey, gridSize: edit.gridSize,
+      });
+    if (element.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(element, scene, false);
+    const after = LinearElementEditor.getPointsGlobalCoordinates(element, scene.getNonDeletedElementsMap());
+    // Orbit snapping can move either endpoint; interior vertices must not drift.
+    return canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element) &&
+      after.length === before.length && after.every((p,i) => p.every(Number.isFinite) &&
+        (i === 0 || i === after.length - 1 || Math.hypot(p[0]-before[i][0],p[1]-before[i][1]) < 0.01));
+  }
   if (edit.kind === "move") {
     if (!canEditCoreLinearIndices(element, [...edit.targets.keys()]) ||
         [...edit.targets.values()].some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return false;
