@@ -127,6 +127,7 @@ export const isCoreGraphTransitionValid = (
   for (let i = 0; i < before.length; i++) {
     const old = before[i];
     const updated = after[i];
+    if (old === updated) continue;
     if (!updated || old.id !== updated.id ||
         old.type !== updated.type ||
         old.index !== updated.index ||
