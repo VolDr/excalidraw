@@ -78,11 +78,11 @@ export function linearPointLocations(
   document?: Pick<SceneFile, "elements">,
 ): Point[] | null {
   if (!(document ? canEditCoreLinearGraph(document.elements, element) : canEditLinearPoints(element)) || (element.type !== "line" && element.type !== "arrow")) return null;
-  const map = nativeElementsMap(document ?? { elements: [element] });
-  const points = LinearElementEditor.getPointsGlobalCoordinates(element, map);
-  return points.every((point) => point.every(Number.isFinite))
-    ? points.map(([x, y]) => ({ x, y }))
-    : null;
+  try {
+    const map = nativeElementsMap(document ?? { elements: [element] });
+    const points = LinearElementEditor.getPointsGlobalCoordinates(element, map);
+    return points.every((point) => point.every(Number.isFinite)) ? points.map(([x, y]) => ({ x, y })) : null;
+  } catch { return null; }
 }
 
 /** Prefer the last (topmost) vertex if handles overlap. */
