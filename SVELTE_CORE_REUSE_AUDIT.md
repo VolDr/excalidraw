@@ -1,5 +1,28 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## SVELTE-FINAL-PARITY — tools, links and transform follow-up (2026-12-03)
+
+Baseline: `7130eec73a3eb58064b871f0b28d10078612965d`.
+This section supersedes earlier "missing tools" statements. Status below
+describes implementation in source, not runtime acceptance.
+
+| Capability | Source status | Shared implementation / remaining gaps |
+| --- | --- | --- |
+| Internal element/group link picker | Implemented | Shared action metadata and hyperlink action; canvas/pasted same-document targets, source version/nonce and interaction guards. Locked targets are not canvas-pickable. |
+| Sticky note | Implemented for eligible notes | Original constructors, shared creation geometry, note layout, bound text, property actions and N shortcut. Rotated/nested text editing and exact text-session history parity remain partial. |
+| Bucket fill | Implemented | Both hosts delegate to bucketFillCore: polygon solver, restyle, frame/group membership, insertion and color cycle; native B shortcut and controls. Temporary Alt-eyedropper UX remains incomplete. |
+| AutoShape | Implemented | Both hosts delegate to drawShapeCore for final recognition, arrow upgrade and bindings. Native Shift+X, sketch preview, text entry and guarded commit. Exact original trail animation and gesture/text-session edge cases remain unverified. |
+| Marquee/lasso selection | Extended | Live native adapter uses core selection units; existing mutation guards remain in force. |
+| Transform gestures | Extended | Original side handles where offered, rotation snapping, center resizing, aspect-ratio modifiers; frame/group-specific UI remains separate. |
+| Selection validation | Optimized | Drag/transform selection membership uses Sets rather than nested linear lookups. |
+| Arbitrary mixed binding graphs, complete linear editor, history, mobile, collaboration | Partial | No claim of full parity; existing eligibility constraints and host-specific paths remain. |
+
+React production entry/fallback unchanged. Shared tool logic extracted from React
+rather than introducing a second geometry engine. Source inspection only;
+tests, build, typecheck and CI were not manually invoked. Runtime acceptance
+(including cross-editor round trips, undo/redo and protected/imported graphs)
+remains pending.
+
 ## SVELTE-FINAL-PARITY — core, element editing and actions follow-up (2026-12-03)
 
 Baseline: `992b7a77d8599bde2642251516c6761ada4c60f8`. This ledger
