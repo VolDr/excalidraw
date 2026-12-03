@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { getElementsInResizingFrame, isFrameLikeElement, replaceAllElementsInFrame } from "@excalidraw/element";
-import { getCommonBounds } from "@excalidraw/utils";
+import { getCommonBounds } from "@excalidraw/element";
 import type { NonDeletedExcalidrawElement, NonDeletedSceneElementsMap } from "@excalidraw/element/types";
 import type { Scene } from "@excalidraw/element";
 import DragInput from "./DragInput";
