@@ -1,4 +1,8 @@
-import { ElementsDelta } from "./delta";
+import { ElementsDelta, AppStateDelta } from "./delta";
+import { HistoryDelta } from "./History";
+import { getObservedAppState } from "./store";
+import { newElementWith } from "./mutateElement";
+import type { AppState } from "@excalidraw/excalidraw/types";
 import { validateFractionalIndices } from "./fractionalIndex";
 
 import type {
@@ -18,6 +22,8 @@ type HistoryEntry<TDoc extends CoreEditorDocumentLike> = {
   snapshot: TDoc;
   /** Excalidraw's original forward element delta, when safely applicable. */
   delta: ElementsDelta | null;
+  stateDelta: AppStateDelta | null;
+  transactional: boolean;
 };
 
 const toElementsMap = (
@@ -113,10 +119,7 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
   try {
     const coreMap = toElementsMap(structuredClone(current.elements));
     const change = direction === "undo" ? delta.inverse() : delta;
-    const [updated] = change.applyTo(coreMap, toElementsMap(structuredClone(target.elements)), {
-      // Match Excalidraw's HistoryDelta: undo/redo are new local revisions.
-      excludedProperties: new Set(["version", "versionNonce"]),
-    });
+    const [updated] = HistoryDelta.applyElementChanges(change, coreMap, toElementsMap(structuredClone(target.elements)));
     // Offline file history retains the exact target's IDs. The original
     // delta may carry additional deleted elements as collaboration tombstones.
     // Only omit tombstones absent from the target, never a live element.
@@ -147,6 +150,37 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
     return null;
   }
 };
+
+export type CoreHistoryStateTransition = { before: AppState; after: AppState };
+
+type CoreHistoryStateReplay = {
+  current: AppState;
+  restore: (state: AppState) => void;
+};
+
+function restoreSnapshot<TDoc extends CoreEditorDocumentLike>(current: TDoc, entry: HistoryEntry<TDoc>): TDoc {
+  const snapshot = structuredClone(entry.snapshot);
+  // Keep the historical one-argument API exact. A live session instead
+  // restores content as a fresh revision, including when a delta was rejected.
+  if (!entry.transactional) return snapshot;
+  const live = new Map(current.elements.map(el => [el.id, el]));
+  const elements = snapshot.elements.map(el => {
+    const old = live.get(el.id);
+    if (!old) return newElementWith(el, {}, true);
+    if (contentSignature(old) === contentSignature(el)) return old;
+    return newElementWith(el, { version: Math.max(old.version, el.version) + 1 }, true);
+  });
+  return { ...snapshot, elements } as TDoc;
+}
+
+function restoreHistoryState<TDoc extends CoreEditorDocumentLike>(
+  entry: HistoryEntry<TDoc>, next: TDoc, direction: "undo" | "redo", replay?: CoreHistoryStateReplay,
+) {
+  if (!replay || !entry.stateDelta) return;
+  const delta = direction === "undo" ? entry.stateDelta.inverse() : entry.stateDelta;
+  const [state] = delta.applyTo(replay.current, toElementsMap(next.elements));
+  replay.restore(state);
+}
 
 /**
  * Framework-independent gesture transactions. The original Excalidraw
@@ -193,13 +227,15 @@ export class CoreEditorHistory<
     return this.future.length > 0;
   }
 
-  commit(previous: TDoc, next?: TDoc) {
+  commit(previous: TDoc, next?: TDoc, state?: CoreHistoryStateTransition) {
     if (previous === next) {
       return;
     }
     const snapshot = this.snapshot(previous, !!next && this.options.immutableInputs);
     this.past.push({
       snapshot,
+      transactional: !!next && !!this.options.immutableInputs,
+      stateDelta: state ? AppStateDelta.calculate(structuredClone(getObservedAppState(state.before)), structuredClone(getObservedAppState(state.after))) : null,
       // Preserve the legacy one-argument snapshot API for existing editor
       // integrations. A two-argument transaction uses original ElementsDelta;
       // one-argument callers safely use the full snapshot undo path.
@@ -213,7 +249,7 @@ export class CoreEditorHistory<
     this.future = [];
   }
 
-  undo(current: TDoc): TDoc {
+  undo(current: TDoc, replay?: CoreHistoryStateReplay): TDoc {
     const entry = this.past.pop();
     if (!entry) {
       return current;
@@ -221,14 +257,15 @@ export class CoreEditorHistory<
     this.future.push({
       snapshot: this.snapshot(current),
       delta: entry.delta,
+      stateDelta: entry.stateDelta,
+      transactional: entry.transactional,
     });
-    return (
-      applyCoreDelta(current, entry.snapshot, entry.delta, "undo", this.options.immutableInputs) ??
-      structuredClone(entry.snapshot)
-    );
+    const next = applyCoreDelta(current, entry.snapshot, entry.delta, "undo", this.options.immutableInputs) ?? restoreSnapshot(current, entry);
+    restoreHistoryState(entry, next, "undo", replay);
+    return next;
   }
 
-  redo(current: TDoc): TDoc {
+  redo(current: TDoc, replay?: CoreHistoryStateReplay): TDoc {
     const entry = this.future.pop();
     if (!entry) {
       return current;
@@ -236,11 +273,12 @@ export class CoreEditorHistory<
     this.past.push({
       snapshot: this.snapshot(current),
       delta: entry.delta,
+      stateDelta: entry.stateDelta,
+      transactional: entry.transactional,
     });
-    return (
-      applyCoreDelta(current, entry.snapshot, entry.delta, "redo", this.options.immutableInputs) ??
-      structuredClone(entry.snapshot)
-    );
+    const next = applyCoreDelta(current, entry.snapshot, entry.delta, "redo", this.options.immutableInputs) ?? restoreSnapshot(current, entry);
+    restoreHistoryState(entry, next, "redo", replay);
+    return next;
   }
 
   clear() {
