@@ -123,7 +123,7 @@ export function applyNumericStats(
       case "fontSize": {
         const map = scene.getNonDeletedElementsMap();
         const text = single
-          ? [isTextElement(selected[0]) ? selected[0] : getBoundTextElement(selected[0], map)].filter(isTextElement)
+          ? [isTextElement(selected[0]) ? selected[0] : getBoundTextElement(selected[0], map)].filter((element) => element != null && isTextElement(element))
           : getApplicableTextElements(selected, map);
         const args = { ...commonArgs, property: "fontSize" as const, originalElements: text.map(el => structuredClone(el)) };
         (single ? handleFontSizeChange : handleMultiFontSizeChange)(args);
