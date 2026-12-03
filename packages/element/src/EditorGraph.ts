@@ -22,6 +22,13 @@ export const getCoreGraphDefects = (
   elements: readonly ExcalidrawElement[],
 ): ReadonlySet<string> => {
   const defects = new Set<string>();
+  // Tombstones also reserve IDs, otherwise a later reconciliation can
+  // silently collapse a live element and its deleted predecessor.
+  const seenIds = new Set<string>();
+  for (const element of elements) {
+    if (seenIds.has(element.id)) defects.add(`duplicate-id:${element.id}`);
+    seenIds.add(element.id);
+  }
   const byId = new Map(elements.filter((el) => !el.isDeleted)
     .map((el) => [el.id, el]));
 
@@ -75,6 +82,27 @@ export const getCoreGraphDefects = (
         defects.add(`reverse-text:${element.id}:${ref.id}`);
       }
     }
+  }
+  // Frame membership must be acyclic. Walk each chain only once, keeping
+  // defect keys stable for existing imported cycles even when reordered.
+  const visited = new Set<string>();
+  for (const element of byId.values()) {
+    const path: string[] = [];
+    const positions = new Map<string, number>();
+    let current: ExcalidrawElement | undefined = element;
+    while (current && !visited.has(current.id)) {
+      const start = positions.get(current.id);
+      if (start !== undefined) {
+        for (const id of path.slice(start)) {
+          defects.add(`frame-cycle:${id}:${byId.get(id)?.frameId}`);
+        }
+        break;
+      }
+      positions.set(current.id, path.length);
+      path.push(current.id);
+      current = current.frameId ? byId.get(current.frameId) : undefined;
+    }
+    for (const id of path) visited.add(id);
   }
   return defects;
 };
