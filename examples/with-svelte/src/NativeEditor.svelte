@@ -2104,15 +2104,23 @@
 
   function trackTouchDown(event: PointerEvent): boolean {
     if (event.pointerType !== "touch" || textEditor) return false;
+    // Do not turn a pen/mouse gesture into a touch gesture because of a palm.
+    if (gesture && !touchPoints.has(gesture.pointerId)) return true;
     touchPoints.set(event.pointerId, getScreenPoint(event));
-    if (touchPoints.size < 2 && !multiTouch) return false;
+    if (touchPoints.size < 2 && !multiTouch) {
+      viewport.setPointerCapture(event.pointerId);
+      return false;
+    }
     event.preventDefault();
     if (!multiTouch) {
-      cancelMultiDraft();
       cancelActiveGesture();
       multiTouch = true;
     }
-    viewport.setPointerCapture(event.pointerId);
+    // Cancelling the single-pointer gesture releases its capture. Both
+    // fingers must be captured again before the pinch starts.
+    for (const id of touchPoints.keys()) {
+      if (!viewport.hasPointerCapture(id)) viewport.setPointerCapture(id);
+    }
     beginPinch();
     return true;
   }
@@ -2139,9 +2147,11 @@
   }
 
   function trackTouchEnd(event: PointerEvent): boolean {
-    if (event.pointerType !== "touch") return false;
-    touchPoints.delete(event.pointerId);
-    if (!multiTouch) return false;
+    if (event.pointerType !== "touch" || !touchPoints.delete(event.pointerId)) return false;
+    if (!multiTouch) {
+      if (gesture?.pointerId !== event.pointerId && viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+      return false;
+    }
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
     if (!touchPoints.size) multiTouch = false;
     beginPinch();
@@ -2151,7 +2161,7 @@
   function pointerDown(event: PointerEvent) {
     if (statsDrag) return;
     if (followedId && (event.button === 0 || event.button === 1)) onUnfollow?.();
-    if (trackTouchDown(event)) return;
+    if (trackTouchDown(event) || multiTouch) return;
     if (gesture || textEditor || (event.button !== 0 && event.button !== 1)) {
       return;
     }
@@ -2393,7 +2403,7 @@
       if (action === "draw") start = drawingPoint(start, event);
       setSelectedIds([]);
       draft = action === "free"
-        ? createFreeDraw([start], [event.pressure || 0.5])
+        ? createFreeDraw([start], [event.pressure], { simulatePressure: event.pressure === 0.5, pointerType: event.pointerType })
         : createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, start, start);
       preview = draft;
     }
@@ -2413,7 +2423,7 @@
       draft,
       changed: false,
       points: [start],
-      pressures: [event.pressure || 0.5],
+      pressures: [event.pressure],
     };
     if (action === "erase") {
       setSelectedIds([]);
@@ -2447,8 +2457,8 @@
   function pointerMove(event: PointerEvent, publish = true) {
     lastPointerMoveEvent = event;
     lastPointerMoveCoords = getPoint(event);
-    if (publish && trackTouchMove(event)) return;
-    if (publish) publishRoomCursor(event, event.buttons ? "down" : "up");
+    if (publish && (trackTouchMove(event) || multiTouch)) return;
+    if (publish && (!gesture || gesture.pointerId === event.pointerId)) publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
       if (!g && multiDraft) previewMultiDraft(drawingPoint(getPoint(event), event));
@@ -2594,14 +2604,22 @@
         g.changed = false;
         marquee = null;
       }
-    } else if (g.action === "free" && g.draft) {
-      const last = g.points[g.points.length - 1];
-      if (Math.hypot(point.x - last.x, point.y - last.y) < 0.5 / zoom) {
-        return;
+    } else if (g.action === "free" && g.draft?.type === "freedraw") {
+      // Preserve high-frequency pen samples when supplied by the browser.
+      // Pointer-up reports zero pressure even when the last ink sample was nonzero.
+      const coalesced = event.type === "pointermove" ? event.getCoalescedEvents?.() ?? [] : [];
+      const samples = coalesced.length ? coalesced : [event];
+      let added = false;
+      for (const sample of samples) {
+        const at = getPoint(sample);
+        const last = g.points[g.points.length - 1];
+        if (Math.hypot(at.x - last.x, at.y - last.y) < 0.5 / zoom) continue;
+        g.points.push(at);
+        g.pressures.push(sample.type === "pointerup" && sample.pressure === 0 ? g.pressures[g.pressures.length - 1] : sample.pressure);
+        added = true;
       }
-      g.points.push(point);
-      g.pressures.push(event.pressure || 0.5);
-      const shape = createFreeDraw(g.points, g.pressures);
+      if (!added) return;
+      const shape = createFreeDraw(g.points, g.pressures, { simulatePressure: g.draft.simulatePressure, pointerType: event.pointerType });
       preview = {
         ...shape,
         id: g.draft.id,
@@ -2622,9 +2640,9 @@
   }
 
   function pointerUp(event: PointerEvent) {
-    if (trackTouchEnd(event)) return;
-    publishRoomCursor(event, "up");
+    if (trackTouchEnd(event) || multiTouch) return;
     const g = gesture;
+    if (!g || g.pointerId === event.pointerId) publishRoomCursor(event, "up");
     if (!g || g.pointerId !== event.pointerId) {
       return;
     }
@@ -2741,6 +2759,7 @@
   function pointerCancel(event: PointerEvent) {
     if (trackTouchEnd(event)) return;
     if (gesture?.pointerId !== event.pointerId) return;
+    publishRoomCursor(event, "up");
     cancelActiveGesture();
   }
 
@@ -3563,7 +3582,11 @@
     onpointermove={pointerMove}
     onpointerup={pointerUp}
     onpointercancel={pointerCancel}
-    onlostpointercapture={(event) => { if (gesture?.pointerId === event.pointerId) pointerCancel(event); }}
+    onlostpointercapture={(event) => {
+      // A capture released and immediately reacquired during pinch promotion
+      // may deliver its old lost-capture event afterwards.
+      if (!viewport.hasPointerCapture(event.pointerId) && (gesture?.pointerId === event.pointerId || touchPoints.has(event.pointerId))) pointerCancel(event);
+    }}
     ondblclick={doubleClick}
     oncontextmenu={canvasContextMenu}
     onkeydown={handleKeys}
