@@ -128,7 +128,6 @@
     editableSelection,
     canGroupNativeSelection,
     safeGroupMembers,
-    selectionUnit,
   } from "./native/groups";
 
   import {
@@ -1125,7 +1124,8 @@
     changeTheme: next => onThemeChange?.(next),
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
-      const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
+      const selectedSet = new Set(ids);
+      const roots = document.elements.filter((el) => selectedSet.has(el.id) && !el.isDeleted && !isBoundToContainer(el));
       const linear = state.selectedLinearElement;
       if (name === "toggleShortcuts") return true;
       if (name === "changeBucketFillBackgroundColor") return state.activeTool.type === "bucketfill" && !ids.length;
@@ -1177,8 +1177,11 @@
       if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && roots.length === ids.length &&
         (nativeStyleTargets(document, ids).length === ids.length || editableSelection(document, ids).length === ids.length ||
           (roots.length === 1 && roots[0].type === "frame" && !roots[0].locked));
-      if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
-        roots.every(el => !el.locked && (el.type === "frame" || (el.type === "stickynote" && !!nativeStyleTarget(document, el.id, state.editingGroupId)) || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+      if (name === "deleteSelectedElements") {
+        if (!ids.length || roots.length !== ids.length) return false;
+        const eligible = new Set(editableSelection(document, ids));
+        return roots.every(el => !el.locked && (el.type === "frame" || (el.type === "stickynote" && !!nativeStyleTarget(document, el.id, state.editingGroupId)) || eligible.has(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+      }
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
