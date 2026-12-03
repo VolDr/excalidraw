@@ -5,7 +5,7 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -547,6 +547,48 @@
     await tick();
     paletteInput?.focus();
   }
+  function isCurrentDocumentLink(link: string) {
+    if (!isSafeNativeLink(link) || !isElementLink(link)) return false;
+    try {
+      const url = new URL(link);
+      const current = new URL(window.location.href);
+      return url.origin === current.origin && url.pathname === current.pathname &&
+        url.hash === current.hash;
+    } catch { return false; }
+  }
+
+  function navigateElementLink(link: string) {
+    if (!isCurrentDocumentLink(link) || gesture || multiDraft || textEditor) return false;
+    const id = parseElementLinkFromURL(link);
+    if (!id) return false;
+    const map = new Map(durableScene.elements.filter(isNonDeletedElement).map(el => [el.id, el])) as import("@excalidraw/element/types").NonDeletedSceneElementsMap;
+    const element = map.get(id);
+    const targets = element ? [element] : getElementsInGroup(map, id);
+    if (!targets.length) { actionError = t("elementLink.notFound"); return false; }
+    const bounds = getCommonBounds(targets, map);
+    if (!bounds.every(Number.isFinite) || viewSize.x <= 0 || viewSize.y <= 0) return false;
+    const state = coreController.getAppState();
+    const next = zoomToFitBounds({ appState: state, bounds, fit: "scale-down" }).appState;
+    if (followedId) onUnfollow?.();
+    coreController.setAppState({ zoom: next.zoom, scrollX: next.scrollX, scrollY: next.scrollY });
+    actionError = "";
+    return true;
+  }
+
+  let linkSelection = $derived.by(() => getLinkIdAndTypeFromSelection(
+    durableScene.elements.filter(el => !el.isDeleted && selectedIds.includes(el.id) && !isBoundToContainer(el)),
+    appState,
+  ));
+  async function copySelectionLink() {
+    if (!linkSelection || gesture || multiDraft || textEditor) return;
+    try {
+      await copyTextToSystemClipboard(defaultGetElementLinkFromSelection(linkSelection.id, linkSelection.type));
+      actionError = "";
+    } catch (error) {
+      actionError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   function closeLinkEditor() { linkTarget = null; coreController.setAppState({ showHyperlinkPopup: false }); }
   function saveLink() {
     const target = linkTarget;
@@ -2618,6 +2660,9 @@
     const observer = new ResizeObserver(resizeViewport);
     observer.observe(viewport);
     resizeViewport();
+    // Initial links are resolved against the loaded scene, not an empty
+    // transient preview or another room's document.
+    if (isCurrentDocumentLink(window.location.href)) navigateElementLink(window.location.href);
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
@@ -2889,7 +2934,11 @@
     {#if styleTarget && selectedIds.length === 1}
       <button onclick={() => actions.execute("hyperlink")}>{t(styleTarget.link ? "labels.link.edit" : "labels.link.create")}</button>
       {#if styleTarget.link && isSafeNativeLink(styleTarget.link)}
-        <a href={styleTarget.link} target="_blank" rel="noopener noreferrer">Открыть ссылку</a>
+        {#if isCurrentDocumentLink(styleTarget.link)}
+          <button onclick={() => navigateElementLink(styleTarget.link!)}>{t("elementLink.title")}</button>
+        {:else}
+          <a href={styleTarget.link} target="_blank" rel="noopener noreferrer">Открыть ссылку</a>
+        {/if}
       {/if}
     {/if}
     {#if styleTarget}
@@ -3087,6 +3136,9 @@
     {#if selectedIds.length > 1}<span class="zoom">Выделено: {selectedIds.length}</span>{/if}
     {#if selectedId && nativeComplexElbowMidpoints(scene, selectedId).length}
       <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
+    {/if}
+    {#if linkSelection}
+      <button onclick={copySelectionLink} disabled={!!gesture || !!multiDraft || !!textEditor}>{t("buttons.copyLink")}</button>
     {/if}
     {#if selectedId && scene.elements.some((element) => element.id === selectedId && canEditLinearPoints(element))}
       {#if appState.selectedLinearElement?.isEditing}
