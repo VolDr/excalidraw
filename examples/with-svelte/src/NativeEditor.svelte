@@ -1136,9 +1136,9 @@
         const el = roots[0]; const points = linear.selectedPointsIndices;
         if (roots.length !== 1 || !el || !canEditLinearPoints(el) || !points?.length || !points.every(i => Number.isInteger(i) && i >= 0 && i < el.points.length)) return false;
         const polygon = el.type === "line" && el.polygon;
-        if (name === "duplicateSelection") return el.points.length + points.length <= 128 && (!polygon || !points.includes(el.points.length - 1));
-        return points.length === el.points.length || (el.points.length - points.length >= (polygon ? 4 : 2) &&
-          (!polygon || !points.includes(0) && !points.includes(el.points.length - 1)));
+        const selected = new Set(points.map(i => polygon && i === el.points.length - 1 ? 0 : i));
+        if (name === "duplicateSelection") return el.points.length + selected.size <= 128;
+        return points.length === el.points.length || el.points.length - selected.size >= (polygon ? 4 : 2);
       }
       if (linear?.isEditing && !["deselect", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport", "commandPalette"].includes(name)) return false;
       if (name === "deselect") return true;
