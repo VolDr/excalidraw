@@ -21,17 +21,8 @@ export class HistoryDelta extends StoreDelta {
     appState: AppState,
     snapshot: StoreSnapshot,
   ): [SceneElementsMap, AppState, boolean] {
-    const [nextElements, elementsContainVisibleChange] = this.elements.applyTo(
-      elements,
-      // used to fallback into local snapshot in case we couldn't apply the delta
-      // due to a missing (force deleted) elements in the scene
-      snapshot.elements,
-      // we don't want to apply the `version` and `versionNonce` properties for history
-      // as we always need to end up with a new version due to collaboration,
-      // approaching each undo / redo as a new user action
-      {
-        excludedProperties: new Set(["version", "versionNonce"]),
-      },
+    const [nextElements, elementsContainVisibleChange] = HistoryDelta.applyElementChanges(
+      this.elements, elements, snapshot.elements,
     );
 
     const [nextAppState, appStateContainsVisibleChange] = this.appState.applyTo(
@@ -43,6 +34,18 @@ export class HistoryDelta extends StoreDelta {
       elementsContainVisibleChange || appStateContainsVisibleChange;
 
     return [nextElements, nextAppState, appliedVisibleChanges];
+  }
+
+  /** One element replay policy for collaboration and lossless file history. */
+  public static applyElementChanges(
+    delta: StoreDelta["elements"],
+    elements: SceneElementsMap,
+    fallback: SceneElementsMap,
+  ) {
+    return delta.applyTo(elements, fallback, {
+      // Undo/redo is a new revision, never a restoration of an old nonce.
+      excludedProperties: new Set(["version", "versionNonce"]),
+    });
   }
 
   /**
