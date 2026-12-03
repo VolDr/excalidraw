@@ -8,3 +8,4 @@ export { exportScene } from "./scene/export";
 export { parseFileContents, loadLibraryFromBlob } from "./data/blob";
 export { serializeLibraryAsJSON } from "./data/json";
 export { restoreElements, restoreLibraryItems } from "./data/restore";
+export { mergeLibraryItems } from "./data/libraryMerge";
