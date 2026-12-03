@@ -14,6 +14,7 @@ import { getFontString } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 
 import type {
+  ElementsMap,
   ExcalidrawElement,
   ExcalidrawTextElement,
 } from "@excalidraw/element/types";
