@@ -245,6 +245,47 @@ export class LinearElementEditor {
     return null;
   }
 
+  /** Shared vertex-marquee geometry, independent of the host's UI state. */
+  static getPointsInSelection(
+    element: ExcalidrawLinearElement,
+    elementsMap: ElementsMap,
+    bounds: Bounds,
+    selectedPointsIndices: readonly number[] | null,
+    additive: boolean,
+  ): number[] {
+    const [selectionX1, selectionY1, selectionX2, selectionY2] = bounds;
+    const pointsSceneCoords = LinearElementEditor.getPointsGlobalCoordinates(
+      element,
+      elementsMap,
+    );
+
+    return pointsSceneCoords
+      .reduce((acc: number[], point, index) => {
+        if (
+          (point[0] >= selectionX1 &&
+            point[0] <= selectionX2 &&
+            point[1] >= selectionY1 &&
+            point[1] <= selectionY2) ||
+          (additive && selectedPointsIndices?.includes(index))
+        ) {
+          acc.push(index);
+        }
+
+        return acc;
+      }, [])
+      .filter((index) => {
+        if (
+          isElbowArrow(element) &&
+          index !== 0 &&
+          index !== element.points.length - 1
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+  }
+
   static handleBoxSelection(
     event: PointerEvent,
     appState: AppState,
@@ -268,35 +309,10 @@ export class LinearElementEditor {
     const [selectionX1, selectionY1, selectionX2, selectionY2] =
       getElementAbsoluteCoords(appState.selectionElement, elementsMap);
 
-    const pointsSceneCoords = LinearElementEditor.getPointsGlobalCoordinates(
-      element,
-      elementsMap,
+    const nextSelectedPoints = LinearElementEditor.getPointsInSelection(
+      element, elementsMap, [selectionX1, selectionY1, selectionX2, selectionY2],
+      selectedPointsIndices, event.shiftKey,
     );
-
-    const nextSelectedPoints = pointsSceneCoords
-      .reduce((acc: number[], point, index) => {
-        if (
-          (point[0] >= selectionX1 &&
-            point[0] <= selectionX2 &&
-            point[1] >= selectionY1 &&
-            point[1] <= selectionY2) ||
-          (event.shiftKey && selectedPointsIndices?.includes(index))
-        ) {
-          acc.push(index);
-        }
-
-        return acc;
-      }, [])
-      .filter((index) => {
-        if (
-          isElbowArrow(element) &&
-          index !== 0 &&
-          index !== element.points.length - 1
-        ) {
-          return false;
-        }
-        return true;
-      });
 
     setState({
       selectedLinearElement: {
