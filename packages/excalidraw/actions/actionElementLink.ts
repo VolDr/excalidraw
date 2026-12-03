@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { getSelectedElements } from "../scene";
 
 import { register } from "./register";
-import { actionCopyElementLinkMetadata } from "./hostActionMetadata";
+import { actionCopyElementLinkMetadata, actionLinkToElementMetadata } from "./hostActionMetadata";
 
 export const actionCopyElementLink = register({
   ...actionCopyElementLinkMetadata,
@@ -70,8 +70,7 @@ export const actionCopyElementLink = register({
 });
 
 export const actionLinkToElement = register({
-  name: "linkToElement",
-  label: "labels.linkToElement",
+  ...actionLinkToElementMetadata,
   icon: elementLinkIcon,
   perform: (elements, appState, _, app) => {
     const selectedElements = getSelectedElements(elements, appState);
@@ -108,5 +107,4 @@ export const actionLinkToElement = register({
       canCreateLinkFromElements(selectedElements)
     );
   },
-  trackEvent: false,
 });
