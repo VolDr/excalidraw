@@ -13,11 +13,11 @@ and production entry point are preserved until parity is established.
 | --- | --- | --- |
 | Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | 78 shared actions and 14 host/history adapters; remaining specialized gesture and graph integration |
 | Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, full object snapping parity, full embed/SVG and uncommon element editing, visual parity |
-| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag, click-built paths, numeric stats and supported midpoint binding implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and remaining complex multi-point binding cases remain |
+| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag, click-built paths, typed/drag numeric stats and supported midpoint/endpoint binding implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and remaining complex multi-point binding cases remain |
 | Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, active-file Save/Save As using original browser filesystem, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
 | History | Offline ElementsDelta replay for insert/delete/reorder with shared private element snapshots and safe fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
 | App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader, persistent language choice, context menu, modal focus containment, responsive panels, native library panel and PWA configuration | Older/invalid storage recovery, remaining host labels, RTL, install/file handler/share-target parity, accessibility, production deployment |
-| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Presence/idle/follow/viewport and guarded reversible wrap wired; reconnect, conflict and two-client verification remain |
+| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Presence/idle/follow/viewport and guarded reversible wrap wired; reconnect image retry and identity-preserving reconciliation implemented; conflict and two-client verification remain |
 | React removal | Headless package entry and original renderer/data operations without mounting React editor; opt-in eager dependency boundary guard | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
 
 ## Architecture
@@ -35,7 +35,39 @@ and production entry point are preserved until parity is established.
 
 See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed reuse inventory.
 
-## Multi-point bindings, embeds and native UI continuation (implementation only)
+## Numeric drag, ordinary arrow binding and room lifecycle continuation (implementation only)
+
+- Native numeric fields now support mouse/touch/pen label dragging through
+  the original single and multiple selection stats handlers, including
+  stepped changes with Shift. Each animation-frame preview is recomputed
+  from the gesture baseline; release adopts one document transaction,
+  cancellation or a peer document replacement discards the preview.
+  Grid step remains a local preference. Frame resize candidate highlighting
+  uses the original callback output; final frame membership is applied only
+  on release. The pointer gesture is captured and cancelled on loss of
+  capture, stale selection, document replacement or Escape.
+- Fixed original shared statistics crop handlers: reflected Y coordinates,
+  scene-unit to natural-pixel conversion for relative changes, and vertical
+  minimum size. Arrow stats movement now detaches reciprocal bindings on
+  the live Scene element instead of mutating the gesture snapshot.
+- Previously unbound independent ordinary arrows can acquire endpoint
+  bindings using the existing core solver. Opposite endpoints, intermediate
+  vertices and unrelated elements are validated before adoption. Newly
+  drawn elbows attempt both endpoint bindings through the existing orbit
+  router; unsupported mixed graphs are not force-bound.
+- Shared geometry transition validation now includes freedraw points.
+- Room reconciliation retains unchanged element identities after the
+  original isolated restore/reconcile/bump pipeline. Image download errors
+  are eligible for retry on reconnect; duplicate requests are deduplicated
+  and asynchronous image loads do not overwrite existing files. Persistence
+  completion checks the connection identity before clearing the dirty flag.
+- Tests, typecheck, builds and CI were not manually run. The new interaction
+  paths, exact original gesture/visual parity, complex grouped/bound arrows,
+  mobile and stylus behavior, runtime dependencies, and measured performance
+  still require acceptance. React compatibility and production entry point
+  are unchanged.
+
+## Multi-point bindings, embeds and native UI continuation (historical implementation status)
 
 - Supported multi-point arrow endpoint rebinding/detachment and internal
   vertex movement use the original linear editor and binding solver, preserving
