@@ -1,4 +1,5 @@
 import { Scene } from "./Scene";
+import { resolveToolActivation } from "../../excalidraw/components/toolShortcuts";
 import { getSelectAllElementIds } from "./selection";
 import { getDefaultAppState } from "../../excalidraw/appState";
 import { dragSelectedElements } from "./dragElements";
@@ -212,6 +213,15 @@ export class CoreEditorController {
       scrollX,
       scrollY,
     });
+  }
+
+  /** Host-independent activation retains lock and toggle-tool history. */
+  activateTool(
+    tool: Parameters<typeof resolveToolActivation>[1],
+    options: { toggle?: boolean; arrowType?: AppState["currentItemArrowType"] } = {},
+  ): void {
+    this.assertOpen();
+    this.setActiveTool(resolveToolActivation(this.appState, tool, options.toggle), options.arrowType);
   }
 
   setActiveTool(
