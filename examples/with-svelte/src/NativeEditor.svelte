@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import StatsNumberInput from "./StatsNumberInput.svelte";
+  import EmbedLinkDialog from "./EmbedLinkDialog.svelte";
+  import { canEditNativeEmbed, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
+  import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
 
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
@@ -280,7 +283,7 @@
   function setTool(nextTool: NativeTool) {
     if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
     if (multiDraft && nextTool !== tool) finishMultiDraft(false);
-    if (nextTool !== "selection") { finishCropMode(); coreController.setAppState({ selectedLinearElement: null }); }
+    if (nextTool !== "selection") { activeEmbed = null; finishCropMode(); coreController.setAppState({ selectedLinearElement: null }); }
     coreController.setActiveTool({
       type: nextTool === "elbow" ? "arrow" : nextTool,
       customType: null,
@@ -292,6 +295,7 @@
 
   function setSelectedIds(ids: readonly string[]) {
     actions.retainWrapSelection(Object.fromEntries(ids.map(id => [id, true])));
+    if (activeEmbed && (ids.length !== 1 || ids[0] !== activeEmbed.id)) activeEmbed = null;
     const linear = coreController.getAppState().selectedLinearElement;
     if (linear && (ids.length !== 1 || ids[0] !== linear.elementId)) coreController.setAppState({ selectedLinearElement: null });
     if (linkTarget && (ids.length !== 1 || ids[0] !== linkTarget.id)) closeLinkEditor();
@@ -436,6 +440,44 @@
   let redoAvailable = $state(false);
   let imageError = $state("");
   let actionError = $state("");
+  let embedDraft = $state.raw<{ source: SceneFile; draft: ExcalidrawEmbeddableElement; editing: boolean; epoch: number } | null>(null);
+  let activeEmbed = $state.raw<{ id: string; link: string; epoch: number } | null>(null);
+  let selectedEmbed = $derived(durableScene.elements.find(el => el.id === selectedId && el.type === "embeddable" && !el.isDeleted));
+  let activeEmbedElement = $derived(activeEmbed && activeEmbed.epoch === documentEpoch
+    ? durableScene.elements.find(el => el.id === activeEmbed?.id && el.type === "embeddable" && !el.isDeleted && !el.frameId && el.link === activeEmbed?.link) : undefined);
+  let activeEmbedData = $derived(activeEmbedElement ? resolveNativeEmbed(activeEmbedElement.link) : null);
+
+  function openEmbedEditor(draft: ExcalidrawEmbeddableElement, editing: boolean, source = durableScene) {
+    if (source !== durableScene || appState.viewModeEnabled || textEditor || (editing && !canEditNativeEmbed(source, draft))) return;
+    activeEmbed = null;
+    embedDraft = { source, draft, editing, epoch: documentEpoch };
+  }
+  function saveEmbedLink(raw: string): boolean {
+    const pending = embedDraft;
+    if (!pending || pending.epoch !== documentEpoch || pending.source !== durableScene || appState.viewModeEnabled) {
+      embedDraft = null;
+      return false;
+    }
+    try {
+      const next = commitNativeEmbed(pending.source, pending.draft, raw, pending.editing);
+      if (next === pending.source) return false;
+      embedDraft = null;
+      commit(pending.source, next);
+      setTool("selection");
+      setSelectedIds([pending.draft.id]);
+      return true;
+    } catch { return false; }
+  }
+  function activateEmbed(element: ExcalidrawElement) {
+    if (element.type !== "embeddable" || element.isDeleted || element.frameId || !element.link ||
+        gesture || multiDraft || textEditor || !resolveNativeEmbed(element.link)) return;
+    activeEmbed = { id: element.id, link: element.link, epoch: documentEpoch };
+  }
+  function closeActiveEmbed() {
+    activeEmbed = null;
+    viewport?.focus({ preventScroll: true });
+  }
+
   let linkDraft = $state("");
   let linkTarget = $state<{ id: string; version: number; epoch: number } | null>(null);
   let linkInput: HTMLInputElement;
@@ -517,6 +559,7 @@
   let currentHint = $derived.by(() => {
     if (!appState.showHints || appState.viewModeEnabled || appState.zenModeEnabled) return "";
     if (appState.croppingElementId) return t("hints.leaveCropEditor", { shortcut_1: "Enter", shortcut_2: "Esc" });
+    if (tool === "embeddable") return t("hints.embeddable");
     if (tool === "freedraw") return t("hints.freeDraw");
     if (tool === "text") return "Нажмите на холст, чтобы ввести текст.";
     if (tool === "selection" && selectedIds.length === 0) return "Перемещайте холст средней кнопкой мыши или инструментом «Рука»." ;
@@ -819,6 +862,8 @@
       clearSnapping();
       paletteOpen = false;
       exportOpen = false;
+      embedDraft = null;
+      activeEmbed = null;
       searchOpen = false;
       searchItems = [];
       searchIndex = -1;
@@ -861,7 +906,7 @@
     getDocument: () => durableScene,
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
-    canInteract: () => !gesture && !textEditor && !multiDraft,
+    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft,
     history: direction => direction === "undo" ? undo() : redo(),
     hostCommand: (name, value) => {
       switch (name) {
@@ -1497,9 +1542,13 @@
   function doubleClick(event: MouseEvent) {
     if (multiDraft) { event.preventDefault(); finishMultiDraft(); return; }
     if (performance.now() - multiFinishedAt < 400) return;
-    if (appState.viewModeEnabled || tool !== "selection") {
+    if (embedDraft) return;
+    if (appState.viewModeEnabled) {
+      const hit = pickElement(scene.elements, getPoint(event), 8 / zoom);
+      if (hit?.type === "embeddable") activateEmbed(hit);
       return;
     }
+    if (tool !== "selection") return;
     if (appState.croppingElementId) {
       const crop = cropHandleAt(getPoint(event), "mouse");
       if (crop) {
@@ -1510,6 +1559,12 @@
     }
     const hit = pickElement(scene.elements, getPoint(event), 8 / zoom);
     if (!hit) {
+      return;
+    }
+    if (hit.type === "embeddable" && !hit.groupIds.length && !hit.frameId) {
+      setSelectedIds([hit.id]);
+      if (resolveNativeEmbed(hit.link)) activateEmbed(hit);
+      else openEmbedEditor(hit, true);
       return;
     }
     const nextGroupId = coreController.enterGroupForElement(hit.id);
@@ -1989,7 +2044,8 @@
     }
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
-    if (paletteOpen || exportOpen || (appState.viewModeEnabled && tool !== "hand")) return;
+    if (paletteOpen || exportOpen || embedDraft || (appState.viewModeEnabled && tool !== "hand")) return;
+    activeEmbed = null;
     clearSnapping();
     if (multiDraft && event.button === 0) {
       if (multiDraft.original !== durableScene) { cancelMultiDraft(); return; }
@@ -2519,6 +2575,9 @@
         setSelectedIds([created.frame.id]);
         setTool("selection");
       }
+    } else if (g.action === "draw" && preview?.type === "embeddable") {
+      openEmbedEditor(preview, false, g.original);
+      setTool("selection");
     } else if (g.action === "draw" && preview) {
       if ((tool === "line" || tool === "arrow") && g.draft &&
           Math.max(preview.width, preview.height) < 3 / zoom) {
@@ -2598,9 +2657,10 @@
 
   function handleKeys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
-    if (paletteOpen || exportOpen || target.closest("input,textarea,[contenteditable=true]")) {
+    if (paletteOpen || exportOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
+    if (activeEmbed && event.key === "Escape") { event.preventDefault(); closeActiveEmbed(); return; }
     if (followedId && event.key === "Escape") {
       event.preventDefault();
       onUnfollow?.();
@@ -2786,6 +2846,7 @@
       ["eraser", t("toolBar.eraser")],
       ["frame", t("toolBar.frame")],
       ["text", t("toolBar.text")],
+      ["embeddable", t("toolBar.embeddable")],
       ["hand", t("toolBar.hand")],
     ] as item}
       <button
@@ -2989,7 +3050,12 @@
         </label>
       {/if}
     {/if}
-    {#if styleTarget && selectedIds.length === 1}
+    {#if selectedEmbed}
+      {#if canEditNativeEmbed(durableScene, selectedEmbed)}<button onclick={() => selectedEmbed?.type === "embeddable" && openEmbedEditor(selectedEmbed, true)}>{t("labels.link.editEmbed")}</button>{/if}
+      {#if selectedEmbed.link && !selectedEmbed.frameId && resolveNativeEmbed(selectedEmbed.link)}
+        <button onclick={() => selectedEmbed && activateEmbed(selectedEmbed)}>{t("buttons.embeddableInteractionButton")}</button>
+      {/if}
+    {:else if styleTarget && selectedIds.length === 1}
       <button onclick={() => actions.execute("hyperlink")}>{t(styleTarget.link ? "labels.link.edit" : "labels.link.create")}</button>
       {#if styleTarget.link && isSafeNativeLink(styleTarget.link)}
         {#if isCurrentDocumentLink(styleTarget.link)}
@@ -3354,6 +3420,21 @@
   >
     <canvas bind:this={canvas}></canvas>
     <canvas class="interactive-canvas" bind:this={overlayCanvas} aria-hidden="true"></canvas>
+    {#if activeEmbedElement && activeEmbedData && !gesture && !embedDraft}
+      <div class="native-embed" role="group" aria-label={t("toolBar.embeddable")}
+        style:left={(activeEmbedElement.x * zoom + pan.x) + "px"} style:top={(activeEmbedElement.y * zoom + pan.y) + "px"}
+        style:width={Math.max(1, activeEmbedElement.width * zoom) + "px"} style:height={Math.max(1, activeEmbedElement.height * zoom) + "px"}
+        style:transform={"rotate(" + activeEmbedElement.angle + "rad)"}
+        onpointerdown={(event) => event.stopPropagation()} ondblclick={(event) => event.stopPropagation()}>
+        {#key activeEmbedData.link}
+          <iframe title={t("toolBar.embeddable")}
+            src={activeEmbedData.data.type === "document" ? undefined : activeEmbedData.data.link}
+            srcdoc={activeEmbedData.data.type === "document" ? activeEmbedData.data.srcdoc(theme) : undefined}
+            referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-popups allow-presentation" allowfullscreen></iframe>
+        {/key}
+        <button class="embed-close" aria-label={t("buttons.close")} onclick={closeActiveEmbed}>×</button>
+      </div>
+    {/if}
     {#if textEditor}
       <textarea
         class="text-input"
@@ -3374,9 +3455,15 @@
       ></textarea>
     {/if}
   </div>
+  {#if embedDraft}
+    <EmbedLinkDialog initial={embedDraft.draft.link ?? ""} onSave={saveEmbedLink} onCancel={() => { embedDraft = null; setTool("selection"); }} />
+  {/if}
 </div>
 
 <style>
+  .native-embed { position: absolute; z-index: 3; background: var(--native-surface, white); border: 1px solid #9995; }
+  .native-embed iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .embed-close { position: absolute; right: 0; top: -34px; min-width: 32px; min-height: 32px; border: 1px solid #9995; border-radius: 6px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); cursor: pointer; }
   .native-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 85%; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #000a; color: white; font-size: 12px; text-align: center; }
   .native-stats { position: absolute; right: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
   .native-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 13px; }
