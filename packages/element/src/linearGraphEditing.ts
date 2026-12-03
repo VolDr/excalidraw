@@ -2,7 +2,8 @@ import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { LinearElementEditor } from "./linearElementEditor";
 import { isBindableElement, isLinearElement, isElbowArrow } from "./typeChecks";
 import { handleBindTextResize } from "./textElement";
-import { bindOrUnbindBindingElement, unbindBindingElement, bindBindingElement, getHoveredElementForBinding } from "./binding";
+import { bindOrUnbindBindingElement, unbindBindingElement, bindBindingElement, updateBoundPoint } from "./binding";
+import { getHoveredElementForBinding } from "./collision";
 import { validateElbowPoints } from "./elbowArrow";
 import type { AppState, NullableGridSize } from "../../excalidraw/types";
 import type { Scene } from "./Scene";
@@ -76,8 +77,12 @@ export function canEditCoreElbowGraph<T extends ExcalidrawElement>(
   return hasReciprocalLinearGraph(elements, element);
 }
 
+export function canDragCoreLinearIndices(element: ExcalidrawLinearElement, indices: readonly number[]) {
+  return indices.length > 0 && new Set(indices).size === indices.length && indices.every(i => Number.isInteger(i) && i >= 0 && i < element.points.length);
+}
+
 export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indices: readonly number[]) {
-  return indices.length > 0 && indices.every(i => Number.isInteger(i) && i >= 0 && i < element.points.length &&
+  return canDragCoreLinearIndices(element, indices) && indices.every(i =>
     !(element.type === "arrow" && ((i === 0 && element.startBinding) ||
       (i === element.points.length - 1 && element.endBinding))));
 }
@@ -85,7 +90,7 @@ export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indic
 type Point = { x: number; y: number };
 export type CoreLinearEdit =
   | { kind: "move"; targets: ReadonlyMap<number, Point> }
-  | { kind: "endpoint"; index: number; target: Point; pointer: Point; bindingEnabled: boolean; angleLocked: boolean; altKey: boolean; gridSize: NullableGridSize }
+  | { kind: "arrow-drag"; targets: ReadonlyMap<number, Point>; pointer: Point; bindingEnabled: boolean; angleLocked: boolean; altKey: boolean; gridSize: NullableGridSize }
   | { kind: "elbow-segment"; index: number; pointer: Point | null }
   | { kind: "elbow-endpoint"; end: "start" | "end"; pointer: Point; bindingEnabled: boolean; midpoint: boolean }
   | { kind: "insert"; segment: number }
@@ -110,23 +115,34 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
   }
   const start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
   let expected: readonly GlobalPoint[] = before;
-  if (edit.kind === "endpoint") {
-    if (element.type !== "arrow" || (edit.index !== 0 && edit.index !== before.length - 1) ||
-        ![edit.target.x, edit.target.y, edit.pointer.x, edit.pointer.y].every(Number.isFinite)) return false;
-    const point = LinearElementEditor.createPointAt(element, map, edit.target.x, edit.target.y, null);
-    LinearElementEditor.movePoints(element, scene, new Map([[edit.index, { point }]]));
-    const local = element.points[edit.index];
-    const bindingState = { ...state, isBindingEnabled: edit.bindingEnabled };
-    bindOrUnbindBindingElement(element, new Map([[edit.index, { point: local }]]),
-      edit.pointer.x, edit.pointer.y, scene, bindingState, {
-        angleLocked: edit.angleLocked, altKey: edit.altKey, gridSize: edit.gridSize,
-      });
+  if (edit.kind === "arrow-drag") {
+    if (element.type !== "arrow" || !canDragCoreLinearIndices(element, [...edit.targets.keys()]) ||
+        ![edit.pointer.x, edit.pointer.y].every(Number.isFinite) ||
+        [...edit.targets.values()].some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return false;
+    const last = before.length - 1;
+    const startMoved = edit.targets.has(0), endMoved = edit.targets.has(last);
+    if (!startMoved && !endMoved) return false;
+    const positions = new Map([...edit.targets].map(([i,p]) => [i, {
+      point: LinearElementEditor.createPointAt(element, map, p.x, p.y, null),
+    }]));
+    LinearElementEditor.movePoints(element, scene, positions);
+    const bindingState = { ...state, isBindingEnabled: edit.bindingEnabled, newElement: null };
+    // The original solver defines the two-endpoint case (detach both),
+    // single-endpoint binding and the opposite endpoint's adjustment.
+    const dragged = new Map([...edit.targets.keys()].map(i => [i, { point: element.points[i] }]));
+    bindOrUnbindBindingElement(element, dragged, edit.pointer.x, edit.pointer.y, scene, bindingState, {
+      angleLocked: edit.angleLocked, altKey: edit.altKey, gridSize: edit.gridSize,
+    });
     if (element.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(element, scene, false);
     const after = LinearElementEditor.getPointsGlobalCoordinates(element, scene.getNonDeletedElementsMap());
-    // Orbit snapping can move either endpoint; interior vertices must not drift.
     return canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element) &&
-      after.length === before.length && after.every((p,i) => p.every(Number.isFinite) &&
-        (i === 0 || i === after.length - 1 || Math.hypot(p[0]-before[i][0],p[1]-before[i][1]) < 0.01));
+      after.length === before.length && after.every((p,i) => {
+        if (!p.every(Number.isFinite)) return false;
+        // Only attached endpoint geometry is allowed to be solved/snapped.
+        if (i === 0 || i === last) return true;
+        const target = edit.targets.get(i);
+        return Math.hypot(p[0]-(target?.x ?? before[i][0]),p[1]-(target?.y ?? before[i][1])) < 0.01;
+      });
   }
   if (edit.kind === "move") {
     if (!canEditCoreLinearIndices(element, [...edit.targets.keys()]) ||
@@ -155,6 +171,22 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
         before.length <= (element.type === "line" && element.polygon ? 4 : 2)) return false;
     expected = before.filter((_,i) => i !== edit.index);
     LinearElementEditor.deletePoints(element, { scene, state: { selectedLinearElement: null } } as Parameters<typeof LinearElementEditor.deletePoints>[1], [edit.index]);
+  }
+  if (element.type === "arrow") {
+    const updates = new Map<number, { point: NonNullable<ReturnType<typeof updateBoundPoint>> }>();
+    const currentMap = scene.getNonDeletedElementsMap();
+    for (const [field, index] of [["startBinding", 0], ["endBinding", element.points.length-1]] as const) {
+      const binding = element[field];
+      const target = binding ? currentMap.get(binding.elementId) : null;
+      if (binding?.mode !== "orbit" || !isBindableElement(target)) continue;
+      const point = updateBoundPoint(element, field, binding, target, currentMap);
+      if (point) updates.set(index, { point });
+    }
+    if (updates.size) {
+      LinearElementEditor.movePoints(element, scene, updates);
+      const routed = LinearElementEditor.getPointsGlobalCoordinates(element, currentMap);
+      expected = expected.map((p,i) => updates.has(i) ? routed[i] : p);
+    }
   }
   if (element.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(element, scene, false);
   const after = LinearElementEditor.getPointsGlobalCoordinates(element, scene.getNonDeletedElementsMap());
