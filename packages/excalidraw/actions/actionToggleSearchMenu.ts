@@ -1,5 +1,4 @@
 import {
-  KEYS,
   CANVAS_SEARCH_TAB,
   CLASSES,
   DEFAULT_SIDEBAR,
@@ -10,18 +9,11 @@ import { CaptureUpdateAction } from "@excalidraw/element";
 import { searchIcon } from "../components/icons";
 
 import { register } from "./register";
+import { searchMenuMetadata } from "./hostActionMetadata";
 
 export const actionToggleSearchMenu = register({
-  name: "searchMenu",
+  ...searchMenuMetadata,
   icon: searchIcon,
-  keywords: ["search", "find"],
-  label: "search.title",
-  viewMode: true,
-  trackEvent: {
-    category: "search_menu",
-    action: "toggle",
-    predicate: (appState) => appState.gridModeEnabled,
-  },
   perform(elements, appState, _, app) {
     if (appState.openDialog) {
       return false;
@@ -54,5 +46,4 @@ export const actionToggleSearchMenu = register({
   predicate: (element, appState, props) => {
     return props.gridModeEnabled === undefined;
   },
-  keyTest: (event) => event[KEYS.CTRL_OR_CMD] && event.key === KEYS.F,
 });

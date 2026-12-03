@@ -79,3 +79,6 @@ export { actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggl
 
 export { AppWrap } from "./actions/wrapCore";
 export { actionToggleWrapCore } from "./actions/toggleWrapCore";
+
+export { searchScene } from "./scene/searchCore";
+export type { SearchMatchItem } from "./scene/searchCore";

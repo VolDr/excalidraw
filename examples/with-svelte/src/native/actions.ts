@@ -1,7 +1,7 @@
 import {
   AppWrap, actionToggleWrapCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
-  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, t,
+  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
@@ -132,7 +132,7 @@ export function createNativeActionRuntime(options: Options) {
   for (const metadata of [
     actionCopyMetadata, actionCutMetadata, actionPasteMetadata,
     actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
-    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata,
+    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata,
   ]) {
     manager.registerAction({
       ...metadata,
@@ -171,7 +171,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
-    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme",
+    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu",
   ]);
   return {
     resetWrap() { wrap.reset(); },

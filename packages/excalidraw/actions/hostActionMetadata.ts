@@ -84,3 +84,16 @@ export const commandPaletteMetadata = {
   trackEvent: false,
   keyTest: isCommandPaletteToggleShortcut,
 } satisfies HostMetadata;
+
+export const searchMenuMetadata = {
+  name: "searchMenu",
+  keywords: ["search", "find"],
+  label: "search.title",
+  viewMode: true,
+  trackEvent: {
+    category: "search_menu",
+    action: "toggle",
+    predicate: (appState) => appState.gridModeEnabled,
+  },
+  keyTest: (event) => event[KEYS.CTRL_OR_CMD] && event.key === KEYS.F,
+} satisfies HostMetadata;

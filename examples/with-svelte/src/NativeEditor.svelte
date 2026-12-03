@@ -6,7 +6,7 @@
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
-  import { canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -322,6 +322,65 @@
   let linkDraft = $state("");
   let linkTarget = $state<{ id: string; version: number; epoch: number } | null>(null);
   let linkInput: HTMLInputElement;
+  let searchOpen = $state(false);
+  let searchQuery = $state("");
+  let searchInput: HTMLInputElement;
+  let searchItems = $state.raw<SearchMatchItem[]>([]);
+  let searchIndex = $state(-1);
+  let searchPending = $state(false);
+  async function openSearch() {
+    searchOpen = true;
+    await tick();
+    searchInput?.focus();
+    searchInput?.select();
+  }
+  function closeSearch() {
+    searchOpen = false;
+    searchItems = [];
+    searchIndex = -1;
+    searchPending = false;
+    coreController.setAppState({ searchMatches: null });
+    viewport?.focus({ preventScroll: true });
+  }
+  function highlightSearch(index: number, center = false) {
+    searchIndex = index;
+    coreController.setAppState({ searchMatches: searchItems.length ? {
+      focusedId: searchItems[index]?.element.id ?? null,
+      matches: searchItems.map((match, i) => ({ id: match.element.id, focus: i === index, matchedLines: match.matchedLines })),
+    } : null });
+    if (center && searchItems[index]) {
+      const match = searchItems[index];
+      const line = match.matchedLines[0];
+      const x = match.element.x + (line?.offsetX ?? 0) + (line?.width ?? match.element.width) / 2;
+      const y = match.element.y + (line?.offsetY ?? 0) + (line?.height ?? match.element.height) / 2;
+      const nextZoom = Math.max(zoom, Math.min(1, 14 / Math.max(1, line?.height ?? 14)));
+      coreController.setViewport(nextZoom, { x: viewSize.x / 2 - x * nextZoom, y: viewSize.y / 2 - y * nextZoom });
+      void tick().then(() => document.getElementById("native-search-" + index)?.scrollIntoView({ block: "nearest" }));
+    }
+  }
+  function stepSearch(delta: number) {
+    if (!searchItems.length || searchPending) return;
+    highlightSearch((searchIndex < 0 ? (delta > 0 ? 0 : searchItems.length - 1) : (searchIndex + delta + searchItems.length) % searchItems.length), true);
+  }
+  $effect(() => {
+    const source = durableScene;
+    const query = searchQuery;
+    if (!searchOpen) return;
+    untrack(() => {
+      searchPending = true;
+      searchItems = [];
+      searchIndex = -1;
+      coreController.setAppState({ searchMatches: null });
+    });
+    const timer = setTimeout(() => {
+      if (!editorAlive || !searchOpen || source !== durableScene || query !== searchQuery) return;
+      const result = searchScene(query, source.elements.filter(isNonDeletedElement), visibleElements, zoom);
+      searchItems = result.items;
+      searchPending = false;
+      highlightSearch(result.focusIndex ?? (result.items.length ? 0 : -1));
+    }, 350);
+    return () => clearTimeout(timer);
+  });
   let paletteOpen = $state(false);
   let paletteQuery = $state("");
   let paletteIndex = $state(0);
@@ -515,6 +574,11 @@
       const activePointer = gesture?.pointerId;
       clearSnapping();
       paletteOpen = false;
+      searchOpen = false;
+      searchItems = [];
+      searchIndex = -1;
+      searchPending = false;
+      coreController.setAppState({ searchMatches: null });
       actions.resetWrap();
       closeLinkEditor();
       gesture = null;
@@ -558,6 +622,7 @@
         case "saveFileToDisk": onSaveDocument?.(); break;
         case "loadScene": onOpenDocument?.(); break;
         case "addToLibrary": saveSelectionToLibrary(); break;
+        case "searchMenu": void openSearch(); break;
         case "commandPalette": queueMicrotask(() => { if (editorAlive) void togglePalette(); }); break;
         case "copyAsPng": void copyRendered("png"); break;
         case "copyAsSvg": void copyRendered("svg"); break;
@@ -2368,6 +2433,7 @@
     {/if}
     <span class="separator"></span>
     <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">Команды</button>
+    <button onclick={() => actions.execute("searchMenu")} title="Ctrl+F">{t("search.title")}</button>
     <button onclick={() => actions.execute("toggleTheme")}>{t(theme === "dark" ? "buttons.lightMode" : "buttons.darkMode")}</button>
     {#if !collaborative}
       <label>{t("labels.canvasBackground")}<input type="color" value={colorForInput(appState.viewBackgroundColor)} onchange={(event) => actions.execute("changeViewBackgroundColor", { viewBackgroundColor: event.currentTarget.value })} /></label>
@@ -2762,6 +2828,27 @@
     {/if}
   </div>
 
+  {#if searchOpen}
+    <aside class="native-search" aria-label={t("search.title")} onkeydown={(event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeSearch(); }
+      else if (event.key === "Enter" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault(); event.stopPropagation(); stepSearch(event.key === "ArrowUp" || event.shiftKey ? -1 : 1);
+      }
+    }}>
+      <input bind:this={searchInput} bind:value={searchQuery} placeholder={t("search.placeholder")} aria-label={t("search.title")} />
+      <div class="search-nav">
+        <span aria-live="polite">{searchPending ? "…" : searchItems.length ? (searchIndex + 1) + " / " + searchItems.length : searchQuery ? t("search.noMatch") : ""}</span>
+        <button onclick={() => stepSearch(-1)} disabled={!searchItems.length}>↑</button>
+        <button onclick={() => stepSearch(1)} disabled={!searchItems.length}>↓</button>
+        <button onclick={closeSearch} aria-label="Закрыть">×</button>
+      </div>
+      <div class="palette-results">
+        {#each searchItems as match, index (match.element.id + ":" + match.index)}
+          <button id={"native-search-" + index} class:active={searchIndex === index} onclick={() => highlightSearch(index, true)}>{match.preview.previewText}</button>
+        {/each}
+      </div>
+    </aside>
+  {/if}
   {#if appState.showHyperlinkPopup === "editor" && linkTarget}
     <form class="native-toolbar" onsubmit={(event) => { event.preventDefault(); saveLink(); }}>
       <input bind:this={linkInput} bind:value={linkDraft} placeholder="https://…" aria-label={t("labels.link.label")} onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLinkEditor(); } }} />
@@ -2857,6 +2944,11 @@
 </div>
 
 <style>
+  .native-search { position: absolute; z-index: 20; right: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
+  .native-search input { font: inherit; padding: 8px; min-width: 0; }
+  .search-nav { display: flex; align-items: center; gap: 6px; }
+  .search-nav span { flex: 1; }
+
   .palette-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: #0005; }
   .native-palette { display: grid; gap: 8px; width: min(520px, 100%); background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 12px; box-shadow: 0 12px 40px #0004; padding: 12px; }
   .native-palette input { padding: 10px; font: inherit; }
