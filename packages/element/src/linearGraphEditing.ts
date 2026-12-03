@@ -1,6 +1,6 @@
 import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { LinearElementEditor } from "./linearElementEditor";
-import { isBindableElement, isLinearElement, isElbowArrow, isNonDeletedElement } from "./typeChecks";
+import { isBindableElement, isLinearElement, isElbowArrow } from "./typeChecks";
 import { handleBindTextResize } from "./textElement";
 import type { Scene } from "./Scene";
 import type { ExcalidrawElement, ExcalidrawLinearElement } from "./types";
@@ -8,9 +8,9 @@ import type { ExcalidrawElement, ExcalidrawLinearElement } from "./types";
 /** Ordinary line/arrow topology is independent of group/frame membership.
  * Only well-formed reciprocal relationships are eligible. Elbows use their
  * own routing editor, and a bound endpoint must use the binding solver. */
-export function canEditCoreLinearGraph(
-  elements: readonly ExcalidrawElement[], element: ExcalidrawElement,
-): element is ExcalidrawLinearElement {
+export function canEditCoreLinearGraph<T extends ExcalidrawElement>(
+  elements: readonly ExcalidrawElement[], element: T,
+): element is T & ExcalidrawLinearElement {
   if (!isLinearElement(element) || isElbowArrow(element) || element.isDeleted || element.locked ||
       element.points.length < 2 || element.points.length > 128 ||
       ![element.x, element.y, element.width, element.height, element.angle].every(Number.isFinite) ||
@@ -20,16 +20,17 @@ export function canEditCoreLinearGraph(
     const first = element.points[0], last = element.points.at(-1)!;
     if (element.points.length < 4 || first[0] !== last[0] || first[1] !== last[1]) return false;
   }
-  const live = elements.filter(isNonDeletedElement);
+  const live = elements.filter(el => !el.isDeleted);
   const byId = new Map(live.map(el => [el.id, el]));
   if (byId.size !== live.length) return false;
+  if (element.type === "line" && (element.startBinding || element.endBinding)) return false;
   const refs = element.boundElements ?? [];
   if (refs.length > 1 || refs.some(ref => ref.type !== "text")) return false;
   const captions = live.filter(el => el.type === "text" && el.containerId === element.id);
   if (captions.length !== refs.length) return false;
   if (captions.length) {
     const text = captions[0];
-    if (text.type !== "text" || text.id !== refs[0].id || text.locked ||
+    if (text.type !== "text" || text.id !== refs[0].id || text.locked || text.boundElements?.length ||
         text.frameId !== element.frameId || text.groupIds.length !== element.groupIds.length ||
         text.groupIds.some((id, i) => id !== element.groupIds[i])) return false;
   }
@@ -38,7 +39,7 @@ export function canEditCoreLinearGraph(
     for (const binding of [element.startBinding, element.endBinding]) {
       if (!binding) continue;
       const target = byId.get(binding.elementId);
-      if (!isBindableElement(target) || !binding.fixedPoint ||
+      if (!isBindableElement(target) || !binding.fixedPoint || !["inside", "orbit"].includes(binding.mode) ||
           binding.fixedPoint.length !== 2 || !binding.fixedPoint.every(Number.isFinite) ||
           target.boundElements?.filter(ref => ref.type === "arrow" && ref.id === element.id).length !== 1) return false;
       targets.add(target.id);
@@ -66,6 +67,9 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
   const element = scene.getNonDeletedElement(id);
   if (!element || !canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element)) return false;
   const map = scene.getNonDeletedElementsMap();
+  if (Math.abs(element.points[0][0]) > 1e-8 || Math.abs(element.points[0][1]) > 1e-8) {
+    scene.mutateElement(element, LinearElementEditor.getNormalizeElementPointsAndCoords(element));
+  }
   const before = LinearElementEditor.getPointsGlobalCoordinates(element, map);
   if (!before.every(p => p.every(Number.isFinite))) return false;
   const start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
