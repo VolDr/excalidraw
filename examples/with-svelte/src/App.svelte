@@ -309,7 +309,7 @@
           description: "Excalidraw file", fileHandle: handle,
         });
       }
-      if (!room && epoch === documentEpoch) activeFileHandle = saved ?? null;
+      if (!room && epoch === documentEpoch) activeFileHandle = saved && getFileHandleType(saved) ? saved : null;
       status = snapshot === committedScene ? "Файл сохранён." : "Сохранён снимок; рисунок уже изменился.";
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : "Не удалось сохранить файл.";
