@@ -135,9 +135,10 @@
     theme: "light" | "dark";
     documentEpoch: number;
     onChange: (scene: SceneFile) => void;
+    onCommit?: (scene: SceneFile) => void;
   };
 
-  let { scene, theme, documentEpoch, onChange }: Props = $props();
+  let { scene, theme, documentEpoch, onChange, onCommit }: Props = $props();
 
   let canvas: HTMLCanvasElement;
   let viewport: HTMLDivElement;
@@ -371,6 +372,7 @@
     }
     const committed = editorSession.commit(previous, next);
     onChange(committed);
+    onCommit?.(committed);
     refreshHistory();
   }
 
@@ -381,6 +383,7 @@
     const payload = copyNativeSelection(scene, selectedIds, editorSession);
     if (payload) {
       event.clipboardData.setData("text/plain", payload);
+      event.clipboardData.setData("application/vnd.excalidraw.clipboard+json", payload);
       event.preventDefault();
       lastPastedText = null;
       pasteNumber = 0;
@@ -394,6 +397,7 @@
     const result = cutNativeSelection(scene, selectedIds, editorSession);
     if (result.text) {
       event.clipboardData.setData("text/plain", result.text);
+      event.clipboardData.setData("application/vnd.excalidraw.clipboard+json", result.text);
       event.preventDefault();
       lastPastedText = null;
       pasteNumber = 0;
@@ -406,7 +410,7 @@
     if (gesture || textEditor || !event.clipboardData) {
       return;
     }
-    const encoded = event.clipboardData.getData("text/plain");
+    const encoded = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json") || event.clipboardData.getData("text/plain");
     const nextPasteNumber = encoded === lastPastedText ? pasteNumber + 1 : 1;
     const result = pasteNativeSelection(scene, encoded, nextPasteNumber * 24);
     if (result.ids.length) {
@@ -583,6 +587,7 @@
     if (editorSession.canUndo) {
       const previous = editorSession.undo(scene);
       onChange(previous);
+      onCommit?.(previous);
       refreshHistory();
       setSelectedIds([]);
     }
@@ -592,6 +597,7 @@
     if (editorSession.canRedo) {
       const next = editorSession.redo(scene);
       onChange(next);
+      onCommit?.(next);
       refreshHistory();
       setSelectedIds([]);
     }
@@ -1412,10 +1418,9 @@
             g.original, g.latest, g.ids, getPoint(event),
           )
         : g.latest;
-      if (next !== g.latest) {
-        onChange(next);
-      }
-      editorSession.commit(g.original, next);
+      const committed = editorSession.commit(g.original, next);
+      if (committed !== g.latest) onChange(committed);
+      if (committed !== g.original) onCommit?.(committed);
       refreshHistory();
     } else if (g.action === "laser") {
       if (laserStroke) {
