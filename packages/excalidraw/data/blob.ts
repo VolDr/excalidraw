@@ -525,6 +525,7 @@ export const normalizeFile = async (file: File) => {
     return file;
   }
 
+  const originalHandle = file.handle;
   if (file?.name?.endsWith(".excalidrawlib")) {
     file = createFile(file, MIME_TYPES.excalidrawlib, file.name);
   } else if (file?.name?.endsWith(".excalidraw")) {
@@ -539,6 +540,8 @@ export const normalizeFile = async (file: File) => {
     }
   }
 
+  // Recreating a File to normalize its MIME must not discard the picker handle.
+  if (originalHandle && file.handle !== originalHandle) Object.assign(file, { handle: originalHandle });
   (file as any)[normalizedFileSymbol] = true;
 
   return file;
