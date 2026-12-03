@@ -11,13 +11,13 @@ and production entry point are preserved until parity is established.
 
 | Area | Implemented | Remaining / not verified |
 | --- | --- | --- |
-| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | Specialized binding/linear/frame adapters; register and execute original actions in native host |
+| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | 77 shared actions and 14 host/history adapters registered; remaining specialized gesture and graph integration |
 | Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, object snapping, embedded/SVG and uncommon element editing, visual parity |
-| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing |
-| Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
+| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag and click-built paths implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and multi-point arrow binding remain |
+| Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, active-file Save/Save As using original browser filesystem, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
 | History | Existing offline ElementsDelta replay/snapshot fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
 | App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader and some shared labels; native library panel and PWA configuration | Older/invalid storage recovery, language selection and all labels, install/file handler/share-target parity, accessibility, production deployment |
-| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Follow/idle/viewport presence, reconnect and conflict verification, two-client parity |
+| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Presence/idle/follow/viewport wired through original protocol; reconnect and conflict verification, two-client parity remain |
 | React removal | Headless package entry and original renderer/data operations without mounting React editor | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
 
 ## Architecture
@@ -30,10 +30,33 @@ and production entry point are preserved until parity is established.
 - `examples/with-svelte/src/native/workspaceStorage.ts`: isolated IndexedDB workspace with revision protection and read-only legacy data migration. Existing React storage is never cleared. Missing images, malformed data or concurrent changes abort migration; an existing native workspace is never overwritten.
 - `packages/element/src/History.ts`: original History/HistoryDelta shared by React and native collaborative sessions; offline CoreEditorHistory remains separate.
 - `packages/excalidraw/i18nCore.ts`: shared locale loader and translation function without Jotai, React hook remains in i18n.ts.
-- `packages/excalidraw/actions/managerCore.ts`: original action execution and key dispatch without JSX; React extends it for panel rendering. The native host still requires a complete action host contract.
+- `packages/excalidraw/actions/managerCore.ts`: original action execution and key dispatch without JSX; React extends it for panel rendering. The native host registers shared actions and explicit browser/history adapters; full action and panel parity is still outstanding.
 - `examples/with-svelte/src/ExcalidrawEditor.svelte`: lazy React compatibility fallback.
 
 See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed reuse inventory.
+
+## Continuation from 8fd9a795 (implementation only)
+
+- Point editing applies a selected set of vertex positions through one original
+  LinearElementEditor.movePoints operation; validated stationary points,
+  immutable gesture baseline, one history entry, and cancellation are retained.
+- Click-built lines and arrows hold an isolated draft until finalize. Hover
+  previews are never persisted or published. Original path closure/polygon
+  validity is shared with the React finalize action. Multi-point arrow bindings,
+  arbitrary imported graph edits and full original gesture parity remain open.
+- Room roster, idle/away state and follow/unfollow use the original encrypted
+  protocol and follow room. Native viewport bounds and fitting reuse core
+  geometry. Disconnect, teardown, local navigation and missing peers clear
+  follow state; full two-client/reconnect/history interoperability is unverified.
+- Active browser file handles survive MIME normalization. Native Open, Save and
+  Save As use the original filesystem wrapper and original image re-save path.
+  Active handles are not persisted; private workspace handles are not reused
+  for room exports. Fallback and production entry point are preserved.
+- No tests, builds, typecheck or CI were manually run. The current branch is
+  still a migration draft, not a feature-equivalent replacement. Original
+  editable stats, UI/dialog and localization parity, embeds/internal links,
+  midpoint snapping, collaborative wrap, complex linked operations, runtime
+  React dependency elimination, performance and acceptance remain open.
 
 ## Run and build
 
