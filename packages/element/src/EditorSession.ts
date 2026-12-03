@@ -474,7 +474,7 @@ export class CoreEditorSession<
     try {
       let valid = false;
       const tx = this.controller.previewTransaction(original.elements, scene => {
-        valid = editCoreLinearGraph(scene, id, edit);
+        valid = editCoreLinearGraph(scene, id, edit, this.controller.getAppState());
       });
       if (!valid) return original;
       const next = applyCoreDocumentTransaction(original, tx);
