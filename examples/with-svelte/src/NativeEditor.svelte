@@ -136,6 +136,9 @@
     scene: SceneFile;
     theme: "light" | "dark";
     documentEpoch: number;
+    interactionEpoch?: number;
+    committedDocument?: SceneFile;
+    collaborative?: boolean;
     onChange: (scene: SceneFile) => void;
     onCommit?: (scene: SceneFile) => void;
     library?: LibraryItems;
@@ -144,7 +147,7 @@
     onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, onChange, onCommit, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
+  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
   let libraryOpen = $state(false);
   let libraryError = $state("");
   let libraryInput: HTMLInputElement;
@@ -161,7 +164,7 @@
     theme,
     viewBackgroundColor: typeof scene.appState.viewBackgroundColor === "string"
       ? scene.appState.viewBackgroundColor : "#ffffff",
-  });
+  }, { collaborative });
   const coreController = editorSession.controller;
   // All durable editor state comes from the same core AppState, including
   // selection, tool, zoom and scroll. No parallel Svelte camera stores.
@@ -350,13 +353,28 @@
   let lastPastedText: string | null = null;
   let pasteNumber = 0;
 
-  // Replace the undo stack after an explicit file import or editor reset.
+  // Room updates advance the original Store baseline without capturing a
+  // local change. Only document replacement (not a peer update) clears history.
+  $effect(() => {
+    if (collaborative && committedDocument) {
+      const committed = committedDocument;
+      untrack(() => {
+        editorSession.synchronizeCollaborativeDocument(committed);
+        refreshHistory();
+      });
+    }
+  });
   $effect(() => {
     documentEpoch;
-    // Only the epoch may invalidate this effect. Controller notifications
-    // and selection changes must never reset document history.
     untrack(() => {
       editorSession.reset(scene);
+      refreshHistory();
+    });
+  });
+  $effect(() => {
+    documentEpoch;
+    interactionEpoch;
+    untrack(() => {
       lastPastedText = null;
       pasteNumber = 0;
       gesture = null;
@@ -373,8 +391,6 @@
         clearTimeout(laserClearTimer);
         laserClearTimer = null;
       }
-      undoAvailable = false;
-      redoAvailable = false;
     });
   });
 
