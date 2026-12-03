@@ -319,7 +319,7 @@
   let imageError = $state("");
   let actionError = $state("");
   let linkDraft = $state("");
-  let linkTarget: { id: string; version: number; epoch: number } | null = null;
+  let linkTarget = $state<{ id: string; version: number; epoch: number } | null>(null);
   let linkInput: HTMLInputElement;
   let paletteOpen = $state(false);
   let paletteQuery = $state("");
@@ -476,8 +476,9 @@
   function clearSnapping() { snapSession = null; showSnapLines([]); }
   function drawingPoint(point: Point, event: PointerEvent) {
     if (!["rectangle", "ellipse", "diamond", "frame"].includes(tool)) return tool === "elbow" ? point : snapPoint(point, event);
-    if (effectiveGrid(event)) return snapPoint(point, event);
-    const result = (snapSession ??= new NativeSnapSession(scene, [])).pointer(appState, event, point);
+    if (effectiveGrid(event)) { showSnapLines([]); return snapPoint(point, event); }
+    if (!appState.objectsSnapModeEnabled && !event.ctrlKey && !event.metaKey) { showSnapLines([]); return point; }
+    const result = (snapSession ??= new NativeSnapSession(gesture?.original ?? scene, [])).pointer(appState, event, point);
     showSnapLines(result.snapLines);
     return { x: point.x + result.originOffset.x, y: point.y + result.originOffset.y };
   }
@@ -681,7 +682,8 @@
           void tick().then(() => linkInput?.focus());
         }
       } else if (name === "hyperlink" && patch.showHyperlinkPopup === false) linkTarget = null;
-      if (patch.viewModeEnabled === true || name === "deselect") {
+      if (patch.viewModeEnabled === true || name === "deselect" || name === "clearCanvas") {
+        closeLinkEditor();
         finishCropMode();
         preview = null;
         if (patch.viewModeEnabled === true) { coreController.setSelection([], null); setTool("hand"); }
@@ -1877,6 +1879,7 @@
   function resizePoint(g: Gesture, point: Point, event: PointerEvent, latest?: SceneFile) {
     if (!g.handle || g.handle === "rotate") return point;
     if (effectiveGrid(event)) { showSnapLines([]); return snapPoint(point, event); }
+    if (!appState.objectsSnapModeEnabled && !event.ctrlKey && !event.metaKey) { showSnapLines([]); return point; }
     const session = snapSession ??= new NativeSnapSession(g.original, g.ids);
     const snap = session.resize(appState, event, { x: point.x - g.start.x, y: point.y - g.start.y }, g.handle, latest);
     showSnapLines(snap.snapLines);
@@ -1957,7 +1960,7 @@
         // Original Scene alone computes the drag and updates bindings.
         // Rejected imports are no-ops, never custom geometry fallbacks.
         const grid = effectiveGrid(event);
-        const snap = grid ? { snapOffset: { x: 0, y: 0 }, snapLines: [] } :
+        const snap = grid || (!appState.objectsSnapModeEnabled && !event.ctrlKey && !event.metaKey) ? { snapOffset: { x: 0, y: 0 }, snapLines: [] } :
           (snapSession ??= new NativeSnapSession(g.original, g.ids)).move(appState, event, { x: dx, y: dy });
         const next = editorSession.previewDragDocument(
           g.original, g.ids, dx + snap.snapOffset.x, dy + snap.snapOffset.y, grid,
@@ -2126,6 +2129,7 @@
             ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event))
             : plain;
         if (tool === "elbow" && routed === plain) {
+          clearSnapping();
           preview = null;
           gesture = null;
           return;

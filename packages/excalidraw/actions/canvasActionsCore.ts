@@ -5,7 +5,7 @@ import type { AppState } from "../types";
 import type { Action } from "./types";
 import type { SceneActionHost } from "./sceneActionHost";
 
-export const actionChangeViewBackgroundColor = register<Partial<AppState>>({
+export const actionChangeViewBackgroundColorCore = {
   name: "changeViewBackgroundColor",
   label: "labels.canvasBackground",
   trackEvent: false,
@@ -24,7 +24,7 @@ export const actionChangeViewBackgroundColor = register<Partial<AppState>>({
     };
   },
 
-} satisfies Action<Partial<AppState, SceneActionHost>;
+} satisfies Action<Partial<AppState>, SceneActionHost>;
 
 export const actionClearCanvasCore = {
   name: "clearCanvas",

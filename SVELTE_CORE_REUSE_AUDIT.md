@@ -1,5 +1,37 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Object snapping, palette and canvas action continuation (implementation only)
+
+- Native registry now includes 66 shared synchronous action definitions
+  and 12 host/history adapters. Original React wrappers retain their
+  rendering components and use the extracted action logic.
+- Object snapping uses the original point/gap algorithms, per-gesture native
+  reference caches and original interactive renderer's snap guides. Grid and
+  object modes are mutually exclusive. Arrow endpoint binding remains a
+  separate solver. Rotated/aspect-constrained resize, complex arrow and frame
+  drag snapping remain restricted.
+- Native command palette uses eligible no-argument actions from the registry
+  and rechecks eligibility at execution. It does not duplicate action
+  implementations. The original palette shortcut is shared.
+- PNG/SVG clipboard export delegates to original selection/export algorithms;
+  plain-text clipboard export uses the original text extraction.
+- Shape conversion uses the original constructors for independent generic
+  shapes and unbound non-elbow line/arrow conversion. Full reversible linear
+  conversion cache and conversion of linked/labeled shapes are outstanding.
+  Hyperlink action supports normalized safe links on native independent
+  elements; embeddables and internal-link navigation are not migrated.
+- Canvas background, theme and confirmed clear are shared. Clear is currently
+  local-document only and retains files for undo. Duplicate list marker
+  progression is now applied within the same isolated action transaction
+  before the single history commit.
+- Remaining native action gaps include full linear-editor/finalize semantics,
+  reversible wrap, original dialogs, active-file save handles, full export
+  configuration, search/stats/hints, binding/midpoint toggles, collaboration
+  follow, and wider graph eligibility. React-free bundle parity not verified.
+- No build, tests, typecheck or CI executed as requested.
+
+
+
 ## Specialized actions and browser-host continuation (implementation only)
 
 - Native registry now includes 60 shared synchronous action definitions.

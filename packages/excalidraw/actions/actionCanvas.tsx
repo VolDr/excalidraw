@@ -31,7 +31,7 @@ import { actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToF
 
 import type { AppState } from "../types";
 
-export const actionChangeViewBackgroundColor = register<Partial<AppState>({
+export const actionChangeViewBackgroundColor = register<Partial<AppState>>({
   ...actionChangeViewBackgroundColorCore,
   PanelComponent: ({ elements, appState, updateData, appProps, data }) => {
     // FIXME move me to src/components/mainMenu/DefaultItems.tsx
