@@ -1,4 +1,4 @@
-import { embeddableURLValidator, getEmbedLink, maybeParseEmbedSrc, newEmbeddableElement, newElementWith, isCoreGraphTransitionValid } from "@excalidraw/element";
+import { embeddableURLValidator, getEmbedLink, maybeParseEmbedSrc, newEmbeddableElement, newElementWith, isCoreGraphTransitionValid, getCoreGraphDefects } from "@excalidraw/element";
 import { normalizeLink } from "@excalidraw/common";
 import type { ExcalidrawElement, ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
 import type { Point, SceneFile } from "./scene";
@@ -52,5 +52,10 @@ export function commitNativeEmbed(scene: SceneFile, draft: ExcalidrawEmbeddableE
   const height = draft.width >= 8 && draft.height >= 8 ? draft.height : 320 * (h / w);
   const updated = newElementWith(draft, { link: resolved.link, width, height });
   const elements = editing ? scene.elements.map(el => el.id === draft.id ? updated : el) : [...scene.elements, updated];
-  return isCoreGraphTransitionValid(scene.elements, elements) ? { ...scene, elements } : scene;
+  if (editing) return isCoreGraphTransitionValid(scene.elements, elements) ? { ...scene, elements } : scene;
+  // Insertion is deliberately outside the same-ID geometry transition contract.
+  const prior = getCoreGraphDefects(scene.elements);
+  return [...getCoreGraphDefects(elements)].every(defect => prior.has(defect)) &&
+    [updated.x, updated.y, updated.width, updated.height, updated.angle].every(Number.isFinite)
+    ? { ...scene, elements } : scene;
 }
