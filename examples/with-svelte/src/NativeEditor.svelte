@@ -2903,12 +2903,12 @@
         laserClearTimer = null;
       }, 750);
     } else if (g.action === "lasso") {
-      const hits = elementsInNativeLasso(g.original, g.points, lassoMode, zoom);
+      const hits = elementsInNativeLasso(g.original, g.points, lassoMode, zoom, id => coreController.getSelectionUnit(id));
       setSelectedIds(event.shiftKey
         ? [...new Set([...g.initialSelection, ...hits])]
         : hits);
     } else if (g.action === "select" && g.changed && marquee) {
-      const hits = elementsInMarquee(g.original, marquee.start, marquee.end);
+      const hits = elementsInMarquee(g.original, marquee.start, marquee.end, id => coreController.getSelectionUnit(id));
       setSelectedIds(event.shiftKey
         ? [...new Set([...g.initialSelection, ...hits])]
         : hits);
@@ -3294,7 +3294,7 @@
     {#if tool === "bucketfill"}
       <div class="native-action-strip" role="group" aria-label={t("toolBar.bucketfill")}>
         <label>{t("labels.background")} <input type="color" value={fillForInput(getBucketFillBackgroundColor(appState.currentItemBackgroundColor))} onchange={(event) => actions.execute("changeBucketFillBackgroundColor", { currentItemBackgroundColor: event.currentTarget.value })} /></label>
-        <label>{t("labels.fill")} <select value={appState.currentItemFillStyle} onchange={(event) => actions.execute("changeFillStyle", event.currentTarget.value)}><option value="hachure">Hachure</option><option value="cross-hatch">Cross-hatch</option><option value="solid">Solid</option><option value="zigzag">Zigzag</option></select></label>
+        <label>{t("labels.fill")} <select value={appState.currentItemFillStyle} onchange={(event) => actions.execute("changeFillStyle", event.currentTarget.value)}><option value="hachure">{t("labels.hachure")}</option><option value="cross-hatch">{t("labels.crossHatch")}</option><option value="solid">{t("labels.solid")}</option><option value="zigzag">{t("labels.zigzag")}</option></select></label>
         <label>{t("labels.opacity")} <input type="range" min="0" max="100" step="10" value={appState.currentItemOpacity} onchange={(event) => actions.execute("changeOpacity", Number(event.currentTarget.value))} /></label>
       </div>
     {:else if !selectedIds.length && drawingTools.has(appState.activeTool.type)}
