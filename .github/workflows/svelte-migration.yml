@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - "examples/with-svelte/**"
+      - "packages/**"
+      - "scripts/**"
+      - "package.json"
+      - "yarn.lock"
       - ".github/workflows/svelte-migration.yml"
       - "SVELTE_MIGRATION.md"
   push:
@@ -13,6 +17,10 @@ on:
       - "feat/svelte-**"
     paths:
       - "examples/with-svelte/**"
+      - "packages/**"
+      - "scripts/**"
+      - "package.json"
+      - "yarn.lock"
       - ".github/workflows/svelte-migration.yml"
 
 jobs:
