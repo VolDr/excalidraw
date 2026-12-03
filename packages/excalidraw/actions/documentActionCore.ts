@@ -5,6 +5,7 @@ import {
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import type { AppState } from "../types";
 import type { ActionName, ActionResult } from "./types";
+import { canConvertIndependentShape, isConvertibleGenericType, isConvertibleLinearType } from "./shapeConversionCore";
 
 /**
  * Execute an original synchronous action against an isolated Scene. Its
@@ -39,7 +40,11 @@ export class DocumentActionTransaction {
         return orderChanged && old.index !== candidate.index
           ? newElementWith(old, { index: candidate.index }, true) : old;
       }
-      if (old && (old.type !== candidate.type || !same(old.customData, candidate.customData) ||
+      const approvedConversion = !!old && name === "toggleShapeSwitch" && canConvertIndependentShape(old) &&
+        canConvertIndependentShape(candidate) &&
+        ((isConvertibleGenericType(old.type) && isConvertibleGenericType(candidate.type)) ||
+         (isConvertibleLinearType(old.type) && isConvertibleLinearType(candidate.type)));
+      if (old && ((old.type !== candidate.type && !approvedConversion) || !same(old.customData, candidate.customData) ||
           (old.isDeleted && !candidate.isDeleted) ||
           (old.locked && !lockAction) || (old.locked !== candidate.locked && !lockAction))) {
         throw new Error("Action modified protected element data");

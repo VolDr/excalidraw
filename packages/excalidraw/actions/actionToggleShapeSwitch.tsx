@@ -9,17 +9,12 @@ import {
 import { editorJotaiStore } from "../editor-jotai";
 
 import { register } from "./register";
+import { shapeSwitchMetadata } from "./shapeConversionCore";
 
 export const actionToggleShapeSwitch = register({
-  name: "toggleShapeSwitch",
-  label: "labels.shapeSwitch",
+  ...shapeSwitchMetadata,
   icon: () => null,
   viewMode: true,
-  trackEvent: {
-    category: "shape_switch",
-    action: "toggle",
-  },
-  keywords: ["change", "switch", "swap"],
   perform(elements, appState, _, app) {
     editorJotaiStore.set(convertElementTypePopupAtom, {
       type: "panel",

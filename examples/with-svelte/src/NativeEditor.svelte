@@ -6,7 +6,7 @@
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, advanceDuplicatedListMarkers, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
-  import { prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, DocumentActionTransaction, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, DocumentActionTransaction, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -238,6 +238,7 @@
   }
 
   function setSelectedIds(ids: readonly string[]) {
+    if (linkTarget && (ids.length !== 1 || ids[0] !== linkTarget.id)) closeLinkEditor();
     const crop = coreController.getAppState().croppingElementId;
     if (crop && (ids.length !== 1 || ids[0] !== crop)) finishCropMode();
     coreController.setSelection(ids, editingGroupId);
@@ -316,6 +317,9 @@
   let redoAvailable = $state(false);
   let imageError = $state("");
   let actionError = $state("");
+  let linkDraft = $state("");
+  let linkTarget: { id: string; version: number; epoch: number } | null = null;
+  let linkInput: HTMLInputElement;
   let paletteOpen = $state(false);
   let paletteQuery = $state("");
   let paletteIndex = $state(0);
@@ -332,6 +336,14 @@
     paletteOpen = true;
     await tick();
     paletteInput?.focus();
+  }
+  function closeLinkEditor() { linkTarget = null; coreController.setAppState({ showHyperlinkPopup: false }); }
+  function saveLink() {
+    const target = linkTarget;
+    if (!target || target.epoch !== documentEpoch || selectedIds.length !== 1 || selectedIds[0] !== target.id ||
+        durableScene.elements.find(el => el.id === target.id)?.version !== target.version) { closeLinkEditor(); return; }
+    actions.execute("hyperlink", { link: linkDraft });
+    if (!coreController.getAppState().showHyperlinkPopup) viewport?.focus({ preventScroll: true });
   }
   function closePalette() { paletteOpen = false; viewport?.focus({ preventScroll: true }); }
   function runPalette(name: ActionName) { closePalette(); actions.execute(name, undefined, "commandPalette"); }
@@ -500,6 +512,7 @@
       const activePointer = gesture?.pointerId;
       clearSnapping();
       paletteOpen = false;
+      closeLinkEditor();
       gesture = null;
       finishCropMode();
       if (activePointer !== undefined && viewport?.hasPointerCapture(activePointer)) viewport.releasePointerCapture(activePointer);
@@ -552,6 +565,8 @@
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       if (name === "deselect") return true;
+      if (name === "toggleShapeSwitch") return roots.length > 0 && roots.length === ids.length && roots.every(canConvertIndependentShape);
+      if (name === "hyperlink") return roots.length === 1 && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
       if (name === "loadScene") return !collaborative && !!onOpenDocument;
       if (name === "saveFileToDisk") return !!onSaveDocument;
       if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
@@ -647,6 +662,14 @@
         }
       }
       coreController.setAppState(patch);
+      if (name === "hyperlink" && patch.showHyperlinkPopup === "editor") {
+        const el = previous.elements.find(el => before.selectedElementIds[el.id] && !el.isDeleted);
+        if (el) {
+          linkTarget = { id: el.id, version: el.version, epoch: documentEpoch };
+          linkDraft = el.link ?? "";
+          void tick().then(() => linkInput?.focus());
+        }
+      } else if (name === "hyperlink" && patch.showHyperlinkPopup === false) linkTarget = null;
       if (patch.viewModeEnabled === true || name === "deselect") {
         finishCropMode();
         preview = null;
@@ -2493,6 +2516,27 @@
         <button onclick={() => actions.execute("togglePolygon")}>{styleTargets.every(el => el.type === "line" && el.polygon) ? t("labels.polygon.breakPolygon") : t("labels.polygon.convertToPolygon")}</button>
       {/if}
     {/if}
+    {#if styleTargets.length && styleTargets.every(canConvertIndependentShape)}
+      {#if styleTargets.every(el => ["rectangle","diamond","ellipse"].includes(el.type))}
+        <label>{t("labels.shapeSwitch")}
+          <select aria-label={t("labels.shapeSwitch")} value={commonValue(styleTargets, el => el.type) ?? ""} onchange={(event) => actions.execute("toggleShapeSwitch", event.currentTarget.value)}>
+            <option value="" disabled>Разные</option><option value="rectangle">{t("toolBar.rectangle")}</option><option value="diamond">{t("toolBar.diamond")}</option><option value="ellipse">{t("toolBar.ellipse")}</option>
+          </select>
+        </label>
+      {:else if styleTargets.every(el => el.type === "line" || el.type === "arrow")}
+        <label>{t("labels.shapeSwitch")}
+          <select aria-label={t("labels.shapeSwitch")} value={commonValue(styleTargets, el => el.type === "line" ? "line" : el.roundness ? "curvedArrow" : "sharpArrow") ?? ""} onchange={(event) => actions.execute("toggleShapeSwitch", event.currentTarget.value)}>
+            <option value="" disabled>Разные</option><option value="line">{t("toolBar.line")}</option><option value="sharpArrow">Прямая стрелка</option><option value="curvedArrow">Изогнутая стрелка</option>
+          </select>
+        </label>
+      {/if}
+    {/if}
+    {#if styleTarget && selectedIds.length === 1}
+      <button onclick={() => actions.execute("hyperlink")}>{t(styleTarget.link ? "labels.link.edit" : "labels.link.create")}</button>
+      {#if styleTarget.link && isSafeNativeLink(styleTarget.link)}
+        <a href={styleTarget.link} target="_blank" rel="noopener noreferrer">Открыть ссылку</a>
+      {/if}
+    {/if}
     {#if styleTarget}
       <div class="native-style-controls" role="group" aria-label="Свойства выделенного элемента">
         {#if styleTargets.every(el => el.type !== "image")}
@@ -2703,6 +2747,13 @@
     {/if}
   </div>
 
+  {#if appState.showHyperlinkPopup === "editor" && linkTarget}
+    <form class="native-toolbar" onsubmit={(event) => { event.preventDefault(); saveLink(); }}>
+      <input bind:this={linkInput} bind:value={linkDraft} placeholder="https://…" aria-label={t("labels.link.label")} onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLinkEditor(); } }} />
+      <button type="submit">{t("buttons.save")}</button>
+      <button type="button" onclick={closeLinkEditor}>Отмена</button>
+    </form>
+  {/if}
   {#if paletteOpen}
     <div class="palette-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) closePalette(); }}>
       <section role="dialog" aria-modal="true" aria-label="Палитра команд" class="native-palette" onkeydown={paletteKeys}>

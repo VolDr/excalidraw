@@ -1,5 +1,5 @@
 import {
-  ActionManagerCore, DocumentActionTransaction, gridModeActionCore, actionToggleObjectsSnapModeCore,
+  ActionManagerCore, DocumentActionTransaction, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -25,6 +25,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionConvertIndependentShapeCore, actionLinkCore,
   actionToggleObjectsSnapModeCore,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
@@ -150,7 +151,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
-    "saveFileToDisk", "loadScene", "addToLibrary",
+    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink",
   ]);
   return {
     listCommands() {

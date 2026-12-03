@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { convertElementType, GENERIC_TYPES, LINEAR_TYPES, isConvertibleGenericType, isConvertibleLinearType } from "../actions/shapeConversionCore";
 
 import {
-  bumpVersion,
   getLinearElementSubType,
   mutateElement,
   updateElbowArrowPoints,
@@ -15,7 +15,6 @@ import {
   isArrowElement,
   isElbowArrow,
   isLinearElement,
-  isUsingAdaptiveRadius,
 } from "@excalidraw/element";
 
 import {
@@ -33,13 +32,10 @@ import {
 import { wrapText } from "@excalidraw/element";
 
 import {
-  assertNever,
   CLASSES,
   getFontString,
-  isProdEnv,
   mapFind,
   reduceToCommonValue,
-  ROUNDNESS,
   sceneCoordsToViewportCoords,
   updateActiveTool,
 } from "@excalidraw/common";
@@ -48,13 +44,7 @@ import { measureText } from "@excalidraw/element";
 
 import { LinearElementEditor } from "@excalidraw/element";
 
-import {
-  newArrowElement,
-  newElement,
-  newLinearElement,
-} from "@excalidraw/element";
 
-import { ShapeCache } from "@excalidraw/element";
 
 import {
   isBindableElement,
@@ -71,7 +61,6 @@ import type {
   ExcalidrawEllipseElement,
   ExcalidrawLinearElement,
   ExcalidrawRectangleElement,
-  ExcalidrawSelectionElement,
   ExcalidrawTextContainer,
   ExcalidrawTextElementWithContainer,
   FixedSegment,
@@ -100,7 +89,6 @@ import {
 
 import type App from "./App";
 
-import type { AppClassProperties } from "../types";
 
 const GAP_HORIZONTAL = 8;
 const GAP_VERTICAL = 10;
@@ -110,35 +98,6 @@ type ExcalidrawConvertibleElement =
   | ExcalidrawDiamondElement
   | ExcalidrawEllipseElement
   | ExcalidrawLinearElement;
-
-// indicates order of switching
-const GENERIC_TYPES = ["rectangle", "diamond", "ellipse"] as const;
-// indicates order of switching
-const LINEAR_TYPES = [
-  "line",
-  "sharpArrow",
-  "curvedArrow",
-  "elbowArrow",
-] as const;
-
-const CONVERTIBLE_GENERIC_TYPES: ReadonlySet<ConvertibleGenericTypes> = new Set(
-  GENERIC_TYPES,
-);
-
-const CONVERTIBLE_LINEAR_TYPES: ReadonlySet<ConvertibleLinearTypes> = new Set(
-  LINEAR_TYPES,
-);
-
-const isConvertibleGenericType = (
-  elementType: string,
-): elementType is ConvertibleGenericTypes =>
-  CONVERTIBLE_GENERIC_TYPES.has(elementType as ConvertibleGenericTypes);
-
-const isConvertibleLinearType = (
-  elementType: string,
-): elementType is ConvertibleLinearTypes =>
-  elementType === "arrow" ||
-  CONVERTIBLE_LINEAR_TYPES.has(elementType as ConvertibleLinearTypes);
 
 export const convertElementTypePopupAtom = atom<{
   type: "panel";
@@ -837,125 +796,6 @@ const sanitizePoints = (points: readonly LocalPoint[]): LocalPoint[] => {
  * - switching between linear elements
  *   e.g. elbow arrow -> line
  */
-const convertElementType = <
-  TElement extends Exclude<
-    NonDeletedExcalidrawElement,
-    ExcalidrawSelectionElement
-  >,
->(
-  element: TElement,
-  targetType: ConvertibleTypes,
-  app: AppClassProperties,
-): NonDeletedExcalidrawElement => {
-  if (!isValidConversion(element.type, targetType)) {
-    if (!isProdEnv()) {
-      throw Error(`Invalid conversion from ${element.type} to ${targetType}.`);
-    }
-    return element;
-  }
-
-  if (element.type === targetType) {
-    return element;
-  }
-
-  ShapeCache.delete(element);
-
-  if (isConvertibleGenericType(targetType)) {
-    const nextElement = bumpVersion(
-      newElement({
-        ...element,
-        type: targetType,
-        roundness: element.roundness
-          ? {
-              type: isUsingAdaptiveRadius(targetType)
-                ? ROUNDNESS.ADAPTIVE_RADIUS
-                : ROUNDNESS.PROPORTIONAL_RADIUS,
-            }
-          : element.roundness,
-      }),
-    ) as typeof element;
-
-    return nextElement;
-  }
-
-  if (isConvertibleLinearType(targetType)) {
-    switch (targetType) {
-      case "line": {
-        return bumpVersion(
-          newLinearElement({
-            ...element,
-            type: "line",
-          }),
-        );
-      }
-      case "sharpArrow": {
-        return bumpVersion(
-          newArrowElement({
-            ...element,
-            type: "arrow",
-            elbowed: false,
-            roundness: null,
-            startArrowhead: app.state.currentItemStartArrowhead,
-            endArrowhead: app.state.currentItemEndArrowhead,
-          }),
-        );
-      }
-      case "curvedArrow": {
-        return bumpVersion(
-          newArrowElement({
-            ...element,
-            type: "arrow",
-            elbowed: false,
-            roundness: {
-              type: ROUNDNESS.PROPORTIONAL_RADIUS,
-            },
-            startArrowhead: app.state.currentItemStartArrowhead,
-            endArrowhead: app.state.currentItemEndArrowhead,
-          }),
-        );
-      }
-      case "elbowArrow": {
-        return bumpVersion(
-          newArrowElement({
-            ...element,
-            type: "arrow",
-            elbowed: true,
-            fixedSegments: null,
-            roundness: null,
-          }),
-        );
-      }
-    }
-  }
-
-  assertNever(targetType, `unhandled conversion type: ${targetType}`);
-
-  return element;
-};
-
-const isValidConversion = (
-  startType: string,
-  targetType: ConvertibleTypes,
-): startType is ConvertibleTypes => {
-  if (
-    isConvertibleGenericType(startType) &&
-    isConvertibleGenericType(targetType)
-  ) {
-    return true;
-  }
-
-  if (
-    isConvertibleLinearType(startType) &&
-    isConvertibleLinearType(targetType)
-  ) {
-    return true;
-  }
-
-  // NOTE: add more conversions when needed
-
-  return false;
-};
-
 const getConvertibleType = (
   element: ExcalidrawConvertibleElement,
 ): ConvertibleTypes => {

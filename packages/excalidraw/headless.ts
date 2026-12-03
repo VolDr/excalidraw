@@ -71,3 +71,6 @@ export type { SnapHost, SnapLine } from "./snapping";
 
 export { prepareElementsForExport, exportCanvas } from "./data/index";
 export { copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText } from "./clipboard";
+
+export { actionConvertIndependentShapeCore, canConvertIndependentShape } from "./actions/shapeConversionCore";
+export { actionLinkCore, isSafeNativeLink } from "./actions/hyperlinkCore";
