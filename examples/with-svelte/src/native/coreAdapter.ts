@@ -878,7 +878,7 @@ export function convertNativeArrowToElbowWithCore(
     !original ||
     original.type !== "arrow" ||
     original.elbowed ||
-    !canEditNativeLinearPoints(original) ||
+    !canEditNativeLinearPoints(original) || original.groupIds.length !== 0 || original.frameId !== null ||
     original.points.length !== 2 ||
     scene.elements.some((other) =>
       other.id !== id &&
