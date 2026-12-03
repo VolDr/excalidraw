@@ -24,6 +24,13 @@ export const actionPasteMetadata = {
   keyTest: undefined,
 } satisfies HostMetadata;
 
+export const actionSaveToActiveFileMetadata = {
+  name: "saveToActiveFile",
+  label: "buttons.save",
+  trackEvent: { category: "export" },
+  keyTest: (event) => event.key.toLowerCase() === KEYS.S && event[KEYS.CTRL_OR_CMD] && !event.shiftKey,
+} satisfies HostMetadata;
+
 export const actionSaveFileToDiskMetadata = {
   name: "saveFileToDisk",
   label: "exportDialog.disk_title",
