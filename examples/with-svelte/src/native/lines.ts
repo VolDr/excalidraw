@@ -1,4 +1,4 @@
-import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement } from "@excalidraw/element";
+import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement, canEditCoreLinearGraph, canEditCoreLinearIndices, type CoreEditorSession } from "@excalidraw/element";
 import { getSizeFromPoints } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 import type { LocalPoint, GlobalPoint } from "@excalidraw/math";
@@ -70,13 +70,15 @@ export function finalizeLinearDraft(
  */
 export const canEditLinearPoints = canEditNativeLinearPoints;
 
+/** Production editor uses graph-aware eligibility; legacy independent helpers remain compatible. */
+export const canEditLinearInDocument = (scene: Pick<SceneFile, "elements">, element: ExcalidrawElement) => canEditCoreLinearGraph(scene.elements, element);
+
 export function linearPointLocations(
   element: ExcalidrawElement,
+  document?: Pick<SceneFile, "elements">,
 ): Point[] | null {
-  if (!canEditLinearPoints(element)) {
-    return null;
-  }
-  const map = nativeElementsMap({ elements: [element] });
+  if (!(document ? canEditCoreLinearGraph(document.elements, element) : canEditLinearPoints(element)) || (element.type !== "line" && element.type !== "arrow")) return null;
+  const map = nativeElementsMap(document ?? { elements: [element] });
   const points = LinearElementEditor.getPointsGlobalCoordinates(element, map);
   return points.every((point) => point.every(Number.isFinite))
     ? points.map(([x, y]) => ({ x, y }))
@@ -88,12 +90,13 @@ export function pickLinearPoint(
   element: ExcalidrawElement,
   location: Point,
   tolerance = 9,
+  document?: Pick<SceneFile, "elements">,
 ): number | null {
   if (!Number.isFinite(location.x) || !Number.isFinite(location.y) ||
       !Number.isFinite(tolerance) || tolerance < 0) {
     return null;
   }
-  const points = linearPointLocations(element);
+  const points = linearPointLocations(element, document);
   if (!points) {
     return null;
   }
@@ -125,22 +128,24 @@ export function translateLinearPoints(
   id: string,
   indices: readonly number[],
   delta: Point,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile {
   const element = scene.elements.find((item) => item.id === id);
-  const points = element && linearPointLocations(element);
+  const points = element && linearPointLocations(element, session ? scene : undefined);
   if (!points || !indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= points.length)) return scene;
-  return moveNativeLinearPointsWithCore(scene, id, new Map(indices.map(i => [
-    i, { x: points[i].x + delta.x, y: points[i].y + delta.y },
-  ] as const)));
+  const targets = new Map(indices.map(i => [i, { x: points[i].x + delta.x, y: points[i].y + delta.y }] as const));
+  return session ? session.previewLinearDocument(scene, id, { kind: "move", targets }) : moveNativeLinearPointsWithCore(scene, id, targets);
 }
 
 /** Translate a selected vertex set using the original pointer drag modifiers. */
 export function dragLinearPoints(
   scene: SceneFile, id: string, indices: readonly number[], referenceIndex: number,
   start: Point, pointer: Point, gridSize: NullableGridSize, angleLocked: boolean,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile {
   const element = scene.elements.find(el => el.id === id);
-  if (!element || !canEditLinearPoints(element) || !indices.includes(referenceIndex)) return scene;
+  if (!element || !(session ? canEditCoreLinearGraph(scene.elements, element) : canEditLinearPoints(element)) ||
+      (element.type !== "line" && element.type !== "arrow") || !canEditCoreLinearIndices(element, indices) || !indices.includes(referenceIndex)) return scene;
   try {
     const map = nativeElementsMap(scene);
     const reference = LinearElementEditor.getPointAtIndexGlobalCoordinates(element, referenceIndex, map);
@@ -151,26 +156,25 @@ export function dragLinearPoints(
     );
     const local = element.points[referenceIndex];
     const target = LinearElementEditor.getPointGlobalCoordinates(element, pointFrom<LocalPoint>(local[0] + delta[0], local[1] + delta[1]), map);
-    return translateLinearPoints(scene, id, indices, { x: target[0] - reference[0], y: target[1] - reference[1] });
+    return translateLinearPoints(scene, id, indices, { x: target[0] - reference[0], y: target[1] - reference[1] }, session);
   } catch { return scene; }
 }
 
 /** Midpoints are provided by Excalidraw's original segment geometry. */
 export function linearSegmentMidpoints(
   element: ExcalidrawElement,
-): Point[] | null {
-  if (!canEditLinearPoints(element) || element.points.length >= 128) {
-    return null;
-  }
-  const map = nativeElementsMap({ elements: [element] });
+  document?: Pick<SceneFile, "elements">,
+  state?: AppState,
+): (Point | null)[] | null {
+  if (!(document ? canEditCoreLinearGraph(document.elements, element) : canEditLinearPoints(element)) ||
+      (element.type !== "line" && element.type !== "arrow") || element.points.length >= 128) return null;
+  const map = nativeElementsMap(document ?? { elements: [element] });
   try {
-    const midpoints = Array.from(
+    const midpoints = state ? LinearElementEditor.getEditorMidPoints(element, map, state) : Array.from(
       { length: element.points.length - 1 },
       (_, i) => LinearElementEditor.getSegmentMidPoint(element, i + 1, map),
     );
-    return midpoints.every((p) => p.every(Number.isFinite))
-      ? midpoints.map(([x, y]) => ({ x, y }))
-      : null;
+    return midpoints.map(p => p && p.every(Number.isFinite) ? { x: p[0], y: p[1] } : null);
   } catch {
     // An unsupported imported path must never break pointer hit-testing.
     return null;
@@ -182,6 +186,8 @@ export function pickLinearSegmentMidpoint(
   element: ExcalidrawElement,
   location: Point,
   tolerance = 9,
+  document?: Pick<SceneFile, "elements">,
+  state?: AppState,
 ): number | null {
   if (
     ![location.x, location.y, tolerance].every(Number.isFinite) ||
@@ -189,13 +195,14 @@ export function pickLinearSegmentMidpoint(
   ) {
     return null;
   }
-  const midpoints = linearSegmentMidpoints(element);
+  const midpoints = linearSegmentMidpoints(element, document, state);
   if (!midpoints) {
     return null;
   }
   let closest: number | null = null;
   let distance = tolerance;
   for (const [i, point] of midpoints.entries()) {
+    if (!point) continue;
     const current = Math.hypot(point.x - location.x, point.y - location.y);
     if (current <= distance) {
       closest = i;
@@ -209,8 +216,9 @@ export function insertLinearMidpoint(
   scene: SceneFile,
   id: string,
   segmentIndex: number,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile {
-  return insertNativeLinearMidpointWithCore(scene, id, segmentIndex);
+  return session ? session.previewLinearDocument(scene, id, { kind: "insert", segment: segmentIndex }) : insertNativeLinearMidpointWithCore(scene, id, segmentIndex);
 }
 
 /** Removing first/last endpoints is deliberately unsupported. */
@@ -218,8 +226,9 @@ export function deleteLinearMidpoint(
   scene: SceneFile,
   id: string,
   pointIndex: number,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile {
-  return deleteNativeLinearMidpointWithCore(scene, id, pointIndex);
+  return session ? session.previewLinearDocument(scene, id, { kind: "remove", index: pointIndex }) : deleteNativeLinearMidpointWithCore(scene, id, pointIndex);
 }
 
 /** Native elbow endpoint handles, never intermediate route-bend handles. */
