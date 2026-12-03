@@ -9,6 +9,7 @@
   import { renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
   import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
+  import type { RoomCursor } from "./native/room";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
@@ -139,9 +140,11 @@
     onCommit?: (scene: SceneFile) => void;
     library?: LibraryItems;
     onLibraryChange?: (items: LibraryItems) => void;
+    roomCursors?: readonly RoomCursor[];
+    onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, onChange, onCommit, library = [], onLibraryChange }: Props = $props();
+  let { scene, theme, documentEpoch, onChange, onCommit, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
   let libraryOpen = $state(false);
   let libraryError = $state("");
   let libraryInput: HTMLInputElement;
@@ -1450,8 +1453,15 @@
     }
   }
 
+  function publishRoomCursor(event: PointerEvent, button: RoomCursor["button"]) {
+    if (!onRoomCursor) return;
+    const point = getPoint(event);
+    onRoomCursor({ ...point, tool: tool === "laser" ? "laser" : "pointer" }, button, appState.selectedElementIds);
+  }
+
   function pointerMove(event: PointerEvent) {
     if (trackTouchMove(event)) return;
+    publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
       return;
@@ -1608,6 +1618,7 @@
 
   function pointerUp(event: PointerEvent) {
     if (trackTouchEnd(event)) return;
+    publishRoomCursor(event, "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
       return;
@@ -2256,8 +2267,8 @@
   {/if}
   {#if unsupported > 0}
     <div class="warning" role="status">
-      В нативном режиме не отображается элементов: {unsupported}.
-      Они сохраняются в файле. Для просмотра переключитесь на полный редактор.
+      В нативном режиме недоступно полное редактирование элементов: {unsupported}.
+      Они сохраняются в файле. Для полного редактирования доступен резервный редактор вне комнаты.
     </div>
   {/if}
 
@@ -2298,6 +2309,13 @@
     ondrop={dropFile}
   >
     <canvas bind:this={canvas}></canvas>
+    {#each roomCursors as cursor (cursor.socketId)}
+      {#if Number.isFinite(cursor.pointer?.x) && Number.isFinite(cursor.pointer?.y)}
+        <div class="room-cursor" aria-hidden="true" style:left={(cursor.pointer.x * zoom + pan.x) + "px"} style:top={(cursor.pointer.y * zoom + pan.y) + "px"}>
+          <span class="room-cursor-arrow">◆</span><span class="room-cursor-name">{cursor.username || "Участник"}</span>
+        </div>
+      {/if}
+    {/each}
     {#if textEditor}
       <textarea
         class="text-input"
@@ -2374,6 +2392,9 @@
   .native-viewport.hand { cursor: grab; }
   .native-viewport.text-tool { cursor: text; }
   .native-viewport canvas { display: block; width: 100%; height: 100%; }
+  .room-cursor { position: absolute; pointer-events: none; display: flex; align-items: flex-start; gap: 3px; z-index: 3; color: #6758c9; }
+  .room-cursor-arrow { font-size: 15px; line-height: 1; }
+  .room-cursor-name { color: white; background: #6758c9; font-size: 11px; padding: 2px 6px; border-radius: 4px; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .text-input {
     position: absolute; z-index: 2; min-width: 180px; min-height: 68px;
     padding: 4px; border: 1px solid #6965db; border-radius: 3px;
