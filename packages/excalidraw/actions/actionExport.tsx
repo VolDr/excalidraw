@@ -1,4 +1,4 @@
-import { KEYS, THEME } from "@excalidraw/common";
+import { THEME } from "@excalidraw/common";
 
 import { CaptureUpdateAction } from "@excalidraw/element";
 
