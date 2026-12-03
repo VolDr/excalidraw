@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import StatsNumberInput from "./StatsNumberInput.svelte";
   import EmbedLinkDialog from "./EmbedLinkDialog.svelte";
+  import NativeModal from "./NativeModal.svelte";
   import { canEditNativeEmbed, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
@@ -169,6 +170,8 @@
   let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor, followedId = null, followedViewport = null, onUnfollow, onViewportChange }: Props = $props();
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
+  let canvasActionsOpen = $state(false);
+  let selectionPanelOpen = $state(true);
   let libraryError = $state("");
   let libraryInput: HTMLInputElement;
 
@@ -691,7 +694,7 @@
     actions.execute("hyperlink", { link: linkDraft });
     if (!coreController.getAppState().showHyperlinkPopup) viewport?.focus({ preventScroll: true });
   }
-  function closePalette() { paletteOpen = false; viewport?.focus({ preventScroll: true }); }
+  function closePalette() { paletteOpen = false; }
   function runPalette(name: ActionName) { closePalette(); actions.execute(name, undefined, "commandPalette"); }
   function paletteKeys(event: KeyboardEvent) {
     if (event.key === "Escape") { event.preventDefault(); closePalette(); }
@@ -2821,7 +2824,8 @@
 </script>
 
 <div class="native-shell">
-  <div class="native-toolbar" inert={!!gesture} aria-label="Инструменты Svelte">
+  <div class="native-toolbar native-main-toolbar" inert={!!gesture} aria-label={t("headings.shapes")}>
+    <div class="native-tool-strip" role="toolbar" aria-label={t("headings.shapes")}>
     {#if multiDraft}
       <button onclick={() => finishMultiDraft()} disabled={multiDraft.points.length < 2}>{t("buttons.done")}</button>
       <button onclick={() => { cancelMultiDraft(); setTool("selection"); }}>{t("buttons.cancel")}</button>
@@ -2830,7 +2834,7 @@
       <button onclick={() => actions.execute(appState.viewModeEnabled ? "viewMode" : "zenMode")}>{appState.viewModeEnabled ? "Выйти из просмотра" : "Выйти из Zen"}</button>
       <button onclick={() => actions.execute("zoomOut")}>−</button>
       <button onclick={() => actions.execute("zoomIn")}>+</button>
-      <button onclick={() => actions.execute("zoomToFit")}>По содержимому</button>
+      <button onclick={() => actions.execute("zoomToFit")}>{t("buttons.zoomToFit")}</button>
     {:else}
     {#each [
       ["selection", t("toolBar.selection")],
@@ -2864,8 +2868,30 @@
         onclick={() => { lassoMode = lassoMode === "contain" ? "overlap" : "contain"; }}
       >{lassoMode === "contain" ? "Лассо: внутри" : "Лассо: пересечение"}</button>
     {/if}
-    <span class="separator"></span>
-    <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">Команды</button>
+    <input
+      class="file-input"
+      type="file"
+      accept={NATIVE_IMAGE_TYPES.join(",")}
+      bind:this={imageInput}
+      onchange={importImage}
+      aria-label="Выбрать изображение"
+    />
+    <button onclick={() => imageInput.click()}>{t("toolBar.image")}</button>
+    <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>{t("toolBar.library")} ({library.length})</button>
+    <button disabled={!undoAvailable} onclick={() => actions.execute("undo")} aria-label={t("buttons.undo")} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
+    <button disabled={!redoAvailable} onclick={() => actions.execute("redo")} aria-label={t("buttons.redo")} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
+    <button aria-pressed={canvasActionsOpen} aria-expanded={canvasActionsOpen} aria-controls="native-canvas-actions" onclick={() => canvasActionsOpen = !canvasActionsOpen}>{t("headings.canvasActions")}</button>
+    {#if selectedIds.length || editingGroupId}
+      <button aria-expanded={selectionPanelOpen} aria-controls="native-selection-actions" onclick={() => selectionPanelOpen = !selectionPanelOpen}>{t("headings.selectedShapeActions")} ({selectedIds.length})</button>
+    {/if}
+    <button onclick={() => actions.execute("zoomOut")} aria-label="−">−</button>
+    <button onclick={() => actions.execute("resetZoom")} title={t("buttons.resetZoom")}>{Math.round(zoom * 100)}%</button>
+    <button onclick={() => actions.execute("zoomIn")} aria-label="+">+</button>
+    {/if}
+    </div>
+    {#if !appState.viewModeEnabled && !appState.zenModeEnabled}
+    <div id="native-canvas-actions" class="native-action-strip" hidden={!canvasActionsOpen} role="group" aria-label={t("headings.canvasActions")}>
+    <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">{t("commandPalette.title")}</button>
     <button onclick={() => actions.execute("searchMenu")} title="Ctrl+F">{t("search.title")}</button>
     <button onclick={openExport} title="Ctrl+Shift+E">{t("buttons.exportImage")}</button>
     <button aria-pressed={appState.stats.open} onclick={() => actions.execute("stats")}>{t("stats.title")}</button>
@@ -2887,17 +2913,16 @@
     {:else if scene.elements.some((el) => !el.isDeleted && el.locked)}
       <button onclick={() => actions.execute("unlockAllElements")}>{t("labels.elementLock.unlockAll")}</button>
     {/if}
-    {#if actionError}<span role="alert" class="zoom">{actionError}</span>{/if}
-    <input
-      class="file-input"
-      type="file"
-      accept={NATIVE_IMAGE_TYPES.join(",")}
-      bind:this={imageInput}
-      onchange={importImage}
-      aria-label="Выбрать изображение"
-    />
-    <button onclick={() => imageInput.click()}>{t("toolBar.image")}</button>
-    <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>{t("toolBar.library")} ({library.length})</button>
+    {#if recoverableLinks}
+      <button
+        onclick={repairImportedBindings}
+        title="Явно восстановить недостающие обратные ссылки импортированных стрелок через оригинальное ядро; действие можно отменить"
+      >Исправить связи ({recoverableLinks})</button>
+    {/if}
+    <button onclick={() => fitView("all")} title="Shift+1">{t("buttons.zoomToFit")}</button>
+    </div>
+    {#if selectedIds.length || editingGroupId}
+    <div id="native-selection-actions" class="native-action-strip native-selection-actions" hidden={!selectionPanelOpen} role="group" aria-label={t("headings.selectedShapeActions")}>
     <button
       disabled={!selectedIds.length || !!editingGroupId}
       onclick={wrapSelectedInFrame}
@@ -2923,12 +2948,6 @@
       <button onclick={() => actions.execute("selectAllElementsInFrame")}>{t("labels.selectAllElementsInFrame")}</button>
       <button onclick={() => actions.execute("removeAllElementsFromFrame")}>{t("labels.removeAllElementsFromFrame")}</button>
     {/if}
-    {#if recoverableLinks}
-      <button
-        onclick={repairImportedBindings}
-        title="Явно восстановить недостающие обратные ссылки импортированных стрелок через оригинальное ядро; действие можно отменить"
-      >Исправить связи ({recoverableLinks})</button>
-    {/if}
     {#if selectedRaster}
       <button onclick={() => flipSelectedImage("horizontal")} title="Отразить выбранное изображение по горизонтали">↔ Отразить</button>
       <button onclick={() => flipSelectedImage("vertical")} title="Отразить выбранное изображение по вертикали">↕ Отразить</button>
@@ -2951,8 +2970,6 @@
         title="Преобразовать обычную стрелку в маршрутизируемую через ядро Excalidraw"
       >↳ Угловая стрелка</button>
     {/if}
-    <button disabled={!undoAvailable} onclick={() => actions.execute("undo")} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
-    <button disabled={!redoAvailable} onclick={() => actions.execute("redo")} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
     <button disabled={!selectedIds.length} onclick={duplicate} title="Дублировать (Ctrl+D)">{t("labels.duplicateSelection")}</button>
     <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title="Группировать (Ctrl+G)">{t("labels.group")}</button>
     <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title="Разгруппировать (Ctrl+Shift+G)">{t("labels.ungroup")}</button>
@@ -3256,7 +3273,6 @@
         </label>
       </div>
     {/if}
-    <span class="zoom">{Math.round(zoom * 100)}%</span>
     {#if selectedIds.length > 1}<span class="zoom">Выделено: {selectedIds.length}</span>{/if}
     {#if selectedId && nativeComplexElbowMidpoints(scene, selectedId).length}
       <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
@@ -3279,10 +3295,12 @@
        !!nativeComplexElbowEndpoints(scene, element.id)))}
       <span class="zoom">Угловая стрелка: перетащите конец на фигуру для orbit-привязки</span>
     {/if}
-    <button onclick={() => fitView("all")} title="Показать все объекты (Shift+1)">По содержимому</button>
-    <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Приблизить выделение (Shift+2)">К выделению</button>
-    <button onclick={() => actions.execute("resetZoom")} title="Сбросить масштаб">100%</button>
+    <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Shift+2">{t("buttons.zoomToFitSelection")}</button>
+    <button disabled={!selectedIds.length} onclick={() => actions.execute("deleteSelectedElements")}>{t("labels.delete")}</button>
+    </div>
     {/if}
+    {/if}
+    {#if actionError}<span role="alert" class="zoom">{actionError}</span>{/if}
   </div>
 
   {#if currentHint}<div class="native-hint">{currentHint}</div>{/if}
@@ -3308,8 +3326,8 @@
     </aside>
   {/if}
   {#if exportOpen}
-    <div class="palette-backdrop" role="presentation" onclick={(event) => { if (!exportingNative && event.target === event.currentTarget) exportOpen = false; }}>
-      <section role="dialog" aria-modal="true" aria-label={t("imageExportDialog.header")} class="native-palette" onkeydown={(event) => { if (event.key === "Escape" && !exportingNative) { event.stopPropagation(); exportOpen = false; viewport.focus(); } }}>
+    <NativeModal label={t("imageExportDialog.header")} busy={exportingNative} onClose={() => exportOpen = false}>
+      <div class="native-palette">
         <strong>{t("imageExportDialog.header")}</strong>
         <label>{t("labels.fileTitle")} <input bind:this={exportNameInput} bind:value={projectNameDraft} onchange={() => actions.execute("changeProjectName", projectNameDraft.trim() || null)} /></label>
         <label><input type="checkbox" checked={appState.exportBackground} onchange={(event) => actions.execute("changeExportBackground", event.currentTarget.checked)} /> {t("imageExportDialog.label.withBackground")}</label>
@@ -3323,9 +3341,9 @@
           {#if probablySupportsClipboardBlob}<button disabled={exportingNative} onclick={() => void saveImage("clipboard")}>{t("imageExportDialog.button.copyPngToClipboard")}</button>{/if}
         </div>
         {#if exportError}<p role="alert">{exportError}</p>{/if}
-        <button disabled={exportingNative} onclick={() => { exportOpen = false; viewport.focus(); }}>{t("buttons.close")}</button>
-      </section>
-    </div>
+        <button disabled={exportingNative} onclick={() => exportOpen = false}>{t("buttons.close")}</button>
+      </div>
+    </NativeModal>
   {/if}
   {#if searchOpen}
     <aside class="native-search" aria-label={t("search.title")} onkeydown={(event) => {
@@ -3356,19 +3374,19 @@
     </form>
   {/if}
   {#if paletteOpen}
-    <div class="palette-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) closePalette(); }}>
-      <section role="dialog" aria-modal="true" aria-label="Палитра команд" class="native-palette" onkeydown={paletteKeys}>
-        <input bind:this={paletteInput} bind:value={paletteQuery} oninput={() => paletteIndex = 0} placeholder="Найти команду…" aria-label="Поиск команды" />
-        <div class="palette-results" role="listbox" aria-label="Команды">
+    <NativeModal label={t("commandPalette.title")} onClose={closePalette} onKeys={paletteKeys}>
+      <div class="native-palette">
+        <input bind:this={paletteInput} bind:value={paletteQuery} oninput={() => paletteIndex = 0} placeholder={t("commandPalette.search.placeholder")} aria-label={t("commandPalette.title")} role="combobox" aria-expanded="true" aria-controls="native-palette-list" aria-activedescendant={paletteResults[paletteIndex] ? "native-command-" + paletteIndex : undefined} />
+        <div class="palette-results" id="native-palette-list" role="listbox" aria-label={t("commandPalette.title")}>
           {#each paletteResults as command, index (command.name)}
             <button id={"native-command-" + index} role="option" aria-selected={paletteIndex === index} class:active={paletteIndex === index} onclick={() => runPalette(command.name)}>{command.label}</button>
           {:else}
-            <p>Нет доступных команд.</p>
+            <p>{t("commandPalette.search.noMatch")}</p>
           {/each}
         </div>
-        <button onclick={closePalette}>Закрыть</button>
-      </section>
-    </div>
+        <button onclick={closePalette}>{t("buttons.close")}</button>
+      </div>
+    </NativeModal>
   {/if}
 
   {#if imageError}
@@ -3476,14 +3494,26 @@
   .search-nav { display: flex; align-items: center; gap: 6px; }
   .search-nav span { flex: 1; }
 
-  .palette-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: #0005; }
-  .native-palette { display: grid; gap: 8px; width: min(520px, 100%); background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 12px; box-shadow: 0 12px 40px #0004; padding: 12px; }
+  .native-palette { display: grid; gap: 8px; width: 100%; color: inherit; }
   .native-palette input { padding: 10px; font: inherit; }
   .palette-results { display: grid; gap: 2px; max-height: min(50vh, 400px); overflow: auto; }
   .palette-results button { text-align: left; padding: 9px; border: 0; background: transparent; color: inherit; cursor: pointer; }
   .palette-results button.active { background: #6965db22; }
 
-  .native-shell { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+  .native-shell { height: 100%; display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
+  .native-main-toolbar { flex: 0 0 auto; display: block !important; padding: 0 !important; max-height: 42dvh; overflow-y: auto; }
+  .native-tool-strip, .native-action-strip { display: flex; gap: 6px; align-items: center; padding: 8px 12px; flex-wrap: wrap; min-width: 0; }
+  .native-action-strip { border-top: 1px solid var(--native-border, #dadae2); }
+  .native-action-strip[hidden] { display: none; }
+  @media (max-width: 700px), (pointer: coarse) {
+    .native-tool-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+    .native-tool-strip button { flex: 0 0 auto; white-space: nowrap; }
+    .native-toolbar button, .native-toolbar select { min-height: 40px; }
+    .native-selection-actions { max-height: 24dvh; overflow: auto; align-content: flex-start; }
+    .native-main-toolbar { max-height: 37dvh; }
+    .native-search { top: 8px; max-height: 65dvh; overflow: auto; }
+    .native-stats { max-height: 48dvh; }
+  }
   .native-toolbar {
     z-index: 1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
     padding: 8px 12px; border-bottom: 1px solid #dedee4; background: #fff;
