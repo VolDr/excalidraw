@@ -3,11 +3,11 @@
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
   import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor, type RoomPresence, type RoomViewport } from "./native/room";
-  import { generateCollaborationLinkData, getCollaborationLinkData, t } from "@excalidraw/excalidraw/headless";
+  import { generateCollaborationLinkData, getCollaborationLinkData, t, fileOpen, fileSave, getFileHandleType, getDefaultAppState, resaveAsImageWithScene, parseFileContents } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
   import type { ExportSceneData } from "@excalidraw/excalidraw";
-  import type { BinaryFiles, LibraryItems } from "@excalidraw/excalidraw/types";
+  import type { AppState, BinaryFiles, LibraryItems } from "@excalidraw/excalidraw/types";
   import {
     blankScene,
     parseScene,
@@ -27,7 +27,8 @@
   let storage: WorkspaceStorage | null = null;
   let status = $state("");
   let exportingImage = $state(false);
-  let input: HTMLInputElement;
+  let activeFileHandle = $state.raw<FileSystemFileHandle | null>(null);
+  let fileBusy = $state(false);
   // Import the React code only on demand, when the user opens full Excalidraw.
   let FullEditor = $state<any>(null);
 
@@ -126,7 +127,9 @@
   }
 
   async function switchMode(next: "native" | "full") {
-    if (room || roomBusy) return;
+    if (room || roomBusy || fileBusy) return;
+    if (next === mode) return;
+    activeFileHandle = null;
     if (next === "native") {
       mode = next;
       return;
@@ -147,7 +150,7 @@
   }
 
   async function startRoom(creating: boolean) {
-    if (!ready || room || roomBusy || mode !== "native") return;
+    if (!ready || room || roomBusy || fileBusy || mode !== "native") return;
     roomBusy = true;
     status = "";
     try {
@@ -201,7 +204,7 @@
   }
 
   async function leaveRoom(force = false) {
-    if (!room || roomBusy) return;
+    if (!room || roomBusy || fileBusy) return;
     if (force && !confirm("Выйти без сохранения изменений комнаты? Локальный файл можно скачать перед выходом.")) return;
     roomBusy = true;
     try {
@@ -244,7 +247,7 @@
   }
 
   async function importSnapshot() {
-    if (!ready || room || roomBusy || snapshotBusy) return;
+    if (!ready || room || roomBusy || snapshotBusy || fileBusy) return;
     if (committedScene.elements.some(isNonDeletedElement) && !confirm("Заменить текущий рисунок содержимым ссылки? Сначала сохраните файл, если он нужен.")) return;
     snapshotBusy = true;
     const before = committedScene;
@@ -254,6 +257,7 @@
       // Do not replace edits made while the network request was pending.
       if (room || roomBusy || committedScene !== before || scene !== committedScene) throw new Error("Рисунок изменился во время загрузки. Откройте ссылку повторно.");
       scene = committedScene = next;
+      activeFileHandle = null;
       documentEpoch++;
       persistWorkspace();
       status = "Зашифрованный рисунок открыт.";
@@ -273,14 +277,43 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function saveFile(name?: string) {
-    downloadBlob(
-      new Blob([serializeScene(committedScene)], {
-        type: "application/vnd.excalidraw+json",
-      }),
-      (typeof name === "string" && name.trim() ? name.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/\.excalidraw$/i, "") : "drawing") + ".excalidraw",
-    );
-    status = "Файл сохранён.";
+  async function saveFile(name?: string, saveAs = false) {
+    if (fileBusy || roomBusy || !ready || (roomLink && !roomReady)) return;
+    const snapshot = committedScene;
+    const epoch = documentEpoch;
+    // A room must never overwrite the private workspace's active document.
+    const handle = saveAs || room ? null : activeFileHandle;
+    const type = getFileHandleType(handle);
+    const filename = typeof name === "string" && name.trim()
+      ? name.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/\.(excalidraw|json|png|svg)$/i, "")
+      : "drawing";
+    fileBusy = true;
+    try {
+      let saved: FileSystemFileHandle | null | undefined;
+      if (handle && (type === "png" || type === "svg")) {
+        const defaults = getDefaultAppState();
+        const appState = {
+          ...defaults,
+          theme,
+          viewBackgroundColor: typeof snapshot.appState.viewBackgroundColor === "string" ? snapshot.appState.viewBackgroundColor : defaults.viewBackgroundColor,
+          exportBackground: snapshot.appState.exportBackground !== false,
+          exportWithDarkMode: snapshot.appState.exportWithDarkMode === true,
+          exportScale: typeof snapshot.appState.exportScale === "number" && snapshot.appState.exportScale > 0 && snapshot.appState.exportScale <= 3 ? snapshot.appState.exportScale : defaults.exportScale,
+        } as AppState;
+        saved = (await resaveAsImageWithScene({ elements: snapshot.elements, appState, files: snapshot.files as BinaryFiles }, handle, filename)).fileHandle;
+      } else {
+        // Preserve the imported scene envelope and extension fields, unlike
+        // constructing a new export-only JSON document on every save.
+        saved = await fileSave(new Blob([serializeScene(snapshot)], { type: "application/vnd.excalidraw+json" }), {
+          name: filename, extension: type === "json" ? "json" : "excalidraw",
+          description: "Excalidraw file", fileHandle: handle,
+        });
+      }
+      if (!room && epoch === documentEpoch) activeFileHandle = saved ?? null;
+      status = snapshot === committedScene ? "Файл сохранён." : "Сохранён снимок; рисунок уже изменился.";
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : "Не удалось сохранить файл.";
+    } finally { fileBusy = false; }
   }
 
   /**
@@ -341,36 +374,32 @@
     }
   }
 
-  async function importFile(event: Event) {
-    const element = event.currentTarget as HTMLInputElement;
-    if (room || roomBusy) { element.value = ""; return; }
-    const file = element.files?.[0];
-    if (!file) {
-      return;
-    }
+  async function openFile() {
+    if (!ready || room || roomBusy || fileBusy || snapshotBusy) return;
     const before = committedScene;
+    const epoch = documentEpoch;
+    fileBusy = true;
     try {
-      // Decode embedded scenes using the same metadata reader as React.
-      // Keep the original JSON instead of discarding extensions during restore.
-      const { parseFileContents } = await import("@excalidraw/excalidraw/headless");
+      // The original picker includes its native handle and a legacy
+      // browser input fallback. The parser retains imported extensions.
+      const file = await fileOpen({ description: "Excalidraw files" });
       const mime = /\.png$/i.test(file.name) ? "image/png"
         : /\.svg$/i.test(file.name) ? "image/svg+xml" : file.type;
       const blob = mime === file.type ? file : new Blob([file], { type: mime });
       const imported = parseScene(await parseFileContents(blob));
-      if (room || roomBusy || committedScene !== before || scene !== committedScene) {
+      if (room || roomBusy || epoch !== documentEpoch || committedScene !== before || scene !== committedScene) {
         throw new Error("Рисунок изменился во время импорта. Откройте файл повторно.");
       }
       scene = committedScene = imported;
+      activeFileHandle = file.handle && getFileHandleType(file.handle) ? file.handle : null;
       persistWorkspace();
-      // Reset native undo history and recreate a loaded React editor.
       documentEpoch++;
       status = `Открыт файл: ${file.name}`;
     } catch (error) {
-      status = error instanceof Error ? error.message : "Ошибка импорта.";
-    } finally {
-      element.value = "";
-    }
+      if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : "Ошибка импорта.";
+    } finally { fileBusy = false; }
   }
+
 </script>
 
 <div class="app-shell">
@@ -383,16 +412,11 @@
     </div>
 
     <div class="actions">
-      <input
-        class="file-input"
-        type="file"
-        accept=".excalidraw,.json,.png,.svg,application/vnd.excalidraw+json,image/png,image/svg+xml"
-        bind:this={input}
-        onchange={importFile}
-        aria-label="Импортировать .excalidraw"
-      />
-      <button disabled={!ready || !!roomLink || roomBusy} onclick={() => input.click()}>{t("buttons.load")}</button>
-      <button disabled={!ready || (!!roomLink && !roomReady)} onclick={() => saveFile()}>{t("buttons.exportJSON")}</button>
+      <button disabled={!ready || !!roomLink || roomBusy || fileBusy} onclick={() => void openFile()}>{t("buttons.load")}</button>
+      {#if activeFileHandle && !roomLink}
+        <button disabled={!ready || roomBusy || fileBusy} onclick={() => void saveFile()}>{t("buttons.save")} · {activeFileHandle.name}</button>
+      {/if}
+      <button disabled={!ready || fileBusy || (!!roomLink && !roomReady)} onclick={() => void saveFile(undefined, true)}>{t("buttons.saveAs")}</button>
       <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
         PNG
       </button>
@@ -473,8 +497,8 @@
         onChange={sceneChanged}
         onCommit={sceneCommitted}
         onThemeChange={(next) => { theme = next; persistWorkspace(); }}
-        onSaveDocument={(name) => { if (ready && (!roomLink || roomReady) && !roomBusy) saveFile(name); }}
-        onOpenDocument={() => { if (ready && !roomLink && !roomBusy) input.click(); }}
+        onSaveDocument={(name, saveAs) => { if (ready && (!roomLink || roomReady) && !roomBusy) void saveFile(name, saveAs); }}
+        onOpenDocument={() => { if (ready && !roomLink && !roomBusy) void openFile(); }}
         {library}
         onLibraryChange={libraryChanged}
         {roomCursors}
