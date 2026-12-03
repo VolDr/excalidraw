@@ -40,10 +40,6 @@ export const actionLoadSceneMetadata = {
   label: "buttons.load",
   trackEvent: { category: "export" },
 
-    return (
-      !!app.props.UIOptions.canvasActions.loadScene && !appState.viewModeEnabled
-    );
-  },
   keyTest: (event) => event[KEYS.CTRL_OR_CMD] && event.key === KEYS.O,
 } satisfies HostMetadata;
 

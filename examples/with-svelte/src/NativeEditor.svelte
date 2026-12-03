@@ -223,7 +223,7 @@
     }
   }
   function setTool(nextTool: NativeTool) {
-    if (appState.viewModeEnabled && nextTool !== "hand") return;
+    if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
     if (nextTool !== "selection") finishCropMode();
     coreController.setActiveTool({
       type: nextTool === "elbow" ? "arrow" : nextTool,
@@ -486,7 +486,8 @@
       if (name === "saveFileToDisk") return !!onSaveDocument;
       if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
       if (name === "paste") return true;
-      if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked;
+      if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked &&
+        (name !== "removeAllElementsFromFrame" || !document.elements.some(el => !el.isDeleted && el.frameId === roots[0].id && el.locked));
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
       if (name === "bindText") return !state.editingGroupId && roots.length === 2 && roots.every(el => !el.locked && !el.groupIds.length && !el.frameId && !el.boundElements?.length) &&
@@ -549,7 +550,7 @@
           (patch.scrollX !== undefined && !Number.isFinite(patch.scrollX)) ||
           (patch.scrollY !== undefined && !Number.isFinite(patch.scrollY))) throw new Error("Action produced invalid viewport");
       if (patch.selectedElementIds) {
-        const allowed = new Set(elements.filter((el) => !el.isDeleted && !isBoundToContainer(el)).map((el) => el.id));
+        const allowed = new Set(elements.filter((el) => !el.isDeleted && !el.locked && !isBoundToContainer(el)).map((el) => el.id));
         patch.selectedElementIds = Object.fromEntries(Object.entries(patch.selectedElementIds).filter(([id, selected]) => selected && allowed.has(id)));
       }
       const metadata: Record<string, unknown> = {};
@@ -575,7 +576,7 @@
       if (patch.viewModeEnabled === true || name === "deselect") {
         finishCropMode();
         preview = null;
-        if (patch.viewModeEnabled === true) { setSelectedIds([]); setTool("hand"); }
+        if (patch.viewModeEnabled === true) { coreController.setSelection([], null); setTool("hand"); }
       } else if (patch.viewModeEnabled === false) {
         setTool("selection");
       }
@@ -612,6 +613,7 @@
   }
 
   function copySelected(event: ClipboardEvent) {
+    if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
     if (gesture || textEditor || !event.clipboardData) {
       return;
     }
@@ -626,6 +628,7 @@
   }
 
   function cutSelected(event: ClipboardEvent) {
+    if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
     if (appState.viewModeEnabled || gesture || textEditor || !event.clipboardData) {
       return;
     }
@@ -642,6 +645,7 @@
   }
 
   function pasteSelected(event: ClipboardEvent) {
+    if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
     if (appState.viewModeEnabled || gesture || textEditor || !event.clipboardData) {
       return;
     }

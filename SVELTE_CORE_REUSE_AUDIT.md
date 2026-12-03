@@ -1,5 +1,26 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Specialized actions and browser-host continuation (implementation only)
+
+- Native registry now includes 60 shared synchronous action definitions.
+  Undo/redo, native copy/cut/paste, download/open and add-to-library use
+  shared action metadata with explicit browser-host adapters.
+- Added shared frame select/empty/wrap, bind/unbind text, wrap text into a
+  container, text auto-resize, copy/paste styles, toggle polygon and crop
+  entry. Existing React modules re-export extracted helpers.
+- Added view/zen modes, shared deselection and frame rendering toggle.
+  Object snapping, hints, stats, binding and midpoint preferences are
+  extracted but not exposed as native commands until their behavior is
+  implemented. No checkbox pretending that an unsupported feature works.
+- No active-file handle overwrite, original rich clipboard export, original
+  modal/menu/palette parity, full linear/finalize/shape-switch integration,
+  follow actions or all preference controls yet. Native file downloads and
+  clipboard validation retain existing behavior. Protected graph edits
+  remain conservative.
+- No tests, builds, typecheck or CI executed. This is implementation progress
+  only; not a verified React-free or production-ready editor.
+
+
 ## Shared actions continuation (implementation only)
 
 - React and native Svelte now use the same typed action dispatcher. Native
