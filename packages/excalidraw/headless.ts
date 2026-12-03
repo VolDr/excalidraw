@@ -98,3 +98,5 @@ export { TOOL_CONFIG, findToolByKey } from "./components/toolShortcuts";
 export { getShortcutKey } from "./shortcut";
 
 export { fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor } from "./components/bucketFillCore";
+
+export { finalizeRecognizedShape } from "./components/drawShapeCore";
