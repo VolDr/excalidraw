@@ -109,7 +109,7 @@
     coreAvailableHandles,
     pickCoreAvailableHandle,
     isBoxTransformable,
-    type Handle,
+    type CoreHandle,
   } from "./native/transforms";
   import {
     canEditElbowEndpoints,
@@ -986,7 +986,7 @@
     initialPan: Point;
     id: string | null;
     ids: string[];
-    handle: Handle | null;
+    handle: CoreHandle | null;
     crop?: { handle: TransformHandleDirection; offset: Point; width: number; height: number };
     cropPan?: { width: number; height: number; lastOffset: Point };
     endpoint: Endpoint | null;
@@ -2049,9 +2049,9 @@
     // until their hit-testing and pointer state are completely migrated.
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom,
       dpr * zoom * snappedState.scrollX, dpr * zoom * snappedState.scrollY);
-    const paintHandles = (centers: Partial<Record<Handle, Point>>, angle = 0) => {
+    const paintHandles = (centers: Partial<Record<CoreHandle, Point>>, angle = 0) => {
       const handles: TransformHandles = {};
-      for (const key of ["nw", "ne", "sw", "se", "rotate"] as const) {
+      for (const key of ["nw", "ne", "sw", "se", "n", "s", "e", "w", "rotate"] as const) {
         const point = centers[key];
         if (!point) continue;
         const size = (key === "rotate" ? 12 : 10) / zoom;
@@ -2462,7 +2462,7 @@
               : tool === "bucketfill" ? "bucketfill" : tool === "autoshape" ? "autoshape" : "draw";
     let id: string | null = null;
     let ids: string[] = [];
-    let handle: Handle | null = null;
+    let handle: CoreHandle | null = null;
     let endpoint: Endpoint | null = null;
     let pointIndex: number | null = null;
     const initialSelection = [...selectedIds];
@@ -2711,12 +2711,13 @@
     } else if (g.action === "transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, [g.id], g.handle, resizePoint(g, point, event, g.latest), event.shiftKey,
+          g.original, [g.id], g.handle, resizePoint(g, point, event, g.latest), shouldMaintainAspectRatio(event),
+          { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
         );
         applyGesturePreview(g, next);
       }
     } else if (g.action === "frame-transform" && g.id &&
-               g.handle && g.handle !== "rotate") {
+               (g.handle === "nw" || g.handle === "ne" || g.handle === "sw" || g.handle === "se")) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = resizeNativeFrameWithCore(
           g.original, g.id, g.handle, resizePoint(g, point, event, g.latest), editorSession,
@@ -2726,7 +2727,8 @@
     } else if (g.action === "group-transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest),
+          g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest), true,
+          { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
         );
         applyGesturePreview(g, next);
       }
