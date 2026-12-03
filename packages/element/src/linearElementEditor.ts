@@ -1810,20 +1810,11 @@ export class LinearElementEditor {
       selectedPointsIndices: linearElementEditor.selectedPointsIndices,
     };
 
-    const midpoint = LinearElementEditor.createPointAt(
-      element,
-      elementsMap,
-      pointerCoords.x,
-      pointerCoords.y,
+    LinearElementEditor.insertPointAtSegment(
+      element, scene, segmentMidpoint.index!,
+      pointFrom<GlobalPoint>(pointerCoords.x, pointerCoords.y),
       snapToGrid && !isElbowArrow(element) ? app.getEffectiveGridSize() : null,
     );
-    const points = [
-      ...element.points.slice(0, segmentMidpoint.index!),
-      midpoint,
-      ...element.points.slice(segmentMidpoint.index!),
-    ];
-
-    scene.mutateElement(element, { points });
 
     ret.pointerDownState = {
       ...linearElementEditor.initialState,
@@ -1835,6 +1826,22 @@ export class LinearElementEditor {
     };
     ret.selectedPointsIndices = [segmentMidpoint.index!];
     return ret;
+  }
+
+  /** Shared midpoint insertion without a React pointer-state adapter. */
+  static insertPointAtSegment(
+    element: NonDeleted<ExcalidrawLinearElement>,
+    scene: Scene,
+    index: number,
+    pointer: GlobalPoint,
+    gridSize: NullableGridSize,
+  ) {
+    const midpoint = LinearElementEditor.createPointAt(
+      element, scene.getNonDeletedElementsMap(), pointer[0], pointer[1], gridSize,
+    );
+    scene.mutateElement(element, {
+      points: [...element.points.slice(0, index), midpoint, ...element.points.slice(index)],
+    });
   }
 
   private static _updatePoints(
