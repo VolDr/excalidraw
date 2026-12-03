@@ -1471,6 +1471,14 @@
     const point = getPoint(event);
     const dx = point.x - g.start.x;
     const dy = point.y - g.start.y;
+    // Returning to the gesture origin must restore the original scene,
+    // not accidentally commit the previous non-zero preview.
+    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment"].includes(g.action)) {
+      if (g.latest !== g.original) onChange(g.original);
+      g.latest = g.original;
+      g.changed = false;
+      return;
+    }
     if (g.action === "erase") {
       eraseAt(point);
     } else if (g.action === "laser") {
