@@ -1,6 +1,7 @@
 import { FONT_FAMILY, getLineHeight, ROUNDNESS } from "@excalidraw/common";
 import { getTextAnchorRatios } from "./newElement";
-import { normalizeText, redrawTextBoundingBox } from "./textElement";
+import { redrawTextBoundingBox } from "./textElement";
+import { normalizeText } from "./textMeasurements";
 import { updateBoundElements } from "./binding";
 import { cropElement, getUncroppedImageElement } from "./cropElement";
 import { pointFrom, pointRotateRads } from "@excalidraw/math";
