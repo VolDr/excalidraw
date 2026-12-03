@@ -5,7 +5,9 @@ import { normalizeText } from "./textMeasurements";
 import { updateBoundElements } from "./binding";
 import { cropElement, getUncroppedImageElement } from "./cropElement";
 import { pointFrom, pointRotateRads } from "@excalidraw/math";
-import type { ElementsMap } from "./types";
+import type { ElementsMap, SceneElementsMap } from "./types";
+import { CaptureUpdateAction, Store, StoreSnapshot } from "./store";
+import { History } from "./History";
 import { CoreEditorController, type CoreEditorTransactionResult } from "./EditorController";
 import { getCommonBounds } from "./bounds";
 import { getCoreGraphDefects, isCoreGraphTransitionValid } from "./EditorGraph";
@@ -322,10 +324,40 @@ export class CoreEditorSession<
 
   private currentDocument: TDoc;
   private disposed = false;
+  private collaborative: { store: Store; history: History; unsubscribe: () => void } | null = null;
 
-  constructor(document: TDoc, initialAppState: Partial<AppState> = {}) {
+  constructor(document: TDoc, initialAppState: Partial<AppState> = {}, options: { collaborative?: boolean } = {}) {
     this.currentDocument = document;
     this.controller = new CoreEditorController(document.elements, initialAppState);
+    if (options.collaborative) {
+      const session = this;
+      const store = new Store({
+        get state() { return session.controller.getAppState(); },
+        scene: { getElementsMapIncludingDeleted: () => session.documentMap(session.currentDocument) },
+      });
+      const history = new History(store);
+      const unsubscribe = store.onDurableIncrementEmitter.on((increment) => history.record(increment.delta));
+      this.collaborative = { store, history, unsubscribe };
+      this.synchronizeCollaborativeDocument(document);
+    }
+  }
+
+  private documentMap(document: TDoc): SceneElementsMap {
+    return new Map(document.elements.map((element) => [element.id, element])) as SceneElementsMap;
+  }
+
+  /** A peer update or server revision advances the original Store baseline,
+   * without recording a local action or resetting either history stack. */
+  synchronizeCollaborativeDocument(document: TDoc): void {
+    this.assertOpen();
+    const store = this.collaborative?.store;
+    if (!store) return;
+    // Keep tombstones in the Store for the original HistoryDelta fallback.
+    const elements = this.documentMap(document);
+    for (const [id, element] of store.snapshot.elements) {
+      if (!elements.has(id) && element.isDeleted) elements.set(id, element);
+    }
+    store.snapshot = StoreSnapshot.create(elements, this.controller.getAppState());
   }
 
   get document(): TDoc {
@@ -335,12 +367,12 @@ export class CoreEditorSession<
 
   get canUndo(): boolean {
     this.assertOpen();
-    return this.history.canUndo;
+    return this.collaborative ? !this.collaborative.history.isUndoStackEmpty : this.history.canUndo;
   }
 
   get canRedo(): boolean {
     this.assertOpen();
-    return this.history.canRedo;
+    return this.collaborative ? !this.collaborative.history.isRedoStackEmpty : this.history.canRedo;
   }
 
   /**
@@ -914,14 +946,24 @@ export class CoreEditorSession<
     this.assertOpen();
     if (previous === next) return next;
     const indexed = indexCoreInsertedElements(previous, next);
-    this.history.commit(previous, indexed);
+    if (this.collaborative) {
+      this.synchronizeCollaborativeDocument(previous);
+      const { store, history } = this.collaborative;
+      store.scheduleCapture();
+      store.commit(this.documentMap(indexed), this.controller.getAppState());
+      // Match the native editor\'s bounded undo policy without cloning scenes.
+      if (history.undoStack.length > 100) history.undoStack.shift();
+    } else {
+      this.history.commit(previous, indexed);
+    }
     this.replaceDocument(indexed);
     return indexed;
   }
 
   undo(current: TDoc = this.document): TDoc {
     this.assertOpen();
-    if (!this.history.canUndo) return current;
+    if (!this.canUndo) return current;
+    if (this.collaborative) return this.applyCollaborativeHistory(current, "undo");
     const next = this.history.undo(current);
     this.replaceDocument(next);
     return next;
@@ -929,21 +971,45 @@ export class CoreEditorSession<
 
   redo(current: TDoc = this.document): TDoc {
     this.assertOpen();
-    if (!this.history.canRedo) return current;
+    if (!this.canRedo) return current;
+    if (this.collaborative) return this.applyCollaborativeHistory(current, "redo");
     const next = this.history.redo(current);
     this.replaceDocument(next);
+    return next;
+  }
+
+  private applyCollaborativeHistory(current: TDoc, direction: "undo" | "redo"): TDoc {
+    const { store, history } = this.collaborative!;
+    this.synchronizeCollaborativeDocument(current);
+    const result = history[direction](this.documentMap(current), this.controller.getAppState());
+    if (!result) return current;
+    const [elements, appState] = result;
+    // Keep the current room files and metadata; undo applies only the
+    // original history delta, not a previous peer scene snapshot.
+    const next = { ...current, elements: [...elements.values()] } as TDoc;
+    this.controller.setAppState(appState);
+    this.replaceDocument(next);
+    store.scheduleAction(CaptureUpdateAction.NEVER);
+    store.commit(elements, appState);
     return next;
   }
 
   reset(document: TDoc): void {
     this.assertOpen();
     this.history.clear();
+    this.collaborative?.history.clear();
+    this.collaborative?.store.clear();
     this.replaceDocument(document);
     this.controller.setSelection([], null);
+    this.synchronizeCollaborativeDocument(document);
   }
 
   destroy(): void {
     if (this.disposed) return;
+    this.collaborative?.unsubscribe();
+    this.collaborative?.history.clear();
+    this.collaborative?.store.clear();
+    this.collaborative = null;
     this.controller.destroy();
     this.history.clear();
     this.disposed = true;
