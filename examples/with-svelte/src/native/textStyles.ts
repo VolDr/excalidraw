@@ -8,7 +8,7 @@ import type {
 
 import { nativeEditableLabel } from "./boundText";
 import { isSafeBoundBox } from "./bindings";
-import { nativeStyleTarget } from "./styles";
+import { nativeStyleTarget, nativeStyleTargets } from "./styles";
 
 import type { SceneFile } from "./scene";
 
@@ -86,3 +86,13 @@ export const applyNativeTypography = (
     if (!session) core.destroy();
   }
 };
+
+export function nativeTypographyTargets(scene: SceneFile, ids: readonly string[], editingGroupId: string | null = null): ExcalidrawTextElement[] {
+  if (ids.length === 1) {
+    const target = nativeTypographyTarget(scene, ids[0], editingGroupId);
+    return target ? [target] : [];
+  }
+  const roots = nativeStyleTargets(scene, ids, editingGroupId);
+  return roots.length && roots.every(el => el.type === "text" && !el.containerId && el.angle === 0 && el.autoResize)
+    ? roots as ExcalidrawTextElement[] : [];
+}

@@ -115,9 +115,6 @@ import {
   Fonts,
 } from "../fonts";
 
-import {
-  t,
-} from "../i18n";
 
 import {
   getSelectedElements,
@@ -162,6 +159,7 @@ export const changeProperty = (
         console.error(
           "[NONDELETED][INVARIANT] changeProperty(): skipping deleted selected/editing element",
         );
+        return element;
       }
       const nextElement = callback(element as NonDeletedExcalidrawElement);
       // sticky notes keep their data invariants (never-transparent colors,

@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import rough from "roughjs/bin/rough";
 
-  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
@@ -53,8 +53,8 @@
   import { canMoveNativeLayer, type NativeLayerMove } from "./native/zOrder";
   import { fitNativeViewportWithCore, type NativeViewportFit } from "./native/viewport";
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
-  import { applyNativeStyle, nativeStyleTarget, type NativeStyleChange } from "./native/styles";
-  import { applyNativeTypography, nativeTypographyTarget, type NativeTypographyChange } from "./native/textStyles";
+  import { nativeStyleTarget, nativeStyleTargets, type NativeStyleChange } from "./native/styles";
+  import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
   import { nativeCompositeCaptionTarget, updateNativeCompositeCaption } from "./native/complexCaptions";
   import {
@@ -192,10 +192,17 @@
     appState = coreController.getAppState();
   });
 
+  function lockedGroups(document: SceneFile): AppState["lockedMultiSelections"] {
+    const value = document.appState.lockedMultiSelections;
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).filter(([id, locked]) => locked === true && document.elements.some(el => !el.isDeleted && el.locked && el.groupIds.includes(id))))
+      : {};
+  }
   function gridPreferences(document: SceneFile) {
     const { gridModeEnabled, gridSize, gridStep } = document.appState;
     return {
       gridModeEnabled: gridModeEnabled === true,
+      lockedMultiSelections: lockedGroups(document),
       ...(typeof gridSize === "number" && Number.isFinite(gridSize) && gridSize >= 1 ? { gridSize } : {}),
       ...(typeof gridStep === "number" && Number.isFinite(gridStep) && gridStep >= 1 ? { gridStep } : {}),
     };
@@ -275,8 +282,17 @@
   let layoutAvailable = $derived(canLayoutNativeSelection(durableScene, selectedIds));
   let layoutUnits = $derived(nativeLayoutUnitCount(durableScene, selectedIds));
   let layerAvailable = $derived(canMoveNativeLayer(durableScene, selectedIds));
-  let styleTarget = $derived(nativeStyleTarget(durableScene, selectedId, editingGroupId));
-  let typographyTarget = $derived(nativeTypographyTarget(durableScene, selectedId, editingGroupId));
+  let styleTargets = $derived(nativeStyleTargets(durableScene, selectedIds, editingGroupId));
+  let styleTarget = $derived(styleTargets[0] ?? null);
+  let typographyTargets = $derived(nativeTypographyTargets(durableScene, selectedIds, editingGroupId));
+  let typographyTarget = $derived(typographyTargets[0] ?? null);
+  function commonValue<T, V>(targets: readonly T[], get: (target: T) => V): V | undefined {
+    const first = targets[0];
+    if (!first) return undefined;
+    const value = get(first);
+    return targets.every(target => Object.is(get(target), value)) ? value : undefined;
+  }
+  let commonStrokeWidth = $derived(commonValue(styleTargets, el => STROKE_WIDTH_KEYS.find(key => getStrokeWidthByKey(el.type, key) === el.strokeWidth)));
   let selectedRaster = $derived(
     scene.elements.find(
       (element) =>
@@ -454,8 +470,18 @@
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
-      if (name === "ungroup") return !state.editingGroupId && roots.length > 0 &&
+      if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
         roots.every((el) => !el.locked && el.groupIds.length && safeGroupMembers(document, el.groupIds.at(-1)!).length > 0);
+      if (["changeFontFamily", "changeFontSize", "increaseFontSize", "decreaseFontSize", "changeTextAlign", "changeVerticalAlign"].includes(name)) {
+        return nativeTypographyTargets(document, ids, state.editingGroupId).length > 0;
+      }
+      if (["changeStrokeColor", "changeBackgroundColor", "changeFillStyle", "changeStrokeWidth", "changeSloppiness", "changeStrokeStyle", "changeOpacity", "changeRoundness", "changeArrowhead", "changeArrowType", "changeFreedrawMode"].includes(name)) {
+        const targets = nativeStyleTargets(document, ids, state.editingGroupId);
+        if (!targets.length) return false;
+        if (name === "changeArrowhead" || name === "changeArrowType") return targets.every(el => el.type === "arrow");
+        if (name === "changeFreedrawMode") return targets.every(el => el.type === "freedraw");
+        return true;
+      }
       if (["sendBackward", "bringForward", "sendToBack", "bringToFront"].includes(name)) return canMoveNativeLayer(document, ids);
       if (name.startsWith("align")) return canLayoutNativeSelection(document, ids);
       if (name.startsWith("distribute")) return nativeLayoutUnitCount(document, ids) >= 3;
@@ -729,23 +755,42 @@
     }
   }
 
-  function changeTypography(change: NativeTypographyChange) {
-    if (!typographyTarget || gesture || textEditor) {
-      return;
-    }
-    const next = applyNativeTypography(scene, selectedId ?? typographyTarget.id, change, editingGroupId, editorSession);
-    if (next !== scene) {
-      commit(scene, next);
+  let typographyRequest = 0;
+  async function changeTypography(change: NativeTypographyChange) {
+    if (!typographyTargets.length || gesture || textEditor) return;
+    const request = ++typographyRequest;
+    if (change.key === "fontFamily") {
+      const source = durableScene;
+      const selection = selectedIds.join("\0");
+      const epoch = documentEpoch;
+      const interaction = interactionEpoch;
+      try {
+        await Fonts.loadElementsFonts(typographyTargets.map(el => ({ ...el, fontFamily: change.value })));
+      } catch {
+        if (request === typographyRequest) actionError = "Не удалось загрузить шрифт.";
+        return;
+      }
+      if (!editorAlive || request !== typographyRequest || source !== durableScene || selection !== selectedIds.join("\0") ||
+          epoch !== documentEpoch || interaction !== interactionEpoch || gesture || textEditor) return;
+      actions.execute("changeFontFamily", { currentItemFontFamily: change.value });
+    } else {
+      actions.execute(change.key === "fontSize" ? "changeFontSize" : "changeTextAlign", change.value);
     }
   }
 
   function changeStyle(change: NativeStyleChange) {
-    if (!styleTarget || gesture || textEditor) {
-      return;
-    }
-    const next = applyNativeStyle(scene, styleTarget.id, change, editingGroupId, editorSession);
-    if (next !== scene) {
-      commit(scene, next);
+    if (!styleTargets.length || gesture || textEditor) return;
+    switch (change.key) {
+      case "strokeColor": actions.execute("changeStrokeColor", { color: change.value }); break;
+      case "backgroundColor": actions.execute("changeBackgroundColor", { color: change.value }); break;
+      case "strokeWidth": actions.execute("changeStrokeWidth", ({ 1: "thin", 2: "medium", 4: "bold" } as const)[change.value]); break;
+      case "strokeStyle": actions.execute("changeStrokeStyle", change.value); break;
+      case "fillStyle": actions.execute("changeFillStyle", change.value); break;
+      case "roughness": actions.execute("changeSloppiness", change.value); break;
+      case "roundness": actions.execute("changeRoundness", change.value); break;
+      case "opacity": actions.execute("changeOpacity", change.value); break;
+      case "startArrowhead": case "endArrowhead":
+        actions.execute("changeArrowhead", { position: change.key === "startArrowhead" ? "start" : "end", type: change.value }); break;
     }
   }
 
@@ -840,6 +885,7 @@
     if (gesture || textEditor) return;
     if (editorSession.canUndo) {
       const previous = preserveGridPreferences(editorSession.undo(scene));
+      coreController.setAppState({ lockedMultiSelections: lockedGroups(previous) });
       onChange(previous);
       onCommit?.(previous);
       refreshHistory();
@@ -851,6 +897,7 @@
     if (gesture || textEditor) return;
     if (editorSession.canRedo) {
       const next = preserveGridPreferences(editorSession.redo(scene));
+      coreController.setAppState({ lockedMultiSelections: lockedGroups(next) });
       onChange(next);
       onCommit?.(next);
       refreshHistory();
@@ -2298,40 +2345,41 @@
     {/if}
     {#if styleTarget}
       <div class="native-style-controls" role="group" aria-label="Свойства выделенного элемента">
-        {#if styleTarget.type !== "image"}
+        {#if styleTargets.every(el => el.type !== "image")}
           <label title="Цвет обводки или текста">
-            Цвет
+            Цвет {commonValue(styleTargets, el => el.strokeColor) === undefined ? "(разные)" : ""}
             <input
               type="color"
               aria-label="Цвет обводки"
-              value={colorForInput(styleTarget.strokeColor)}
+              value={colorForInput(commonValue(styleTargets, el => el.strokeColor) ?? "")}
               onchange={(event) => changeStyle({ key: "strokeColor", value: event.currentTarget.value })}
             />
           </label>
         {/if}
-        {#if ["rectangle", "ellipse", "diamond", "line"].includes(styleTarget.type)}
+        {#if styleTargets.every(el => ["rectangle", "ellipse", "diamond", "line"].includes(el.type))}
           <label>
             Заливка
             <select
               aria-label="Режим заливки"
-              value={styleTarget.backgroundColor === "transparent" ? "none" : "color"}
+              value={commonValue(styleTargets, el => el.backgroundColor === "transparent" ? "none" : "color") ?? ""}
               onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value === "none" ? "transparent" : fillForInput(styleTarget.backgroundColor) })}
             >
               <option value="none">Без заливки</option>
               <option value="color">Цвет</option>
             </select>
-            {#if styleTarget.backgroundColor !== "transparent"}
+            {#if styleTargets.some(el => el.backgroundColor !== "transparent")}
               <input
                 type="color"
                 aria-label="Цвет заливки"
-                value={fillForInput(styleTarget.backgroundColor)}
+                value={fillForInput(commonValue(styleTargets, el => el.backgroundColor) ?? "")}
                 onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value })}
               />
               <select
                 aria-label="Стиль заливки"
-                value={styleTarget.fillStyle}
+                value={commonValue(styleTargets, el => el.fillStyle) ?? ""}
                 onchange={(event) => changeStyle({ key: "fillStyle", value: event.currentTarget.value as "hachure" | "cross-hatch" | "solid" | "zigzag" })}
               >
+              <option value="" disabled>Разные</option>
                 <option value="hachure">Штриховка</option>
                 <option value="cross-hatch">Сетка</option>
                 <option value="solid">Сплошная</option>
@@ -2340,26 +2388,28 @@
             {/if}
           </label>
         {/if}
-        {#if styleTarget.type !== "image" && styleTarget.type !== "text"}
+        {#if styleTargets.every(el => el.type !== "image" && el.type !== "text")}
           <label>
             Линия
             <select
               aria-label="Толщина линии"
-              value={styleTarget.strokeWidth}
-              onchange={(event) => changeStyle({ key: "strokeWidth", value: Number(event.currentTarget.value) as 1 | 2 | 4 })}
+              value={commonStrokeWidth ?? ""}
+              onchange={(event) => actions.execute("changeStrokeWidth", event.currentTarget.value)}
             >
-              <option value="1">1</option>
-              <option value="2">2</option>
-              <option value="4">4</option>
+              <option value="" disabled>Разные</option>
+              <option value="thin">1</option>
+              <option value="medium">2</option>
+              <option value="bold">4</option>
             </select>
           </label>
           <label>
             Стиль
             <select
               aria-label="Стиль линии"
-              value={styleTarget.strokeStyle}
+              value={commonValue(styleTargets, el => el.strokeStyle) ?? ""}
               onchange={(event) => changeStyle({ key: "strokeStyle", value: event.currentTarget.value as "solid" | "dashed" | "dotted" })}
             >
+              <option value="" disabled>Разные</option>
               <option value="solid">Сплошная</option>
               <option value="dashed">Штрих</option>
               <option value="dotted">Точки</option>
@@ -2369,29 +2419,31 @@
             Эскиз
             <select
               aria-label="Неровность линии"
-              value={styleTarget.roughness}
+              value={commonValue(styleTargets, el => el.roughness) ?? ""}
               onchange={(event) => changeStyle({ key: "roughness", value: Number(event.currentTarget.value) as 0 | 1 | 2 })}
             >
+              <option value="" disabled>Разные</option>
               <option value="0">Нет</option>
               <option value="1">Обычно</option>
               <option value="2">Сильно</option>
             </select>
           </label>
         {/if}
-        {#if ["rectangle", "diamond", "line", "image"].includes(styleTarget.type)}
+        {#if styleTargets.every(el => ["rectangle", "diamond", "line", "image"].includes(el.type))}
           <label>
             Углы
             <select
               aria-label="Скругление углов"
-              value={styleTarget.roundness ? "round" : "sharp"}
+              value={commonValue(styleTargets, el => el.roundness ? "round" : "sharp") ?? ""}
               onchange={(event) => changeStyle({ key: "roundness", value: event.currentTarget.value as "round" | "sharp" })}
             >
+              <option value="" disabled>Разные</option>
               <option value="sharp">Острые</option>
               <option value="round">Скругленные</option>
             </select>
           </label>
         {/if}
-        {#if styleTarget.type === "arrow" && !styleTarget.elbowed}
+        {#if styleTarget.type === "arrow" && styleTargets.every(el => el.type === "arrow" && !el.elbowed)}
           <label>
             Начало
             <select
@@ -2424,13 +2476,13 @@
           </label>
         {/if}
         <label>
-          Прозрачность {styleTarget.opacity}%
+          Прозрачность {commonValue(styleTargets, el => el.opacity) ?? "разная"}
           <input
             type="range"
             min="0"
             max="100"
             step="10"
-            value={styleTarget.opacity}
+            value={commonValue(styleTargets, el => el.opacity) ?? 100}
             aria-label="Непрозрачность"
             onchange={(event) => changeStyle({ key: "opacity", value: Number(event.currentTarget.value) })}
           />
@@ -2443,9 +2495,10 @@
           Шрифт
           <select
             aria-label="Семейство шрифта"
-            value={typographyTarget.fontFamily}
+            value={commonValue(typographyTargets, el => el.fontFamily) ?? ""}
             onchange={(event) => changeTypography({ key: "fontFamily", value: Number(event.currentTarget.value) as FontFamilyValues })}
           >
+              <option value="" disabled>Разные</option>
             <option value={FONT_FAMILY.Excalifont}>Excalifont</option>
             <option value={FONT_FAMILY.Virgil}>Virgil</option>
             <option value={FONT_FAMILY.Helvetica}>Helvetica</option>
@@ -2457,9 +2510,10 @@
           Размер
           <select
             aria-label="Размер шрифта"
-            value={typographyTarget.fontSize}
+            value={commonValue(typographyTargets, el => el.fontSize) ?? ""}
             onchange={(event) => changeTypography({ key: "fontSize", value: Number(event.currentTarget.value) })}
           >
+              <option value="" disabled>Разные</option>
             {#each [12, 16, 20, 24, 28, 36, 48, 64, 72] as size}
               <option value={size}>{size}</option>
             {/each}
@@ -2469,9 +2523,10 @@
           Выравнивание
           <select
             aria-label="Выравнивание текста"
-            value={typographyTarget.textAlign}
+            value={commonValue(typographyTargets, el => el.textAlign) ?? ""}
             onchange={(event) => changeTypography({ key: "textAlign", value: event.currentTarget.value as ExcalidrawTextElement["textAlign"] })}
           >
+              <option value="" disabled>Разные</option>
             <option value="left">Слева</option>
             <option value="center">По центру</option>
             <option value="right">Справа</option>

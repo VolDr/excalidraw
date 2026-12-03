@@ -225,7 +225,8 @@ export const getFormValue = function <T extends Primitive>(
 export const actionChangeStrokeColor = register<
   Partial<AppState> & { color?: string }
 >({
-  ...actionChangeStrokeColorCore,  PanelComponent: ({ elements, appState, updateData, app }) => {
+  ...actionChangeStrokeColorCore,
+  PanelComponent: ({ elements, appState, updateData, app }) => {
     const { stylesPanelMode } = getStylesPanelInfo(app);
     const target = resolveColorTarget(appState, elements, "strokeColor");
     // a note has no stroke: its "stroke" is the ink of its text and footer
@@ -262,7 +263,8 @@ export const actionChangeStrokeColor = register<
 export const actionChangeBackgroundColor = register<
   Partial<AppState> & { color?: string }
 >({
-  ...actionChangeBackgroundColorCore,  PanelComponent: ({ elements, appState, updateData, app }) => {
+  ...actionChangeBackgroundColorCore,
+  PanelComponent: ({ elements, appState, updateData, app }) => {
     const { stylesPanelMode } = getStylesPanelInfo(app);
     const target = resolveColorTarget(appState, elements, "backgroundColor");
     // while editing a note's label the picker shows and sets the note's fill
@@ -302,7 +304,8 @@ export const actionChangeBackgroundColor = register<
 export const actionChangeBucketFillBackgroundColor = register<
   Pick<AppState, "currentItemBackgroundColor">
 >({
-  ...actionChangeBucketFillBackgroundColorCore,  PanelComponent: ({ elements, appState, updateData, app }) => {
+  ...actionChangeBucketFillBackgroundColorCore,
+  PanelComponent: ({ elements, appState, updateData, app }) => {
     const { stylesPanelMode } = getStylesPanelInfo(app);
 
     return (
@@ -338,7 +341,8 @@ export const actionChangeBucketFillBackgroundColor = register<
 });
 
 export const actionChangeFillStyle = register<ExcalidrawElement["fillStyle"]>({
-  ...actionChangeFillStyleCore,  PanelComponent: ({ elements, appState, updateData, app }) => {
+  ...actionChangeFillStyleCore,
+  PanelComponent: ({ elements, appState, updateData, app }) => {
     const selectedElements = getSelectedElements(elements, appState);
     const selectedFillStyleElements = selectedElements.filter((element) =>
       hasFillStyle(element.type),
@@ -414,7 +418,8 @@ const getStrokeWidthKeyForElement = (
 };
 
 export const actionChangeStrokeWidth = register<StrokeWidthKey>({
-  ...actionChangeStrokeWidthCore,  PanelComponent: ({ elements, appState, updateData, app, data }) => (
+  ...actionChangeStrokeWidthCore,
+  PanelComponent: ({ elements, appState, updateData, app, data }) => (
     <fieldset>
       <legend>{t("labels.strokeWidth")}</legend>
       <div className="buttonList">
@@ -456,7 +461,8 @@ export const actionChangeStrokeWidth = register<StrokeWidthKey>({
 });
 
 export const actionChangeSloppiness = register<ExcalidrawElement["roughness"]>({
-  ...actionChangeSloppinessCore,  PanelComponent: ({ elements, appState, updateData, app, data }) => (
+  ...actionChangeSloppinessCore,
+  PanelComponent: ({ elements, appState, updateData, app, data }) => (
     <fieldset>
       <legend>{t("labels.sloppiness")}</legend>
       <div className="buttonList">
@@ -495,7 +501,8 @@ export const actionChangeSloppiness = register<ExcalidrawElement["roughness"]>({
 });
 
 export const actionChangeFreedrawMode = register<StrokeVariability>({
-  ...actionChangeFreedrawModeCore,  PanelComponent: ({ elements, appState, updateData, app, data }) => {
+  ...actionChangeFreedrawModeCore,
+  PanelComponent: ({ elements, appState, updateData, app, data }) => {
     const strokeVariability =
       getFormValue(
         elements,
@@ -556,7 +563,8 @@ export const actionChangeFreedrawMode = register<StrokeVariability>({
 export const actionChangeStrokeStyle = register<
   ExcalidrawElement["strokeStyle"]
 >({
-  ...actionChangeStrokeStyleCore,  PanelComponent: ({ elements, appState, updateData, app, data }) => (
+  ...actionChangeStrokeStyleCore,
+  PanelComponent: ({ elements, appState, updateData, app, data }) => (
     <fieldset>
       <legend>{t("labels.strokeStyle")}</legend>
       <div className="buttonList">
@@ -595,7 +603,8 @@ export const actionChangeStrokeStyle = register<
 });
 
 export const actionChangeOpacity = register<ExcalidrawElement["opacity"]>({
-  ...actionChangeOpacityCore,  PanelComponent: ({ elements, appState, app, updateData }) => {
+  ...actionChangeOpacityCore,
+  PanelComponent: ({ elements, appState, app, updateData }) => {
     const opacity = getFormValue(
       elements,
       app,
@@ -621,7 +630,8 @@ export const actionChangeOpacity = register<ExcalidrawElement["opacity"]>({
 
 export const actionChangeFontSize = register<ExcalidrawTextElement["fontSize"]>(
   {
-    ...actionChangeFontSizeCore,    PanelComponent: ({ elements, appState, updateData, app, data }) => {
+    ...actionChangeFontSizeCore,
+    PanelComponent: ({ elements, appState, updateData, app, data }) => {
       const { isCompact } = getStylesPanelInfo(app);
 
       return (
@@ -701,12 +711,14 @@ export const actionChangeFontSize = register<ExcalidrawTextElement["fontSize"]>(
 );
 
 export const actionDecreaseFontSize = register({
-  ...actionDecreaseFontSizeCore,  icon: fontSizeIcon,
+  ...actionDecreaseFontSizeCore,
+  icon: fontSizeIcon,
 
 });
 
 export const actionIncreaseFontSize = register({
-  ...actionIncreaseFontSizeCore,  icon: fontSizeIcon,
+  ...actionIncreaseFontSizeCore,
+  icon: fontSizeIcon,
 
 });
 
@@ -714,7 +726,8 @@ export const actionChangeFontFamily = register<{
   currentItemFontFamily: any;
   currentHoveredFontFamily: any;
 }>({
-  ...actionChangeFontFamilyCore,  PanelComponent: ({ elements, appState, app, updateData }) => {
+  ...actionChangeFontFamilyCore,
+  PanelComponent: ({ elements, appState, app, updateData }) => {
     const cachedElementsRef = useRef<ElementsMap>(new Map());
     const prevSelectedFontFamilyRef = useRef<number | null>(null);
     // relying on state batching as multiple `FontPicker` handlers could be called in rapid succession and we want to combine them
@@ -901,7 +914,8 @@ export const actionChangeFontFamily = register<{
 });
 
 export const actionChangeTextAlign = register<TextAlign>({
-  ...actionChangeTextAlignCore,  PanelComponent: ({ elements, appState, updateData, app, data }) => {
+  ...actionChangeTextAlignCore,
+  PanelComponent: ({ elements, appState, updateData, app, data }) => {
     const elementsMap = app.scene.getNonDeletedElementsMap();
     const { isCompact } = getStylesPanelInfo(app);
 
@@ -969,7 +983,8 @@ export const actionChangeTextAlign = register<TextAlign>({
 });
 
 export const actionChangeVerticalAlign = register<VerticalAlign>({
-  ...actionChangeVerticalAlignCore,  PanelComponent: ({ elements, appState, updateData, app, data }) => {
+  ...actionChangeVerticalAlignCore,
+  PanelComponent: ({ elements, appState, updateData, app, data }) => {
     const { isCompact } = getStylesPanelInfo(app);
     return (
       <fieldset>
@@ -1036,7 +1051,8 @@ export const actionChangeVerticalAlign = register<VerticalAlign>({
 });
 
 export const actionChangeRoundness = register<"sharp" | "round">({
-  ...actionChangeRoundnessCore,  PanelComponent: ({ elements, appState, updateData, app, renderAction }) => {
+  ...actionChangeRoundnessCore,
+  PanelComponent: ({ elements, appState, updateData, app, renderAction }) => {
     const targetElements = getTargetElements(
       getNonDeletedElements(elements),
       appState,
@@ -1205,7 +1221,8 @@ export const actionChangeArrowhead = register<{
   position: "start" | "end";
   type: Arrowhead;
 }>({
-  ...actionChangeArrowheadCore,  PanelComponent: ({ elements, appState, updateData, app }) => {
+  ...actionChangeArrowheadCore,
+  PanelComponent: ({ elements, appState, updateData, app }) => {
     const isRTL = getLanguage().rtl;
     const startArrowheadOptions = useMemo(
       () => getArrowheadOptions(!isRTL),
@@ -1280,7 +1297,8 @@ export const actionChangeArrowProperties = register({
 });
 
 export const actionChangeArrowType = register<keyof typeof ARROW_TYPE>({
-  ...actionChangeArrowTypeCore,  PanelComponent: ({ elements, appState, updateData, app }) => {
+  ...actionChangeArrowTypeCore,
+  PanelComponent: ({ elements, appState, updateData, app }) => {
     return (
       <fieldset>
         <legend>{t("labels.arrowtypes")}</legend>

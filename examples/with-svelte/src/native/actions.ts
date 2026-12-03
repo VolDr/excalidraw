@@ -6,6 +6,7 @@ import {
   actionAlignVerticallyCenteredCore, actionAlignHorizontallyCenteredCore,
   distributeHorizontallyCore, distributeVerticallyCore,
   actionToggleElementLockCore, actionUnlockAllElementsCore,
+  actionChangeStrokeColorCore, actionChangeBackgroundColorCore, actionChangeFillStyleCore, actionChangeStrokeWidthCore, actionChangeSloppinessCore, actionChangeFreedrawModeCore, actionChangeStrokeStyleCore, actionChangeOpacityCore, actionChangeFontSizeCore, actionDecreaseFontSizeCore, actionIncreaseFontSizeCore, actionChangeFontFamilyCore, actionChangeTextAlignCore, actionChangeVerticalAlignCore, actionChangeRoundnessCore, actionChangeArrowheadCore, actionChangeArrowTypeCore,
 } from "@excalidraw/excalidraw/headless";
 import type { Action, ActionName, ActionResult, ActionSource, SceneActionHost } from "@excalidraw/excalidraw/headless";
 import type { AppState } from "@excalidraw/excalidraw/types";
@@ -13,7 +14,7 @@ import type { EditorInterface } from "@excalidraw/common";
 import type { SceneFile } from "./scene";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 
-type NativeAction = Action<any, SceneActionHost> & {
+type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
   perform: (...args: Parameters<Action<any, SceneActionHost>["perform"]>) => ActionResult;
 };
 
@@ -25,6 +26,7 @@ export const nativeActions = [
   actionAlignVerticallyCenteredCore, actionAlignHorizontallyCenteredCore,
   distributeHorizontallyCore, distributeVerticallyCore,
   actionToggleElementLockCore, actionUnlockAllElementsCore,
+  actionChangeStrokeColorCore, actionChangeBackgroundColorCore, actionChangeFillStyleCore, actionChangeStrokeWidthCore, actionChangeSloppinessCore, actionChangeFreedrawModeCore, actionChangeStrokeStyleCore, actionChangeOpacityCore, actionChangeFontSizeCore, actionDecreaseFontSizeCore, actionIncreaseFontSizeCore, actionChangeFontFamilyCore, actionChangeTextAlignCore, actionChangeVerticalAlignCore, actionChangeRoundnessCore, actionChangeArrowheadCore, actionChangeArrowTypeCore,
 ] satisfies readonly NativeAction[];
 
 type Options = {

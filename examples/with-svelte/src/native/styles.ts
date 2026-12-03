@@ -64,3 +64,16 @@ export function applyNativeStyle(
     if (!session) core.destroy();
   }
 }
+
+/** A complete, safe selection; never apply an action to only half a group. */
+export function nativeStyleTargets(scene: SceneFile, ids: readonly string[], editingGroupId: string | null = null): ExcalidrawElement[] {
+  if (ids.length === 1) {
+    const target = nativeStyleTarget(scene, ids[0], editingGroupId);
+    return target ? [target] : [];
+  }
+  if (!ids.length || editingGroupId || editableSelection(scene, ids).length !== ids.length) return [];
+  const roots = scene.elements.filter(el => ids.includes(el.id));
+  return roots.length === ids.length && roots.every(el => isNativeShape(el) && !el.isDeleted && !el.locked && el.type !== "frame" && !el.frameId &&
+    !el.boundElements?.length && (el.type !== "text" || !el.containerId) &&
+    (el.type !== "arrow" || (!el.startBinding && !el.endBinding))) ? roots : [];
+}
