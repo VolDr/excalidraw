@@ -24,7 +24,7 @@ import type {
   DataURL,
 } from "@excalidraw/excalidraw/types";
 
-import { FILE_CACHE_MAX_AGE_SEC } from "../app_constants";
+import { FILE_CACHE_MAX_AGE_SEC } from "./storageConstants";
 
 
 import type { SyncableExcalidrawElement } from "@excalidraw/excalidraw/headless";
