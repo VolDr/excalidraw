@@ -19,3 +19,5 @@ export { reconcileElements } from "./data/reconcile";
 export { bumpElementVersions } from "./data/restore";
 export { getDefaultAppState } from "./appState";
 export { t } from "./i18n";
+
+export { Fonts } from "./fonts";
