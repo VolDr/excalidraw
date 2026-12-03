@@ -178,7 +178,7 @@
     if (focus) viewport?.focus({ preventScroll: true });
   }
   function showContextMenu(x: number, y: number, at?: Point) {
-    if (gesture || textEditor || multiDraft || paletteOpen || exportOpen || embedDraft) return;
+    if (gesture || textEditor || multiDraft || paletteOpen || exportOpen || embedDraft || linkPicker) return;
     activeEmbed = null;
     if (at && !appState.viewModeEnabled && !appState.selectedLinearElement?.isEditing) {
       const hit = pickElement(durableScene.elements, at, 8 / zoom);
@@ -190,7 +190,7 @@
       "copyStyles", "pasteStyles", "group", "ungroup", "toggleWrap", "bindText", "unbindText",
       "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
       "flipHorizontal", "flipVertical", "sendBackward", "bringForward", "sendToBack", "bringToFront",
-      "toggleElementLock", "hyperlink", "addToLibrary", "zoomToFitSelection",
+      "toggleElementLock", "hyperlink", "linkToElement", "copyElementLink", "addToLibrary", "zoomToFitSelection",
     ] : [
       "undo", "redo", "selectAll", "zoomToFit", "resetZoom", "gridMode", "objectsSnapMode",
       "arrowBinding", "midpointSnapping", "viewMode", "zenMode", "stats", "searchMenu", "toggleTheme", "clearCanvas",
@@ -379,6 +379,7 @@
     const linear = coreController.getAppState().selectedLinearElement;
     if (linear && (ids.length !== 1 || ids[0] !== linear.elementId)) coreController.setAppState({ selectedLinearElement: null });
     if (linkTarget && (ids.length !== 1 || ids[0] !== linkTarget.id)) closeLinkEditor();
+    if (linkPicker && (ids.length !== 1 || ids[0] !== linkPicker.id)) closeLinkPicker(false);
     const crop = coreController.getAppState().croppingElementId;
     if (crop && (ids.length !== 1 || ids[0] !== crop)) finishCropMode();
     coreController.setSelection(ids, editingGroupId);
@@ -561,6 +562,8 @@
   let linkDraft = $state("");
   let linkTarget = $state<{ id: string; version: number; epoch: number } | null>(null);
   let linkInput: HTMLInputElement;
+  let linkPicker = $state<{ id: string; version: number; nonce: number; epoch: number; interaction: number } | null>(null);
+  let linkPickerDraft = $state("");
   let exportOpen = $state(false);
   let helpOpen = $state(false);
   let exportSelection = $state(true);
@@ -819,6 +822,47 @@
     }
   }
 
+  function closeLinkPicker(focus = true) {
+    linkPicker = null;
+    linkPickerDraft = "";
+    if (focus) viewport?.focus({ preventScroll: true });
+  }
+  function openLinkPicker() {
+    const state = coreController.getAppState();
+    const ids = Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]);
+    const source = ids.length === 1 ? durableScene.elements.find(el => el.id === ids[0]) : undefined;
+    if (!source || source.isDeleted || source.locked || source.type === "embeddable" || isBoundToContainer(source)) return;
+    closeLinkEditor();
+    linkPicker = { id: source.id, version: source.version, nonce: source.versionNonce, epoch: documentEpoch, interaction: interactionEpoch };
+    linkPickerDraft = "";
+    viewport?.focus({ preventScroll: true });
+  }
+  function finishLinkPicker(link: string) {
+    const pending = linkPicker;
+    if (!pending) return;
+    const state = coreController.getAppState();
+    const source = durableScene.elements.find(el => el.id === pending.id);
+    if (pending.epoch !== documentEpoch || pending.interaction !== interactionEpoch || !source || source.isDeleted || source.locked ||
+        source.version !== pending.version || source.versionNonce !== pending.nonce ||
+        Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]).join("") !== pending.id) { closeLinkPicker(); return; }
+    if (!isCurrentDocumentLink(link)) { actionError = t("elementLink.notFound"); return; }
+    const targetId = parseElementLinkFromURL(link);
+    if (!targetId || targetId === source.id || source.groupIds.includes(targetId) || !durableScene.elements.some(el => !el.isDeleted && (el.id === targetId || el.groupIds.includes(targetId)))) {
+      actionError = t("elementLink.notFound"); return;
+    }
+    closeLinkPicker();
+    actions.execute("hyperlink", { link });
+  }
+  function pickLinkTarget(at: Point) {
+    const hit = pickElement(durableScene.elements, at, 8 / zoom);
+    if (!hit) return;
+    const root = hit.type === "text" && hit.containerId ? durableScene.elements.find(el => el.id === hit.containerId && !el.isDeleted) : hit;
+    if (!root || root.id === linkPicker?.id) return;
+    const group = root.groupIds.at(-1);
+    const groupMembers = group ? durableScene.elements.filter(el => !el.isDeleted && !isBoundToContainer(el) && el.groupIds.includes(group)) : [];
+    const target = group && groupMembers.length > 1 ? { id: group, type: "group" as const } : { id: root.id, type: "element" as const };
+    finishLinkPicker(defaultGetElementLinkFromSelection(target.id, target.type));
+  }
   function closeLinkEditor() { linkTarget = null; coreController.setAppState({ showHyperlinkPopup: false }); }
   function saveLink() {
     const target = linkTarget;
@@ -1015,6 +1059,7 @@
       wrapDocumentEpoch = epoch;
       coreController.setAppState({ selectedLinearElement: null });
       closeLinkEditor();
+      closeLinkPicker(false);
       gesture = null;
       finishCropMode();
       if (activePointer !== undefined && viewport?.hasPointerCapture(activePointer)) viewport.releasePointerCapture(activePointer);
@@ -1047,7 +1092,7 @@
     getDocument: () => durableScene,
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
-    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag && !helpOpen && !multiTouch,
+    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag && !helpOpen && !linkPicker && !multiTouch,
     history: direction => direction === "undo" ? undo() : redo(),
     duplicateComplex: (document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]);
@@ -1068,6 +1113,7 @@
         case "searchMenu": void openSearch(); break;
         case "toggleShortcuts": helpOpen = true; break;
         case "copyElementLink": void copySelectionLink(); break;
+        case "linkToElement": openLinkPicker(); break;
         case "commandPalette": queueMicrotask(() => { if (editorAlive) void togglePalette(); }); break;
         case "copyAsPng": void copyRendered("png"); break;
         case "copyAsSvg": void copyRendered("svg"); break;
@@ -1096,7 +1142,8 @@
       if (name === "toggleTheme") return !!onThemeChange;
       if (name === "changeViewBackgroundColor") return !collaborative;
       if (name === "toggleShapeSwitch") return roots.length > 0 && roots.length === ids.length && roots.every(canConvertIndependentShape);
-      if (name === "hyperlink") return roots.length === 1 && (roots[0].type === "embeddable" ? canEditNativeEmbed(document, roots[0]) : !!nativeStyleTarget(document, roots[0].id, state.editingGroupId));
+      if (name === "hyperlink" || name === "linkToElement") return roots.length === 1 && ids.length === 1 && !roots[0].locked &&
+        (roots[0].type === "embeddable" ? name === "hyperlink" && canEditNativeEmbed(document, roots[0]) : isNativeShape(roots[0]));
       if (name === "loadScene") return !collaborative && !!onOpenDocument;
       if (name === "saveFileToDisk" || name === "saveToActiveFile") return !!onSaveDocument;
       if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
@@ -1698,7 +1745,7 @@
   function doubleClick(event: MouseEvent) {
     if (multiDraft) { event.preventDefault(); finishMultiDraft(); return; }
     if (performance.now() - multiFinishedAt < 400) return;
-    if (embedDraft) return;
+    if (embedDraft || linkPicker) return;
     if (appState.viewModeEnabled) {
       const hit = pickElement(scene.elements, getPoint(event), 8 / zoom);
       if (hit?.type === "embeddable") activateEmbed(hit);
@@ -2205,6 +2252,7 @@
 
   function pointerDown(event: PointerEvent) {
     if (statsDrag || helpOpen) return;
+    if (linkPicker) { if (event.button === 0) { event.preventDefault(); pickLinkTarget(getPoint(event)); } return; }
     if (event.pointerType === "pen" && !appState.penDetected) {
       coreController.setAppState({ penDetected: true, penMode: true, currentItemStrokeVariability: "variable" });
     }
@@ -2864,6 +2912,7 @@
   function handleKeys(event: KeyboardEvent) {
     if (statsDrag) { if (event.key === "Escape") { event.preventDefault(); cancelStatsDrag(); } return; }
     const target = event.target as HTMLElement;
+    if (linkPicker) { if (event.key === "Escape") { event.preventDefault(); closeLinkPicker(); } return; }
     if (paletteOpen || exportOpen || helpOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
@@ -3048,7 +3097,7 @@
 </script>
 
 <div class="native-shell">
-  <div class="native-toolbar native-main-toolbar" inert={!!gesture || !!statsDrag} aria-label={t("headings.shapes")}>
+  <div class="native-toolbar native-main-toolbar" inert={!!gesture || !!statsDrag || !!linkPicker} aria-label={t("headings.shapes")}>
     <div class="native-tool-strip" role="toolbar" aria-label={t("headings.shapes")}>
     <button aria-label={t("buttons.menu")} onclick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); showContextMenu(rect.left, rect.bottom); }}>{t("buttons.menu")}</button>
     {#if multiDraft}
@@ -3521,6 +3570,9 @@
     {#if selectedId && nativeComplexElbowMidpoints(scene, selectedId).length}
       <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
     {/if}
+    {#if selectedId && scene.elements.some(el => el.id === selectedId && !el.isDeleted && !el.locked && el.type !== "embeddable" && isNativeShape(el))}
+      <button onclick={() => actions.execute("linkToElement")}>{t("labels.linkToElement")}</button>
+    {/if}
     {#if linkSelection}
       <button onclick={() => actions.execute("copyElementLink")} disabled={!!gesture || !!multiDraft || !!textEditor}>{t("buttons.copyLink")}</button>
     {/if}
@@ -3629,6 +3681,14 @@
         {/each}
       </div>
     </aside>
+  {/if}
+  {#if linkPicker}
+    <form class="native-toolbar" aria-label={t("elementLink.title")} onsubmit={(event) => { event.preventDefault(); finishLinkPicker(linkPickerDraft.trim()); }}>
+      <strong>{t("elementLink.title")}</strong><span>{t("elementLink.desc")}</span>
+      <input bind:value={linkPickerDraft} placeholder="https://…" aria-label={t("labels.link.label")} onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLinkPicker(); } }} />
+      <button type="submit" disabled={!linkPickerDraft.trim()}>{t("buttons.save")}</button>
+      <button type="button" onclick={() => closeLinkPicker()}>{t("buttons.cancel")}</button>
+    </form>
   {/if}
   {#if appState.showHyperlinkPopup === "editor" && linkTarget}
     <form class="native-toolbar" onsubmit={(event) => { event.preventDefault(); saveLink(); }}>
