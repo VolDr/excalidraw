@@ -1,7 +1,7 @@
 import {
   AppWrap, actionToggleWrapCore, actionToggleArrowBindingCore, actionToggleMidpointSnappingCore, actionToggleLinearEditorCore, actionFinalizeCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
-  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, actionShortcutsMetadata, actionCopyElementLinkMetadata, t,
+  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, actionShortcutsMetadata, actionCopyElementLinkMetadata, actionLinkToElementMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
@@ -146,7 +146,7 @@ export function createNativeActionRuntime(options: Options) {
   for (const metadata of [
     actionCopyMetadata, actionCutMetadata, actionPasteMetadata,
     actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
-    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, actionShortcutsMetadata, actionCopyElementLinkMetadata,
+    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, actionShortcutsMetadata, actionCopyElementLinkMetadata, actionLinkToElementMetadata,
   ]) {
     manager.registerAction({
       ...metadata,
@@ -184,7 +184,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "toggleLinearEditor", "increaseFontSize", "decreaseFontSize",
-    "saveToActiveFile", "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints", "toggleShortcuts", "copyElementLink",
+    "saveToActiveFile", "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints", "toggleShortcuts", "copyElementLink", "linkToElement",
   ]);
   return {
     resetWrap() { wrap.reset(); },
