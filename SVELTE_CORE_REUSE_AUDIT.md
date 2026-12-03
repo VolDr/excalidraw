@@ -1,5 +1,29 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Final-migration continuation (implementation only)
+
+- Original `History` and `HistoryDelta` now live in the element package; React
+  re-exports these classes and collaborative Svelte sessions use them. Offline
+  snapshot history is unchanged. The historical inventory below describes
+  earlier migration stages, not completed parity.
+- Original action manager execution/key dispatch is separated from JSX panel
+  rendering; React retains its subclass. Select All uses one common element
+  eligibility function. A full native action host is not yet implemented.
+- Original locale loading and translations are separate from the React/Jotai
+  hook. Native startup loads the existing Russian locale before mounting; some
+  labels still require conversion.
+- Static/interactive layers are separated and original border/cursor painting
+  reused; render requests are frame-batched. Not all interactive affordances
+  or large-scene transaction copies are migrated.
+- Legacy workspace migration is intentionally non-destructive; old malformed
+  drawings or missing files are reported rather than silently discarded.
+- Room publishing is coalesced and stale async work guarded by socket identity.
+  Follow/idle presence and full two-client compatibility remain open.
+- No build, typecheck, unit/browser tests or CI were executed. Existing checks
+  have not been disabled. Production React and the lazy fallback remain until
+  parity and data preservation are verified.
+
+
 The migration must **reuse Excalidraw's domain logic**, not create a
 second geometry/binding engine. Svelte is the UI host. This file tracks
 actual imports and the remaining architectural debt; the current PR is
@@ -8,12 +32,12 @@ still an unverified draft.
 ## Native host integration milestone (current draft)
 
 - Core document session additionally owns reciprocal caption layout and image crop/reset operations. Svelte adapters call the persistent session.
-- The Svelte canvas now invokes the original `renderStaticScene` with core AppState, original image bitmap cache and the same scene rendering options; the native overlay remains separate.
+- The Svelte canvas invokes original `renderStaticScene` with core AppState and original image cache; the separate interactive canvas now reuses original selection-border and collaborator-cursor painting. Native gesture handles still remain.
 - A separate built `@excalidraw/excalidraw/headless` export supplies original renderer, viewport, file decoding/export, library merge, encryption, reconciliation and backend serialization helpers. The React editor is not mounted by this path; transitive dependency elimination still requires audit.
 - Clipboard uses original Excalidraw JSON MIME/payload for compatible graphs, accepts older native payloads, and handles plain text and raster files. Native library import/export uses original file parser, serializer and merge algorithm.
-- Svelte persists committed scene/library/theme atomically in its own IndexedDB workspace. Pointer previews are not saved or exported. PWA build configuration reuses the repository's existing plugin; pinch uses the original viewport zoom calculation.
+- Svelte persists committed scene/library/theme atomically in its own IndexedDB workspace. When absent, it attempts a read-only copy of original same-origin drawing, files, library and theme; invalid or missing data aborts migration and original storage is retained. Pointer previews are not saved or exported. PWA build configuration reuses the repository's existing plugin; pinch uses the original viewport zoom calculation.
 - Original socket event names, room keys, message formats, encryption/decryption, restore/reconciliation sequence and backend services are shared. Native room UI explicitly creates/joins rooms, broadcasts committed scenes, saves encrypted scenes and files via the same Firebase service, receives peer changes and cursors. A joined room starts separately from the private local workspace; newly created room strips deleted objects and unrelated file data.
-- Encrypted snapshot links reuse the existing backend, encryption, and file storage. Room commits preserve deletion tombstones and monotonic versions on undo. Remote element changes reset snapshot history instead of undoing peer changes; granular collaborative undo/redo and follow/idle parity remain open.
+- Encrypted snapshot links reuse the existing backend, encryption, and file storage. Room commits preserve deletion tombstones and monotonic versions on undo. Previously peer changes reset snapshot history. Native room sessions now use the original Store and History, synchronize the peer baseline without clearing local stacks, and cancel only transient gestures. Concurrent history semantics, reconnect and follow/idle parity still require acceptance.
 - No typecheck, build, tests, network room smoke or offline checks run per user direction. Production React entry point and fallback remain; this is implementation progress, not verified complete parity.
 
 ## Shared style and typography commands (previous continuation)

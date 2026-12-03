@@ -11,13 +11,13 @@ and production entry point are preserved until parity is established.
 
 | Area | Implemented | Remaining / not verified |
 | --- | --- | --- |
-| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop document commands | Specialized binding/linear/frame adapters and original React action integration |
-| Rendering | Original static renderer, core caches, frame clipping, text and raster rendering | Native interactive overlay, all embedded/SVG image and uncommon element editing, visual parity |
+| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility and extracted original action dispatcher | Specialized binding/linear/frame adapters; register and execute original actions in native host |
+| Rendering | Original static renderer and caches; separate interactive canvas, frame-batched rendering, shared selection-border and remote-cursor paint | Remaining native handle/gesture paint, original interactive renderer, snapping, all embedded/SVG and uncommon element editing, visual parity |
 | Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch | Full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing |
 | Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
-| History | Existing ElementsDelta replay, snapshot fallback, monotonic room revisions and tombstones | Original granular collaboration-aware history; peer scene edits currently reset local history |
-| App | IndexedDB workspace, native library panel, offline shell/PWA configuration | Production local-data migration, install/file handler/share-target parity, localization/accessibility, production deployment |
-| Collaboration | Original encrypted socket wire protocol, room scene reconciliation, Firebase persistence, file manager, room URLs, participant cursors, snapshot backend | Remote history rebase, follow/idle/viewport presence, reconnect and large-file verification, two-client parity |
+| History | Existing offline ElementsDelta replay/snapshot fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
+| App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader and some shared labels; native library panel and PWA configuration | Older/invalid storage recovery, language selection and all labels, install/file handler/share-target parity, accessibility, production deployment |
+| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Follow/idle/viewport presence, reconnect and conflict verification, two-client parity |
 | React removal | Headless package entry and original renderer/data operations without mounting React editor | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
 
 ## Architecture
@@ -27,7 +27,10 @@ and production entry point are preserved until parity is established.
 - `packages/excalidraw/data/collaboration.ts`: shared original room formats, encryption wrappers and reconciliation.
 - `excalidraw-app/data/firebase.ts`, `FileManager.ts`, `storageConstants.ts` and `data/index.ts`: shared original encrypted backend services; the React application continues using them.
 - `examples/with-svelte/src/native/room.ts`: Svelte room lifecycle adapter, private workspace isolation, commit-only publishing and version/tombstone handling.
-- `examples/with-svelte/src/native/workspaceStorage.ts`: isolated IndexedDB workspace with revision protection.
+- `examples/with-svelte/src/native/workspaceStorage.ts`: isolated IndexedDB workspace with revision protection and read-only legacy data migration. Existing React storage is never cleared. Missing images, malformed data or concurrent changes abort migration; an existing native workspace is never overwritten.
+- `packages/element/src/History.ts`: original History/HistoryDelta shared by React and native collaborative sessions; offline CoreEditorHistory remains separate.
+- `packages/excalidraw/i18nCore.ts`: shared locale loader and translation function without Jotai, React hook remains in i18n.ts.
+- `packages/excalidraw/actions/managerCore.ts`: original action execution and key dispatch without JSX; React extends it for panel rendering. The native host still requires a complete action host contract.
 - `examples/with-svelte/src/ExcalidrawEditor.svelte`: lazy React compatibility fallback.
 
 See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed reuse inventory.
@@ -45,6 +48,25 @@ yarn preview:svelte
 The Svelte Vite config reads the existing root backend environment variables.
 No new backend or encryption algorithm is required. Existing production
 `yarn start` and `yarn build` still target React.
+
+## Continuation from 59383ae (not acceptance)
+
+The native room history now records local durable increments with the original
+Store and History; receiving peer updates advances the baseline and cancels
+stale previews without clearing the undo/redo stacks. Room files and metadata
+are retained when applying a local history delta. Publication is coalesced and
+async room work checks the connection generation.
+
+The static canvas is independent of cursor-only updates and pointer rendering is
+scheduled once per animation frame. Original selection borders and collaborator
+cursors are shared; remaining overlay handles, text editing, drag/resize/arrow
+gestures and selection behavior still need the complete original pipeline.
+Controller transactions still clone scene data, so large-scene performance is
+not established.
+
+No compatibility fallback or production React entry point has been removed.
+The current work does not establish feature parity or a React-free bundle.
+The new collaborative-history regression fixture is added but not executed.
 
 ## Acceptance requirements
 

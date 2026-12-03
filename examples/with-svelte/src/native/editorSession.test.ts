@@ -223,3 +223,30 @@ describe("framework-independent editor session commands", () => {
   });
 
 });
+
+
+describe("shared collaboration-aware history", () => {
+  it("undoes and redoes local movement without rolling back another participant's edits", () => {
+    const empty = blankScene();
+    const first = createShape("rectangle", { x: 10, y: 20 }, { x: 80, y: 90 });
+    const second = createShape("ellipse", { x: 130, y: 40 }, { x: 220, y: 130 });
+    const original = indexInsertedNativeElements(empty, { ...empty, elements: [first, second] });
+    const session = new CoreEditorSession(original, {}, { collaborative: true });
+    try {
+      const local = session.commit(original, session.previewDragDocument(original, [first.id], 12, 0));
+      const remote = session.previewDragDocument(local, [second.id], 0, 25);
+      session.replaceDocument(remote);
+      session.synchronizeCollaborativeDocument(remote);
+      expect(session.canUndo).toBe(true);
+      const undone = session.undo();
+      expect(undone.elements.find((el) => el.id === first.id)?.x).toBe(first.x);
+      expect(undone.elements.find((el) => el.id === second.id)?.y).toBe(second.y + 25);
+      expect(session.canRedo).toBe(true);
+      const redone = session.redo();
+      expect(redone.elements.find((el) => el.id === first.id)?.x).toBe(first.x + 12);
+      expect(redone.elements.find((el) => el.id === second.id)?.y).toBe(second.y + 25);
+    } finally {
+      session.destroy();
+    }
+  });
+});
