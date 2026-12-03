@@ -6,15 +6,15 @@ export { renderStaticScene, cancelStaticSceneThrottle } from "./renderer/staticS
 export { zoomToFitBounds, DEFAULT_OVERSCROLL, getViewportForZoomWithScrollConstraints } from "./viewport";
 export { exportScene } from "./scene/export";
 export { parseFileContents, loadLibraryFromBlob } from "./data/blob";
-export { serializeLibraryAsJSON } from "./data/json";
+export { serializeAsJSON, serializeLibraryAsJSON } from "./data/json";
 export { restoreElements, restoreLibraryItems } from "./data/restore";
 export { mergeLibraryItems } from "./data/libraryMerge";
 
-export { WS_EVENTS, WS_SUBTYPES, getSyncableElements, isSyncableElement, getCollaborationLink, getCollaborationLinkData, generateCollaborationLinkData, encodeCollaborationMessage, decodeCollaborationMessage, reconcileCollaborationScene } from "./data/collaboration";
-export type { SocketUpdateData, SocketUpdateDataIncoming, SocketUpdateDataSource, SyncableExcalidrawElement } from "./data/collaboration";
+export { WS_EVENTS, WS_SUBTYPES, getSyncableElements, isSyncableElement, isCollaborationLink, getCollaborationLink, getCollaborationLinkData, generateCollaborationLinkData, encodeCollaborationMessage, decodeCollaborationMessage, reconcileCollaborationScene } from "./data/collaboration";
+export type { SocketUpdateData, SocketUpdateDataIncoming, SocketUpdateDataSource, SyncableExcalidrawElement, EncryptedData } from "./data/collaboration";
 
 export { compressData, decompressData } from "./data/encode";
-export { encryptData, decryptData } from "./data/encryption";
+export { encryptData, decryptData, generateEncryptionKey, IV_LENGTH_BYTES } from "./data/encryption";
 export { reconcileElements } from "./data/reconcile";
 export { bumpElementVersions } from "./data/restore";
 export { getDefaultAppState } from "./appState";
