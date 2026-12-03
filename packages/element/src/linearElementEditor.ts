@@ -1514,8 +1514,10 @@ export class LinearElementEditor {
     const { points } = element;
     // The final point of a polygon is the closing copy of its first point.
     // Duplicate the underlying vertex only once, preserving closure.
+    const closedPolygon = isLineElement(element) && element.polygon && points.length >= 4 &&
+      points[0][0] === points[points.length - 1][0] && points[0][1] === points[points.length - 1][1];
     const selected = new Set(selectedPointsIndices.map(index =>
-      isLineElement(element) && element.polygon && index === points.length - 1 ? 0 : index,
+      closedPolygon && index === points.length - 1 ? 0 : index,
     ));
 
     const nextSelectedIndices: number[] = [];
@@ -1585,8 +1587,10 @@ export class LinearElementEditor {
 
     const isPolygon = isLineElement(element) && element.polygon;
     const last = element.points.length - 1;
-    const deleted = new Set(pointIndices.map(index => isPolygon && index === last ? 0 : index));
-    const polygonVertices = isPolygon && !isUncommittedPoint
+    const closedPolygon = isPolygon && element.points.length >= 4 &&
+      element.points[0][0] === element.points[last][0] && element.points[0][1] === element.points[last][1];
+    const deleted = new Set(pointIndices.map(index => closedPolygon && index === last ? 0 : index));
+    const polygonVertices = closedPolygon && !isUncommittedPoint
       ? element.points.slice(0, -1).filter((_, index) => !deleted.has(index)) : null;
     const preservePolygon = !!polygonVertices && polygonVertices.length >= 3;
     const nextPoints = preservePolygon
