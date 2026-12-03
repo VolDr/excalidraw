@@ -72,6 +72,9 @@
   import {
     appendNativeArrow,
     isNativeLinkedArrow,
+    isNativeMultiLinkedArrow,
+    nativeMultiLinkedPoints,
+    moveNativeMultiLinkedPoint,
     isNativeOrbitLinkedArrow,
     nativeLinkedEndpoints,
     nativeOrbitEndpoints,
@@ -369,6 +372,15 @@
     preview = null;
   }
 
+  function pickMultiLinkedInteriorPoint(document: SceneFile, element: ExcalidrawElement, at: Point, tolerance: number): number | null {
+    const points = nativeMultiLinkedPoints(document, element);
+    if (!points) return null;
+    for (let i = points.length - 2; i > 0; i--) {
+      if (Math.hypot(points[i].x - at.x, points[i].y - at.y) <= tolerance) return i;
+    }
+    return null;
+  }
+
   function finishMultiDraft(returnToSelection = true) {
     const draft = multiDraft;
     if (!draft) return;
@@ -378,8 +390,8 @@
     if (draft.original === durableScene) {
       const element = finalizeLinearDraft(draft.template, draft.points, appState.zoom.value);
       if (element) {
-        const next = element.type === "arrow" && element.points.length === 2
-          ? appendNativeArrow(draft.original, element, draft.points[0], draft.points[1], draft.binding, bindingSnapping())
+        const next = element.type === "arrow"
+          ? appendNativeArrow(draft.original, element, draft.points[0], draft.points[draft.points.length - 1], draft.binding, bindingSnapping())
           : { ...draft.original, elements: [...draft.original.elements, element] };
         if (next !== draft.original) {
           commit(draft.original, next);
@@ -915,7 +927,7 @@
       }
       if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && nativeStyleTargets(document, ids).length === ids.length;
       if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
-        roots.every(el => !el.locked && (el.type === "frame" || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+        roots.every(el => !el.locked && (el.type === "frame" || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
@@ -1780,11 +1792,11 @@
         const elbow = elbowEndpointLocations(element);
         const complexElbow = nativeComplexElbowEndpoints(scene, element.id);
         const connected = linked ?? orbit ?? complexElbow;
-        const points = connected
+        const points = nativeMultiLinkedPoints(scene, element) ?? (connected
           ? [connected.start, connected.end]
           : elbow
             ? [elbow.start, elbow.end]
-            : linearPointLocations(element);
+            : linearPointLocations(element));
         if (points) {
           ctx.save();
           ctx.fillStyle = theme === "dark" ? "#282637" : "#fff";
@@ -2146,7 +2158,7 @@
            pickElbowEndpoint(selected, start, 9 / zoom) ??
            pickNativeComplexElbowEndpoint(scene, selected.id, start, 9 / zoom)) : null;
       pointIndex = !event.shiftKey && selected && !endpoint
-        ? pickLinearPoint(selected, start, 9 / zoom) : null;
+        ? (pickLinearPoint(selected, start, 9 / zoom) ?? pickMultiLinkedInteriorPoint(scene, selected, start, 9 / zoom)) : null;
       const elbowSegment = !event.shiftKey && selected && !endpoint
         ? pickNativeComplexElbowSegment(scene, selected.id, start, 9 / zoom)
         : null;
@@ -2387,7 +2399,7 @@
         const next = g.pointIndices
           ? translateLinearPoints(g.original, g.id, g.pointIndices, { x: dx, y: dy })
           : g.endpoint && element &&
-          isNativeLinkedArrow(g.original, element)
+          (isNativeLinkedArrow(g.original, element) || isNativeMultiLinkedArrow(g.original, element))
           ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
             ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
@@ -2396,7 +2408,9 @@
           : g.endpoint && element && nativeComplexElbowEndpoints(g.original, element.id)
             ? reconnectNativeComplexElbowEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
             : g.pointIndex !== null
-              ? updateLinearPoint(g.original, g.id, g.pointIndex, point)
+              ? element && isNativeMultiLinkedArrow(g.original, element)
+                ? moveNativeMultiLinkedPoint(g.original, g.id, g.pointIndex, point)
+                : updateLinearPoint(g.original, g.id, g.pointIndex, point)
               : g.original;
         applyGesturePreview(g, next);
       }
