@@ -1,4 +1,4 @@
-import { KEYS } from "@excalidraw/common";
+import { KEYS, updateActiveTool } from "@excalidraw/common";
 import type { AppState } from "../types";
 
 /** Framework-neutral tool metadata shared by the toolbar and both hosts. */
@@ -108,3 +108,22 @@ export const findToolByKey = (
   }
   return null;
 };
+
+/** Original toggle-tool transition, shared by React and native hosts. */
+export function resolveToolActivation(
+  state: Pick<AppState, "activeTool" | "preferredSelectionTool">,
+  tool: Parameters<typeof updateActiveTool>[1],
+  toggle = false,
+): AppState["activeTool"] {
+  const isToggle = tool.type in TOOL_CONFIG && TOOL_CONFIG[tool.type as ToolbarToolType].toggle === true;
+  if (isToggle && toggle && state.activeTool.type === tool.type) {
+    return updateActiveTool(state, {
+      ...(state.activeTool.lastActiveTool || { type: state.preferredSelectionTool.type }),
+      lastActiveTool: null,
+    });
+  }
+  if (isToggle && state.activeTool.type !== tool.type) {
+    return updateActiveTool(state, { ...tool, lastActiveTool: state.activeTool });
+  }
+  return updateActiveTool(state, tool);
+}
