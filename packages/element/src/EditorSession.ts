@@ -393,15 +393,15 @@ export class CoreEditorSession<
       !selectedIds.length ||
       ![dx, dy].every(Number.isFinite) ||
       (!dx && !dy) ||
-      new Set(selectedIds).size !== selectedIds.length ||
-      selectedIds.some((id) => !original.elements.some((element) =>
-        element.id === id && !element.isDeleted && !element.locked
-      ))
+      new Set(selectedIds).size !== selectedIds.length
     ) return original;
 
+    const ids = new Set(selectedIds);
+    const eligible = new Set(original.elements.filter(el => ids.has(el.id) && !el.isDeleted && !el.locked).map(el => el.id));
+    if (eligible.size !== ids.size) return original;
     try {
       const tx = this.controller.previewDragSelection(
-        original.elements, new Set(selectedIds), dx, dy, gridSize,
+        original.elements, ids, dx, dy, gridSize,
       );
       const next = applyCoreDocumentTransaction(original, tx);
       return next !== original &&
@@ -421,9 +421,10 @@ export class CoreEditorSession<
   previewTransformDocument(
     original: TDoc,
     selectedIds: readonly string[],
-    handle: "nw" | "ne" | "sw" | "se" | "rotate",
+    handle: TransformHandleDirection | "rotate",
     pointer: { x: number; y: number },
     shouldMaintainAspectRatio = selectedIds.length > 1,
+    options: { shouldRotateWithDiscreteAngle?: boolean; shouldResizeFromCenter?: boolean } = {},
   ): TDoc {
     this.assertOpen();
     if (
@@ -431,8 +432,9 @@ export class CoreEditorSession<
       new Set(selectedIds).size !== selectedIds.length ||
       ![pointer.x, pointer.y].every(Number.isFinite)
     ) return original;
+    const ids = new Set(selectedIds);
     const selected = original.elements.filter((element) =>
-      selectedIds.includes(element.id) &&
+      ids.has(element.id) &&
       !element.isDeleted && !element.locked
     );
     if (selected.length !== selectedIds.length) return original;
@@ -449,11 +451,12 @@ export class CoreEditorSession<
         right <= left || bottom <= top
       ) return original;
       const tx = this.controller.previewTransformSelection(
-        original.elements, new Set(selectedIds),
+        original.elements, ids,
         handle === "rotate" ? "rotation" : handle,
         pointer,
         { x: (left + right) / 2, y: (top + bottom) / 2 },
         shouldMaintainAspectRatio,
+        options,
       );
       const next = applyCoreDocumentTransaction(original, tx);
       return next !== original &&
