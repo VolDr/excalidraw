@@ -113,7 +113,7 @@ export const reconnectNativeComplexElbowEndpoint = (
   if (!arrow || !finite(at)) return scene;
   const target = bindingEnabled ? findTarget(scene, at) : null;
   const opposite = arrow[end === "start" ? "endBinding" : "startBinding"];
-  if (target?.id === opposite?.elementId) return scene;
+  if (target && target.id === opposite?.elementId) return scene;
 
   const originalBinding = arrow[end === "start" ? "startBinding" : "endBinding"];
   const allowed = new Set([
