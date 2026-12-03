@@ -1,4 +1,4 @@
-import { KEYS } from "@excalidraw/common";
+import { KEYS, CODES } from "@excalidraw/common";
 import type { Action } from "./types";
 import type { SceneActionHost } from "./sceneActionHost";
 type HostMetadata = Pick<Action<any, SceneActionHost>, "name" | "label" | "trackEvent" | "viewMode" | "keyTest">;
@@ -47,4 +47,40 @@ export const actionAddToLibraryMetadata = {
   name: "addToLibrary",
   trackEvent: { category: "element" },
   label: "labels.addToLibrary",
+} satisfies HostMetadata;
+
+export const actionCopyAsPngMetadata = {
+  name: "copyAsPng",
+  label: "labels.copyAsPng",
+  trackEvent: { category: "element" },
+  keyTest: (event) => event.code === CODES.C && event.altKey && event.shiftKey,
+} satisfies HostMetadata;
+
+export const actionCopyAsSvgMetadata = {
+  name: "copyAsSvg",
+  label: "labels.copyAsSvg",
+  trackEvent: { category: "element" },
+} satisfies HostMetadata;
+
+export const copyTextMetadata = {
+  name: "copyText",
+  label: "labels.copyText",
+  trackEvent: { category: "element" },
+} satisfies HostMetadata;
+
+export const isCommandPaletteToggleShortcut = (event: Pick<KeyboardEvent, "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "key">) => {
+  return (
+    !event.altKey &&
+    event[KEYS.CTRL_OR_CMD] &&
+    ((event.shiftKey && event.key.toLowerCase() === KEYS.P) ||
+      event.key === KEYS.SLASH)
+  );
+};
+
+export const commandPaletteMetadata = {
+  name: "commandPalette",
+  label: "labels.commandPalette",
+  viewMode: true,
+  trackEvent: false,
+  keyTest: isCommandPaletteToggleShortcut,
 } satisfies HostMetadata;

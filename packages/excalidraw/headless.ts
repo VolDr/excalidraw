@@ -68,3 +68,6 @@ export * from "./actions/hostActionMetadata";
 
 export { getReferenceSnapPoints, getVisibleGaps, getSnapLinesAtPointer, isSnappingEnabled, snapDraggedElements, snapResizingElements, snapNewElement } from "./snapping";
 export type { SnapHost, SnapLine } from "./snapping";
+
+export { prepareElementsForExport, exportCanvas } from "./data/index";
+export { copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText } from "./clipboard";

@@ -1,7 +1,7 @@
 import { isTextElement } from "@excalidraw/element";
 import { getTextFromElements } from "@excalidraw/element";
 
-import { CODES, isFirefox } from "@excalidraw/common";
+import { isFirefox } from "@excalidraw/common";
 
 import { CaptureUpdateAction } from "@excalidraw/element";
 
@@ -19,7 +19,7 @@ import { t } from "../i18n";
 
 import { actionDeleteSelected } from "./actionDeleteSelected";
 import { register } from "./register";
-import { actionCopyMetadata, actionCutMetadata, actionPasteMetadata } from "./hostActionMetadata";
+import { actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata } from "./hostActionMetadata";
 
 export const actionCopy = register<ClipboardEvent | null>({
   ...actionCopyMetadata,
@@ -123,10 +123,8 @@ export const actionCut = register<ClipboardEvent | null>({
 });
 
 export const actionCopyAsSvg = register({
-  name: "copyAsSvg",
-  label: "labels.copyAsSvg",
+  ...actionCopyAsSvgMetadata,
   icon: svgIcon,
-  trackEvent: { category: "element" },
   perform: async (elements, appState, _data, app) => {
     if (!app.canvas) {
       return {
@@ -191,10 +189,8 @@ export const actionCopyAsSvg = register({
 });
 
 export const actionCopyAsPng = register({
-  name: "copyAsPng",
-  label: "labels.copyAsPng",
+  ...actionCopyAsPngMetadata,
   icon: pngIcon,
-  trackEvent: { category: "element" },
   perform: async (elements, appState, _data, app) => {
     if (!app.canvas) {
       return {
@@ -248,14 +244,11 @@ export const actionCopyAsPng = register({
   predicate: (elements) => {
     return probablySupportsClipboardBlob && elements.length > 0;
   },
-  keyTest: (event) => event.code === CODES.C && event.altKey && event.shiftKey,
   keywords: ["png", "clipboard", "copy"],
 });
 
 export const copyText = register({
-  name: "copyText",
-  label: "labels.copyText",
-  trackEvent: { category: "element" },
+  ...copyTextMetadata,
   perform: (elements, appState, _, app) => {
     const selectedElements = app.scene.getSelectedElements({
       selectedElementIds: appState.selectedElementIds,

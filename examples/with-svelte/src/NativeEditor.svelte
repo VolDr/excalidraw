@@ -5,9 +5,9 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { advanceDuplicatedListMarkers, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
-  import { DocumentActionTransaction, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
-  import type { AppState, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
+  import { getTextFromElements, getSelectedElements, advanceDuplicatedListMarkers, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
+  import { prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, DocumentActionTransaction, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
@@ -316,6 +316,56 @@
   let redoAvailable = $state(false);
   let imageError = $state("");
   let actionError = $state("");
+  let paletteOpen = $state(false);
+  let paletteQuery = $state("");
+  let paletteIndex = $state(0);
+  let paletteInput: HTMLInputElement;
+  let paletteCommands = $state<{ name: ActionName; label: string; keywords: string[] }[]>([]);
+  let paletteResults = $derived(paletteCommands.filter(command =>
+    [command.label, command.name, ...command.keywords].join(" ").toLocaleLowerCase().includes(paletteQuery.trim().toLocaleLowerCase())));
+  async function togglePalette() {
+    if (paletteOpen) { closePalette(); return; }
+    // Snapshot once, revalidate eligibility on dispatch. No scene clones per keystroke.
+    paletteCommands = actions.listCommands();
+    paletteQuery = "";
+    paletteIndex = 0;
+    paletteOpen = true;
+    await tick();
+    paletteInput?.focus();
+  }
+  function closePalette() { paletteOpen = false; viewport?.focus({ preventScroll: true }); }
+  function runPalette(name: ActionName) { closePalette(); actions.execute(name, undefined, "commandPalette"); }
+  function paletteKeys(event: KeyboardEvent) {
+    if (event.key === "Escape") { event.preventDefault(); closePalette(); }
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      paletteIndex = Math.max(0, Math.min(paletteResults.length - 1, paletteIndex + (event.key === "ArrowDown" ? 1 : -1)));
+      document.getElementById("native-command-" + paletteIndex)?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (paletteResults[paletteIndex]) runPalette(paletteResults[paletteIndex].name);
+    } else return;
+    event.stopPropagation();
+  }
+  let clipboardBusy = false;
+  async function copyRendered(format: "png" | "svg" | "text") {
+    if (clipboardBusy) return;
+    clipboardBusy = true;
+    const source = durableScene;
+    const state = coreController.getAppState();
+    const epoch = documentEpoch;
+    try {
+      if (format === "text") {
+        await copyTextToSystemClipboard(getTextFromElements(getSelectedElements(source.elements, state, { includeBoundTextElement: true })));
+      } else {
+        const { exportingFrame, exportedElements } = prepareElementsForExport(source.elements, state, true);
+        await exportCanvas(format === "png" ? "clipboard" : "clipboard-svg", exportedElements, state, source.files as unknown as BinaryFiles, { exportingFrame });
+      }
+      if (editorAlive && epoch === documentEpoch) actionError = "";
+    } catch (error) {
+      if (editorAlive && epoch === documentEpoch) actionError = error instanceof Error ? error.message : String(error);
+    } finally { clipboardBusy = false; }
+  }
   let unsupported = $derived(unsupportedCount(durableScene));
   let recoverableLinks = $derived(missingNativeImportedBindings(durableScene).length + missingNativeImportedOrbitBindings(durableScene).length);
   let textEditor = $state<{
@@ -449,6 +499,7 @@
       pasteNumber = 0;
       const activePointer = gesture?.pointerId;
       clearSnapping();
+      paletteOpen = false;
       gesture = null;
       finishCropMode();
       if (activePointer !== undefined && viewport?.hasPointerCapture(activePointer)) viewport.releasePointerCapture(activePointer);
@@ -490,6 +541,10 @@
         case "saveFileToDisk": onSaveDocument?.(); break;
         case "loadScene": onOpenDocument?.(); break;
         case "addToLibrary": saveSelectionToLibrary(); break;
+        case "commandPalette": queueMicrotask(() => { if (editorAlive) void togglePalette(); }); break;
+        case "copyAsPng": void copyRendered("png"); break;
+        case "copyAsSvg": void copyRendered("svg"); break;
+        case "copyText": void copyRendered("text"); break;
       }
     },
     afterDuplicate: ids => advanceDuplicateMarkers(ids),
@@ -501,6 +556,9 @@
       if (name === "saveFileToDisk") return !!onSaveDocument;
       if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
       if (name === "paste") return true;
+      if (name === "copyAsPng") return probablySupportsClipboardBlob && document.elements.some(el => !el.isDeleted);
+      if (name === "copyAsSvg") return probablySupportsClipboardWriteText && document.elements.some(el => !el.isDeleted);
+      if (name === "copyText") return probablySupportsClipboardWriteText && roots.some(el => el.type === "text" || el.boundElements?.some(ref => ref.type === "text"));
       if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked &&
         (name !== "removeAllElementsFromFrame" || !document.elements.some(el => !el.isDeleted && el.frameId === roots[0].id && el.locked));
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
@@ -2100,7 +2158,7 @@
 
   function handleKeys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
-    if (target.closest("input,textarea,[contenteditable=true]")) {
+    if (paletteOpen || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
     if (gesture) {
@@ -2277,6 +2335,7 @@
       >{lassoMode === "contain" ? "Лассо: внутри" : "Лассо: пересечение"}</button>
     {/if}
     <span class="separator"></span>
+    <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">Команды</button>
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
     <button aria-pressed={appState.objectsSnapModeEnabled} onclick={() => actions.execute("objectsSnapMode")}>{t("buttons.objectsSnapMode")}</button>
     <button aria-pressed={appState.viewModeEnabled} onclick={() => actions.execute("viewMode")}>{t("labels.viewMode")}</button>
@@ -2644,6 +2703,22 @@
     {/if}
   </div>
 
+  {#if paletteOpen}
+    <div class="palette-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) closePalette(); }}>
+      <section role="dialog" aria-modal="true" aria-label="Палитра команд" class="native-palette" onkeydown={paletteKeys}>
+        <input bind:this={paletteInput} bind:value={paletteQuery} oninput={() => paletteIndex = 0} placeholder="Найти команду…" aria-label="Поиск команды" />
+        <div class="palette-results" role="listbox" aria-label="Команды">
+          {#each paletteResults as command, index (command.name)}
+            <button id={"native-command-" + index} role="option" aria-selected={paletteIndex === index} class:active={paletteIndex === index} onclick={() => runPalette(command.name)}>{command.label}</button>
+          {:else}
+            <p>Нет доступных команд.</p>
+          {/each}
+        </div>
+        <button onclick={closePalette}>Закрыть</button>
+      </section>
+    </div>
+  {/if}
+
   {#if imageError}
     <div class="warning" role="alert">{imageError}</div>
   {/if}
@@ -2716,6 +2791,13 @@
 </div>
 
 <style>
+  .palette-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: #0005; }
+  .native-palette { display: grid; gap: 8px; width: min(520px, 100%); background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 12px; box-shadow: 0 12px 40px #0004; padding: 12px; }
+  .native-palette input { padding: 10px; font: inherit; }
+  .palette-results { display: grid; gap: 2px; max-height: min(50vh, 400px); overflow: auto; }
+  .palette-results button { text-align: left; padding: 9px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+  .palette-results button.active { background: #6965db22; }
+
   .native-shell { height: 100%; display: flex; flex-direction: column; min-height: 0; }
   .native-toolbar {
     z-index: 1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;

@@ -1,6 +1,7 @@
 import {
   ActionManagerCore, DocumentActionTransaction, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
+  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
@@ -112,6 +113,7 @@ export function createNativeActionRuntime(options: Options) {
   for (const metadata of [
     actionCopyMetadata, actionCutMetadata, actionPasteMetadata,
     actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
+    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata,
   ]) {
     manager.registerAction({
       ...metadata,
@@ -138,7 +140,30 @@ export function createNativeActionRuntime(options: Options) {
     }
   }
 
+  // Only no-argument commands are exposed in a palette. Parameterized
+  // property actions stay in their typed controls.
+  const paletteCommands = new Set<ActionName>([
+    "selectAll", "deselect", "group", "ungroup", "sendBackward", "bringForward", "sendToBack", "bringToFront",
+    "alignTop", "alignBottom", "alignLeft", "alignRight", "alignVerticallyCentered", "alignHorizontallyCentered",
+    "distributeHorizontally", "distributeVertically", "toggleElementLock", "unlockAllElements", "gridMode", "objectsSnapMode",
+    "copyStyles", "pasteStyles", "copyAsPng", "copyAsSvg", "copyText", "duplicateSelection", "deleteSelectedElements",
+    "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
+    "viewMode", "zenMode", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
+    "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
+    "saveFileToDisk", "loadScene", "addToLibrary",
+  ]);
   return {
+    listCommands() {
+      return dispatch(() => Object.values(manager.actions).flatMap(action => {
+        if (!paletteCommands.has(action.name) || !canExecute(action)) return [];
+        const { tx } = current();
+        const key = typeof action.label === "function" ? action.label(tx.scene.getElementsIncludingDeleted(), tx.state, host) : action.label;
+        if (!key) return [];
+        let label: string;
+        try { label = t(key as Parameters<typeof t>[0], null, key) || key; } catch { label = key; }
+        return [{ name: action.name, label, keywords: action.keywords ?? [] }];
+      }), [] as { name: ActionName; label: string; keywords: string[] }[]);
+    },
     execute(name: ActionName, value?: unknown, source: ActionSource = "ui") {
       return dispatch(() => {
         const action = manager.actions[name];
