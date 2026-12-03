@@ -3,6 +3,7 @@ import {
   hitElementItself,
   isUsingAdaptiveRadius,
   newEmbeddableElement,
+  newStickyNoteElement,
   measureText,
   newArrowElement,
   newElement,
@@ -56,6 +57,7 @@ export type NativeTool =
   | "eraser"
   | "frame"
   | "embeddable"
+  | "stickynote"
   | "hand";
 
 export type NativeShape = Exclude<
@@ -76,6 +78,7 @@ const SUPPORTED_TYPES = new Set<string>([
   "image",
   "frame",
   "embeddable",
+  "stickynote",
 ]);
 
 export const blankScene = (): SceneFile => ({
@@ -186,8 +189,8 @@ export const unsupportedCount = (scene: SceneFile): number =>
  */
 function creationStyle(type: ExcalidrawElement["type"], state?: AppState) {
   return state ? {
-    strokeColor: state.currentItemStrokeColor,
-    backgroundColor: state.currentItemBackgroundColor,
+    strokeColor: type === "stickynote" ? state.currentItemStickynoteStrokeColor : state.currentItemStrokeColor,
+    backgroundColor: type === "stickynote" ? state.currentItemStickynoteBackgroundColor : state.currentItemBackgroundColor,
     fillStyle: state.currentItemFillStyle,
     strokeWidth: getStrokeWidthByKey(type, state.currentItemStrokeWidthKey),
     strokeStyle: state.currentItemStrokeStyle,
@@ -248,6 +251,7 @@ export function createShape(
     ? { type: isUsingAdaptiveRadius(tool) ? ROUNDNESS.ADAPTIVE_RADIUS : ROUNDNESS.PROPORTIONAL_RADIUS }
     : null;
   if (tool === "embeddable") return newEmbeddableElement({ ...style, type: tool, roundness });
+  if (tool === "stickynote") return newStickyNoteElement({ ...style, type: tool, roundness });
   return newElement({ ...style, type: tool, roundness });
 }
 
