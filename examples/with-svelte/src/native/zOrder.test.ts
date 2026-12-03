@@ -48,6 +48,9 @@ describe("native layer controls reuse Excalidraw zindex", () => {
       shouldThrow: true,
       ignoreLogs: true,
     });
+    // The displaced neighbor is not a moved element: preserve its revision,
+    // fractional index, and object identity instead of inventing an edit.
+    expect(moved.elements[0]).toBe(source.elements[1]);
     expect(moved.elements[2]).toBe(source.elements[2]);
     expect(moved.elements[1].x).toBe(source.elements[0].x);
     expect(moved.elements[1].version).toBeGreaterThan(source.elements[0].version);
