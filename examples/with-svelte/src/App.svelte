@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import NativeEditor from "./NativeEditor.svelte";
+  import { WorkspaceStorage } from "./native/workspaceStorage";
   import { isNonDeletedElement } from "@excalidraw/element";
 
   import type { ExportSceneData } from "@excalidraw/excalidraw";
-  import type { BinaryFiles } from "@excalidraw/excalidraw/types";
+  import type { BinaryFiles, LibraryItems } from "@excalidraw/excalidraw/types";
   import {
     blankScene,
     parseScene,
@@ -15,14 +17,72 @@
   let mode = $state<"native" | "full">("native");
   let scene = $state.raw<SceneFile>(blankScene());
   let documentEpoch = $state(0);
+  let committedScene = scene;
+  let library = $state.raw<LibraryItems>([]);
+  let ready = $state(false);
+  let storageStatus = $state("");
+  let storage: WorkspaceStorage | null = null;
   let status = $state("");
   let exportingImage = $state(false);
   let input: HTMLInputElement;
   // Import the React code only on demand, when the user opens full Excalidraw.
   let FullEditor = $state<any>(null);
 
+  onMount(() => {
+    let alive = true;
+    const restore = async () => {
+      try {
+        storage = new WorkspaceStorage();
+        const saved = await storage.load();
+        if (!alive) return;
+        if (saved) {
+          scene = committedScene = saved.scene;
+          theme = saved.theme;
+          library = saved.library;
+          documentEpoch++;
+        }
+      } catch (error) {
+        if (!alive) return;
+        storage = null;
+        storageStatus = error instanceof Error ? error.message : "Автосохранение недоступно.";
+      } finally {
+        if (alive) ready = true;
+      }
+    };
+    void restore();
+    return () => { alive = false; };
+  });
+
+  function persistWorkspace() {
+    if (!ready || !storage) return;
+    void storage.save({ scene: committedScene, theme, library }).then(() => {
+      storageStatus = "";
+    }, (error) => {
+      storageStatus = error instanceof Error ? error.message : "Ошибка автосохранения.";
+    });
+  }
+
   function sceneChanged(next: SceneFile) {
     scene = next;
+  }
+
+  function sceneCommitted(next: SceneFile) {
+    scene = committedScene = next;
+    persistWorkspace();
+  }
+
+  function fullSceneChanged(next: SceneFile) {
+    sceneCommitted(next);
+  }
+
+  function libraryChanged(next: LibraryItems) {
+    library = next;
+    persistWorkspace();
+  }
+
+  function toggleTheme() {
+    theme = theme === "light" ? "dark" : "light";
+    persistWorkspace();
   }
 
   async function switchMode(next: "native" | "full") {
@@ -31,6 +91,8 @@
       return;
     }
 
+    // The fallback receives the last durable snapshot, never a pointer preview.
+    scene = committedScene;
     mode = "full";
     if (!FullEditor) {
       try {
@@ -136,7 +198,8 @@
         : /\.svg$/i.test(file.name) ? "image/svg+xml" : file.type;
       const blob = mime === file.type ? file : new Blob([file], { type: mime });
       const imported = parseScene(await parseFileContents(blob));
-      scene = imported;
+      scene = committedScene = imported;
+      persistWorkspace();
       // Reset native undo history and recreate a loaded React editor.
       documentEpoch++;
       status = `Открыт файл: ${file.name}`;
@@ -166,15 +229,15 @@
         onchange={importFile}
         aria-label="Импортировать .excalidraw"
       />
-      <button onclick={() => input.click()}>Открыть</button>
-      <button onclick={saveFile}>Сохранить</button>
+      <button disabled={!ready} onclick={() => input.click()}>Открыть</button>
+      <button disabled={!ready} onclick={saveFile}>Сохранить</button>
       <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
         PNG
       </button>
       <button disabled={exportingImage} onclick={() => void exportImage("svg")} title="Оригинальный экспорт Excalidraw в SVG">
         SVG
       </button>
-      <button onclick={() => (theme = theme === "light" ? "dark" : "light")}>
+      <button onclick={toggleTheme}>
         {theme === "light" ? "Тёмная тема" : "Светлая тема"}
       </button>
       <div class="mode-buttons" role="group" aria-label="Выбор редактора">
@@ -197,19 +260,24 @@
   </header>
 
   <main class="canvas-container">
-    {#if mode === "native"}
+    {#if !ready}
+      <p class="loading">Восстановление рабочей области…</p>
+    {:else if mode === "native"}
       <NativeEditor
         {scene}
         {theme}
         {documentEpoch}
         onChange={sceneChanged}
+        onCommit={sceneCommitted}
+        {library}
+        onLibraryChange={libraryChanged}
       />
     {:else if FullEditor}
       {#key documentEpoch}
         <FullEditor
           {theme}
           initialScene={scene}
-          onSceneChange={sceneChanged}
+          onSceneChange={fullSceneChanged}
         />
       {/key}
     {:else}
@@ -217,7 +285,7 @@
     {/if}
   </main>
 
-  {#if status}
-    <p class="status" role="status">{status}</p>
+  {#if status || storageStatus}
+    <p class="status" role="status">{[status, storageStatus].filter(Boolean).join(" · ")}</p>
   {/if}
 </div>
