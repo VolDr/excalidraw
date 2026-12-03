@@ -1,10 +1,10 @@
 import { useAtomValue, editorJotaiStore, atom } from "./editor-jotai";
-import { defaultLang, subscribeLanguage, t } from "./i18nCore";
+import { getLanguage, subscribeLanguage, t } from "./i18nCore";
 
 export * from "./i18nCore";
 
 /** @private atom used solely to rerender components using `useI18n` hook */
-const editorLangCodeAtom = atom(defaultLang.code);
+const editorLangCodeAtom = atom(getLanguage().code);
 subscribeLanguage((lang) => editorJotaiStore.set(editorLangCodeAtom, lang.code));
 
 // Should be used in components that fall under these cases:
