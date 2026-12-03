@@ -6,7 +6,7 @@ import {
 import type { SocketUpdateData, SocketUpdateDataSource } from "@excalidraw/excalidraw/headless";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
 import type { AppState, BinaryFiles, OnUserFollowedPayload } from "@excalidraw/excalidraw/types";
-import { newElementWith, isInitializedImageElement, syncInvalidIndices } from "@excalidraw/element";
+import { newElementWith, isInitializedImageElement, syncInvalidIndicesImmutable } from "@excalidraw/element";
 import type { FileId, OrderedExcalidrawElement } from "@excalidraw/element/types";
 import { io, type Socket } from "socket.io-client";
 import { ACTIVE_THRESHOLD, IDLE_THRESHOLD, UserIdleState } from "@excalidraw/common";
@@ -43,8 +43,10 @@ export function prepareRoomCommit(previous: SceneFile, next: SceneFile): SceneFi
       elements.push(element.isDeleted ? element : newElementWith(element, { isDeleted: true }));
     }
   }
-  // Core index repair mutates its input, so pass private copies.
-  const ordered = syncInvalidIndices(elements.map((element) => ({ ...element })));
+  // The original immutable reconciler revises only elements whose indices
+  // actually need repair, preserving identities for untouched room objects.
+  const indexed = syncInvalidIndicesImmutable(elements);
+  const ordered = indexed ? elements.map(element => indexed.get(element.id) ?? element) : elements;
   return { ...next, elements: ordered, files: { ...previous.files, ...next.files } };
 }
 
