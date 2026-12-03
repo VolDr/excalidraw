@@ -94,3 +94,5 @@ export { getNumericStatsFields, applyNumericStats } from "./components/Stats/sta
 export type { NumericStatsField, NumericStatsProperty } from "./components/Stats/statsCore";
 
 export { TOOL_CONFIG, findToolByKey } from "./components/toolShortcuts";
+
+export { getShortcutKey } from "./shortcut";
