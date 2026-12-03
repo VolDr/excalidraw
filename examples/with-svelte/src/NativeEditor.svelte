@@ -327,6 +327,7 @@
     }
   }
   function setTool(nextTool: NativeTool) {
+    if (statsDrag) return;
     if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
     if (multiDraft && nextTool !== tool) finishMultiDraft(false);
     if (nextTool !== "selection") { activeEmbed = null; finishCropMode(); coreController.setAppState({ selectedLinearElement: null }); }
@@ -534,7 +535,7 @@
   let projectNameDraft = $state("");
   let exportNameInput: HTMLInputElement;
   function openExport() {
-    if (multiDraft || gesture || textEditor) return;
+    if (multiDraft || gesture || textEditor || statsDrag) return;
     exportSelection = selectedIds.length > 0;
     projectNameDraft = appState.name ?? "";
     exportError = "";
@@ -569,7 +570,58 @@
     };
     return { count: elements.length, selected: selected.length, all: bounds(elements), selection: bounds(selected) };
   });
-  let statsFields = $derived(appState.stats.open ? getNumericStatsFields(durableScene.elements, appState) : []);
+  type StatsDrag = { property: NumericStatsProperty; source: SceneFile; key: string; state: AppState; latest: SceneFile; gridStep?: number };
+  let statsDrag = $state.raw<StatsDrag | null>(null);
+  let statsFields = $derived(appState.stats.open
+    ? getNumericStatsFields(statsDrag?.latest.elements ?? durableScene.elements,
+        statsDrag?.gridStep === undefined ? appState : { ...appState, gridStep: statsDrag.gridStep })
+    : []);
+  function startStatsDrag(property: NumericStatsProperty, source: SceneFile, key: string): boolean {
+    if (statsDrag || source !== durableScene || key !== statsSelectionKey || gesture || multiDraft || textEditor || embedDraft || paletteOpen || exportOpen || appState.viewModeEnabled) return false;
+    statsDrag = { property, source, key, state: coreController.getAppState(), latest: source };
+    return true;
+  }
+  function cancelStatsDrag(restore = true) {
+    const drag = statsDrag;
+    if (!drag) return;
+    statsDrag = null;
+    // A remote replacement already supplied the new durable scene. Never
+    // restore an older baseline over it.
+    if (restore && drag.source === durableScene && drag.latest !== drag.source) onChange(drag.source);
+  }
+  function moveStatsDrag(property: NumericStatsProperty, delta: number, step: boolean, finalize: boolean) {
+    const drag = statsDrag;
+    if (!drag || drag.property !== property) return;
+    if (drag.source !== durableScene || drag.key !== statsSelectionKey || !appState.stats.open || appState.viewModeEnabled) {
+      cancelStatsDrag();
+      return;
+    }
+    try {
+      const result = applyNumericStats(drag.source.elements, drag.state, property, { delta, step, finalize });
+      const next = result.elements === drag.source.elements ? drag.source : { ...drag.source, elements: [...result.elements] };
+      if (finalize) {
+        statsDrag = null;
+        if (next !== drag.source) commit(drag.source, next);
+        else {
+          if (drag.latest !== drag.source) onChange(drag.source);
+          if (result.gridStep !== undefined) applyStats(property, result.gridStep, drag.source, drag.key);
+        }
+      } else {
+        statsDrag = { ...drag, latest: next, gridStep: result.gridStep ?? drag.state.gridStep };
+        if (next !== drag.latest) onChange(next);
+      }
+      actionError = "";
+    } catch (error) {
+      cancelStatsDrag();
+      actionError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  $effect(() => {
+    const drag = statsDrag;
+    if (drag && (drag.source !== durableScene || drag.key !== statsSelectionKey || !appState.stats.open || appState.viewModeEnabled)) {
+      untrack(() => cancelStatsDrag());
+    }
+  });
   let statsSelectionKey = $derived(JSON.stringify([selectedIds, editingGroupId, appState.croppingElementId, documentEpoch, interactionEpoch]));
   function statsLabel(property: NumericStatsProperty) {
     switch (property) {
@@ -583,7 +635,7 @@
     }
   }
   function applyStats(property: NumericStatsProperty, value: number, source: SceneFile, key: string) {
-    if (source !== durableScene || key !== statsSelectionKey || gesture || multiDraft || textEditor || appState.viewModeEnabled) return;
+    if (statsDrag || source !== durableScene || key !== statsSelectionKey || gesture || multiDraft || textEditor || appState.viewModeEnabled) return;
     try {
       const result = applyNumericStats(source.elements, coreController.getAppState(), property, value);
       if (result.elements !== source.elements) {
@@ -905,6 +957,7 @@
       lastPastedText = null;
       pasteNumber = 0;
       const activePointer = gesture?.pointerId;
+      cancelStatsDrag(false);
       clearSnapping();
       paletteOpen = false;
       exportOpen = false;
@@ -953,7 +1006,7 @@
     getDocument: () => durableScene,
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
-    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft,
+    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag,
     history: direction => direction === "undo" ? undo() : redo(),
     hostCommand: (name, value) => {
       switch (name) {
@@ -2091,6 +2144,7 @@
   }
 
   function pointerDown(event: PointerEvent) {
+    if (statsDrag) return;
     if (followedId && (event.button === 0 || event.button === 1)) onUnfollow?.();
     if (trackTouchDown(event)) return;
     if (gesture || textEditor || (event.button !== 0 && event.button !== 1)) {
@@ -2710,6 +2764,7 @@
   }
 
   function handleKeys(event: KeyboardEvent) {
+    if (statsDrag) { if (event.key === "Escape") cancelStatsDrag(); return; }
     const target = event.target as HTMLElement;
     if (paletteOpen || exportOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
@@ -2889,7 +2944,7 @@
 </script>
 
 <div class="native-shell">
-  <div class="native-toolbar native-main-toolbar" inert={!!gesture} aria-label={t("headings.shapes")}>
+  <div class="native-toolbar native-main-toolbar" inert={!!gesture || !!statsDrag} aria-label={t("headings.shapes")}>
     <div class="native-tool-strip" role="toolbar" aria-label={t("headings.shapes")}>
     <button aria-label={t("buttons.menu")} onclick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); showContextMenu(rect.left, rect.bottom); }}>{t("buttons.menu")}</button>
     {#if multiDraft}
@@ -3384,8 +3439,11 @@
           <strong>{t("stats.elementProperties")}</strong>
           {#each statsFields as field (field.property)}
             <StatsNumberInput {field} label={statsLabel(field.property)} document={durableScene}
-              selectionKey={statsSelectionKey} disabled={!!gesture || !!multiDraft || !!textEditor || !!appState.viewModeEnabled}
-              onCommit={(value, source, key) => applyStats(field.property, value, source, key)} />
+              selectionKey={statsSelectionKey} disabled={!!gesture || !!multiDraft || !!textEditor || !!appState.viewModeEnabled || (!!statsDrag && statsDrag.property !== field.property)}
+              onCommit={(value, source, key) => applyStats(field.property, value, source, key)}
+              onDragStart={(source, key) => startStatsDrag(field.property, source, key)}
+              onDrag={(delta, step, finalize) => moveStatsDrag(field.property, delta, step, finalize)}
+              onDragCancel={() => { if (statsDrag?.property === field.property) cancelStatsDrag(); }} />
           {/each}
         </div>
       {/if}
