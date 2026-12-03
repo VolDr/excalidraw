@@ -8,7 +8,7 @@
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
 
-  import { FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
@@ -326,6 +326,7 @@
       coreController.setAppState({ croppingElementId: null, isCropping: false });
     }
   }
+  const drawingTools = new Set(["rectangle", "diamond", "ellipse", "line", "arrow", "freedraw", "text", "embeddable"]);
   function chooseTool(nextTool: NativeTool) {
     if (nextTool === "selection" || nextTool === "lasso") {
       coreController.setAppState({ preferredSelectionTool: { type: nextTool, initialized: true } });
@@ -352,6 +353,7 @@
     const active = coreController.getAppState().activeTool.type;
     if (active !== "selection" && active !== "lasso") {
       activeEmbed = null; finishCropMode(); coreController.setAppState({ selectedLinearElement: null });
+      if (drawingTools.has(active)) setSelectedIds([]);
     }
   }
   function finishDrawing() {
@@ -1130,9 +1132,15 @@
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
         roots.every((el) => !el.locked && el.groupIds.length && safeGroupMembers(document, el.groupIds.at(-1)!).length > 0);
       if (["changeFontFamily", "changeFontSize", "increaseFontSize", "decreaseFontSize", "changeTextAlign", "changeVerticalAlign"].includes(name)) {
+        if (!ids.length && state.activeTool.type === "text") return ["changeFontFamily", "changeFontSize", "changeTextAlign"].includes(name);
         return nativeTypographyTargets(document, ids, state.editingGroupId).length > 0;
       }
       if (["changeStrokeColor", "changeBackgroundColor", "changeFillStyle", "changeStrokeWidth", "changeSloppiness", "changeStrokeStyle", "changeOpacity", "changeRoundness", "changeArrowhead", "changeArrowType", "changeFreedrawMode"].includes(name)) {
+        if (!ids.length && drawingTools.has(state.activeTool.type)) {
+          if (name === "changeArrowhead" || name === "changeArrowType") return state.activeTool.type === "arrow";
+          if (name === "changeFreedrawMode") return state.activeTool.type === "freedraw";
+          return true;
+        }
         const targets = nativeStyleTargets(document, ids, state.editingGroupId);
         if (!targets.length) return false;
         if (name === "changeArrowhead" || name === "changeArrowType") return targets.every(el => el.type === "arrow");
@@ -1448,11 +1456,12 @@
 
   let typographyRequest = 0;
   async function changeTypography(change: NativeTypographyChange) {
-    if (!typographyTargets.length || gesture || textEditor) return;
+    if ((!typographyTargets.length && (selectedIds.length || tool !== "text")) || gesture || textEditor) return;
     const request = ++typographyRequest;
     if (change.key === "fontFamily") {
       const source = durableScene;
       const selection = selectedIds.join("\0");
+      const activeTool = tool;
       const epoch = documentEpoch;
       const interaction = interactionEpoch;
       try {
@@ -1462,7 +1471,7 @@
         return;
       }
       if (!editorAlive || request !== typographyRequest || source !== durableScene || selection !== selectedIds.join("\0") ||
-          epoch !== documentEpoch || interaction !== interactionEpoch || gesture || textEditor) return;
+          epoch !== documentEpoch || interaction !== interactionEpoch || activeTool !== tool || gesture || textEditor) return;
       actions.execute("changeFontFamily", { currentItemFontFamily: change.value });
     } else {
       actions.execute(change.key === "fontSize" ? "changeFontSize" : "changeTextAlign", change.value);
@@ -1470,7 +1479,7 @@
   }
 
   function changeStyle(change: NativeStyleChange) {
-    if (!styleTargets.length || gesture || textEditor) return;
+    if ((!styleTargets.length && (selectedIds.length || !drawingTools.has(appState.activeTool.type))) || gesture || textEditor) return;
     switch (change.key) {
       case "strokeColor": actions.execute("changeStrokeColor", { color: change.value }); break;
       case "backgroundColor": actions.execute("changeBackgroundColor", { color: change.value }); break;
@@ -1622,7 +1631,7 @@
           : null,
       fontSize: existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize,
       fontFamily: existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily,
-      lineHeight: existing?.type === "text" ? existing.lineHeight : 1.25,
+      lineHeight: existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily),
       textAlign: existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign,
     };
     await tick();
@@ -3109,6 +3118,22 @@
     {/if}
     </div>
     {#if !appState.viewModeEnabled && !appState.zenModeEnabled}
+    {#if !selectedIds.length && drawingTools.has(appState.activeTool.type)}
+      <div class="native-action-strip" role="group" aria-label={t("headings.selectedShapeActions")}>
+        <label>{t("labels.stroke")} <input type="color" value={colorForInput(appState.currentItemStrokeColor)} onchange={(event) => changeStyle({ key: "strokeColor", value: event.currentTarget.value })} /></label>
+        {#if ["rectangle", "diamond", "ellipse", "line"].includes(tool)}
+          <label>{t("labels.background")} <input type="color" value={fillForInput(appState.currentItemBackgroundColor)} onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value })} /></label>
+          <button onclick={() => changeStyle({ key: "backgroundColor", value: "transparent" })}>Без заливки</button>
+        {/if}
+        {#if tool !== "text"}
+          <label>{t("labels.strokeWidth")} <select value={appState.currentItemStrokeWidthKey} onchange={(event) => actions.execute("changeStrokeWidth", event.currentTarget.value)}><option value="thin">1</option><option value="medium">2</option><option value="bold">4</option></select></label>
+        {:else}
+          <label>{t("labels.fontSize")} <select value={appState.currentItemFontSize} onchange={(event) => changeTypography({ key: "fontSize", value: Number(event.currentTarget.value) })}>{#each [12,16,20,24,28,36,48,64,72] as size}<option value={size}>{size}</option>{/each}</select></label>
+          <label>Шрифт <select value={appState.currentItemFontFamily} onchange={(event) => changeTypography({ key: "fontFamily", value: Number(event.currentTarget.value) as FontFamilyValues })}>{#each [FONT_FAMILY.Excalifont, FONT_FAMILY.Virgil, FONT_FAMILY.Helvetica, FONT_FAMILY.Cascadia, FONT_FAMILY.Nunito] as family}<option value={family}>{getFontFamilyString({ fontFamily: family })}</option>{/each}</select></label>
+        {/if}
+        <label>{t("labels.opacity")} <input type="range" min="0" max="100" step="10" value={appState.currentItemOpacity} onchange={(event) => changeStyle({ key: "opacity", value: Number(event.currentTarget.value) })} /></label>
+      </div>
+    {/if}
     <div id="native-canvas-actions" class="native-action-strip" hidden={!canvasActionsOpen} role="group" aria-label={t("headings.canvasActions")}>
     <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">{t("commandPalette.title")}</button>
     <button onclick={() => actions.execute("searchMenu")} title="Ctrl+F">{t("search.title")}</button>
