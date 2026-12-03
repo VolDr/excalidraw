@@ -164,13 +164,13 @@ const bindAndAnchorNativeArrowEndpoint = (
     LinearElementEditor.movePoints(
       arrow,
       core,
-      new Map([[endpoint === "start" ? 0 : 1, { point: local }]]),
+      new Map([[endpoint === "start" ? 0 : arrow.points.length - 1, { point: local }]]),
     );
   }
 };
 
 /**
- * Bind a new two-point arrow in a private Scene instead of composing hand-
+ * Bind a new ordinary arrow in a private Scene instead of composing hand-
  * written arrow/box boundElements and fixedPoint structures.
  */
 export function bindNewNativeArrowWithCore(
@@ -198,7 +198,8 @@ export function bindNewNativeArrowWithCore(
     arrow.isDeleted ||
     arrow.locked ||
     arrow.elbowed ||
-    arrow.points.length !== 2 ||
+    arrow.points.length < 2 || arrow.points.length > 128 ||
+    !arrow.points.every(p => p.length === 2 && p.every(Number.isFinite)) ||
     arrow.startBinding ||
     arrow.endBinding ||
     arrow.boundElements?.length ||
@@ -251,7 +252,7 @@ export function bindNewNativeArrowWithCore(
 }
 
 /**
- * Reconnect one endpoint of a *validated* ordinary two-point arrow using
+ * Reconnect one endpoint of a *validated* ordinary arrow using
  * Excalidraw's own local point editor and reciprocal binding lifecycle.
  *
  * This adapter does not hit-test or decide whether a foreign scene is safe
@@ -278,7 +279,8 @@ export function reconnectNativeArrowWithCore(
     arrow.isDeleted ||
     arrow.locked ||
     arrow.elbowed ||
-    arrow.points.length !== 2 ||
+    arrow.points.length < 2 || arrow.points.length > 128 ||
+    !arrow.points.every(p => p.length === 2 && p.every(Number.isFinite)) ||
     arrow.groupIds.length !== 0 ||
     arrow.frameId !== null ||
     arrow.boundElements?.length ||
@@ -315,7 +317,7 @@ export function reconnectNativeArrowWithCore(
     LinearElementEditor.movePoints(
       current,
       core,
-      new Map([[endpoint === "start" ? 0 : 1, { point: localPoint }]]),
+      new Map([[endpoint === "start" ? 0 : current.points.length - 1, { point: localPoint }]]),
     );
 
     // Always unbind before binding (including on the same target) so the
