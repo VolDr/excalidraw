@@ -1,5 +1,26 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## SVELTE-FINAL-PARITY — linear graph editing and action consolidation (2026-12-04)
+
+Baseline: `cba67ebc2cf79bd5cf76f35f33ccb99665a7c1a0`, including intervening
+work on polygon editing, selection rectangles and grid/angle modifiers.
+This follow-up describes implemented source paths, not runtime acceptance.
+
+| Capability | Source status | Shared implementation / remaining limits |
+| --- | --- | --- |
+| Ordinary lines and arrows in valid binding graphs | Extended | CoreEditorSession.previewLinearDocument uses original LinearElementEditor; guarded point moves, insert/remove, caption reflow and preservation of unaffected vertices. Imported normalization is checked in world coordinates. |
+| Single ordinary arrow endpoint drag | Extended | Original binding strategy and reciprocal reference updates; grid/angle modifiers and binding preference. Exact live suggestion/z-order parity and simultaneous bound endpoint drags remain partial. |
+| Midpoint handles | Extended | Original editor visibility/segment-length rules; stable segment indices when handles are omitted. Shared midpoint insertion without React pointer-state adapter. |
+| Multi-vertex actions | Extended | Shared duplication and deletion reflow captions; deleting all vertices uses original element deletion/binding cleanup. |
+| Complex duplicate/delete | Consolidated | Live native dispatcher uses original actions for ordinary and complex selections. Shared graph preflight validates selected group and implicit frame/caption closure, including locks. Existing transaction graph, tombstone, identity and geometry guards remain. |
+| Elbow routing, arbitrary mixed imported graphs | Partial | Specialized elbow routes remain. Broken/ambiguous graphs may still be rejected. |
+| History | Partial | Offline metadata-aware history and collaborative Store/History remain separate; full unification and runtime verification not done. |
+
+No tests, build, typecheck or CI were manually run. React production entry
+point/fallback unchanged. Source review is not a substitute for runtime
+acceptance, especially for bound-arrow dragging, duplicate/delete with
+nested frames and undo/redo.
+
 ## SVELTE-FINAL-PARITY — tools, links and transform follow-up (2026-12-03)
 
 Baseline: `7130eec73a3eb58064b871f0b28d10078612965d`.
