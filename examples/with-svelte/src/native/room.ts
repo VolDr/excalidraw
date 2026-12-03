@@ -104,6 +104,7 @@ export class NativeRoom {
   private cursorButton: RoomCursor["button"] | null = null;
   private sentVersions = new Map<string, number>();
   private cursorAt = 0;
+  private cursorRevision = 0;
   private dirty = false;
   private changeRevision = 0;
   private publishQueued = false;
@@ -143,6 +144,7 @@ export class NativeRoom {
   }
 
   start() {
+    if (this.stopped || this.socket) return;
     const url = import.meta.env.VITE_APP_WS_SERVER_URL;
     if (!url || !import.meta.env.VITE_APP_FIREBASE_CONFIG) {
       throw new Error("Сервер совместного редактирования не настроен.");
@@ -159,16 +161,23 @@ export class NativeRoom {
       socket.emit("join-room", this.roomId);
       this.sentVersions.clear();
       if (this.initializationTimer) clearTimeout(this.initializationTimer);
+      const connectionId = socket.id;
       this.initializationTimer = setTimeout(() => {
-        if (!this.active) void this.enqueue(() => this.initialize()).catch(() => undefined);
+        if (!this.active) void this.enqueue(async () => {
+          if (socket.connected && socket.id === connectionId) await this.initialize();
+        }).catch(() => undefined);
       }, 5000);
     });
     socket.on("first-in-room", () => {
-      void this.enqueue(() => this.initialize()).catch(() => undefined);
+      const connectionId = socket.id;
+      void this.enqueue(async () => {
+        if (socket.connected && socket.id === connectionId) await this.initialize();
+      }).catch(() => undefined);
     });
     socket.on("new-user", () => {
+      const connectionId = socket.id;
       void this.enqueue(async () => {
-        if (this.active) await this.broadcast(true, WS_SUBTYPES.INIT);
+        if (this.active && socket.connected && socket.id === connectionId) await this.broadcast(true, WS_SUBTYPES.INIT);
       }).catch(() => undefined);
     });
     socket.on("room-user-change", (ids: string[]) => {
@@ -236,6 +245,11 @@ export class NativeRoom {
     });
     socket.on("disconnect", () => {
       this.active = false;
+      if (this.initializationTimer !== null) clearTimeout(this.initializationTimer);
+      this.initializationTimer = null;
+      if (this.viewportTimer !== null) clearTimeout(this.viewportTimer);
+      this.viewportTimer = null;
+      this.cursorRevision++;
       this.cursors.clear();
       this.members.clear();
       this.cursorButton = null;
@@ -488,13 +502,16 @@ export class NativeRoom {
     if (!this.active || !socket?.connected || !socket.id || (button === this.cursorButton && now - this.cursorAt < 33)) return;
     this.cursorAt = now;
     this.cursorButton = button;
+    const revision = ++this.cursorRevision;
     const connectionId = socket.id;
     const data = {
       type: WS_SUBTYPES.MOUSE_LOCATION,
       payload: { socketId: socket.id, pointer, button, selectedElementIds, username: this.options.username },
     } as SocketUpdateData;
     void encodeCollaborationMessage(data, this.roomKey).then(({ encryptedBuffer, iv }) => {
-      if (!this.stopped && this.socket === socket && socket.connected && socket.id === connectionId) {
+      // Encryption is asynchronous; an earlier pointer-down must not arrive
+      // after a newer pointer-up or cursor position.
+      if (!this.stopped && this.socket === socket && socket.connected && socket.id === connectionId && this.cursorRevision === revision) {
         socket.volatile.emit(WS_EVENTS.SERVER_VOLATILE, this.roomId, encryptedBuffer, iv);
       }
     }).catch(() => undefined);
@@ -522,6 +539,9 @@ export class NativeRoom {
     if (this.publishTimer !== null) clearTimeout(this.publishTimer);
     this.publishTimer = null;
     if (this.initializationTimer) clearTimeout(this.initializationTimer);
+    this.initializationTimer = null;
+    this.timer = null;
+    this.cursorRevision++;
     this.socket?.removeAllListeners();
     this.socket?.disconnect();
     this.socket = null;
