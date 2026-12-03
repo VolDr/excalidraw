@@ -1,7 +1,7 @@
 import {
   AppWrap, actionToggleWrapCore, actionToggleArrowBindingCore, actionToggleMidpointSnappingCore, actionToggleLinearEditorCore, actionFinalizeCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
-  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, t,
+  actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, actionShortcutsMetadata, actionCopyElementLinkMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
@@ -135,7 +135,7 @@ export function createNativeActionRuntime(options: Options) {
   for (const metadata of [
     actionCopyMetadata, actionCutMetadata, actionPasteMetadata,
     actionSaveFileToDiskMetadata, actionSaveToActiveFileMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
-    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata,
+    actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, actionShortcutsMetadata, actionCopyElementLinkMetadata,
   ]) {
     manager.registerAction({
       ...metadata,
@@ -173,7 +173,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "toggleLinearEditor", "increaseFontSize", "decreaseFontSize",
-    "saveToActiveFile", "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints",
+    "saveToActiveFile", "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints", "toggleShortcuts", "copyElementLink",
   ]);
   return {
     resetWrap() { wrap.reset(); },
@@ -201,7 +201,7 @@ export function createNativeActionRuntime(options: Options) {
     handleKeyDown(event: KeyboardEvent) {
       // Unmodified tool hotkeys are not in this registered action set.
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
-          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape" && event.key !== "Enter" && event.key.toLowerCase() !== "w") return false;
+          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape" && event.key !== "Enter" && event.key !== "?" && event.key.toLowerCase() !== "w") return false;
       return dispatch(() => manager.handleKeyDown(event), false);
     },
   };
