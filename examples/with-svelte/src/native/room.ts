@@ -5,7 +5,7 @@ import {
 } from "@excalidraw/excalidraw/headless";
 import type { SocketUpdateData, SocketUpdateDataSource } from "@excalidraw/excalidraw/headless";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
-import type { AppState, BinaryFiles, BinaryFileData } from "@excalidraw/excalidraw/types";
+import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { newElementWith, isInitializedImageElement, syncInvalidIndices } from "@excalidraw/element";
 import type { FileId, OrderedExcalidrawElement } from "@excalidraw/element/types";
 import { io, type Socket } from "socket.io-client";
@@ -26,7 +26,10 @@ export type RoomCursor = SocketUpdateDataSource["MOUSE_LOCATION"]["payload"];
 export function prepareRoomCommit(previous: SceneFile, next: SceneFile): SceneFile {
   const prior = new Map(previous.elements.map((element) => [element.id, element]));
   const ids = new Set(next.elements.map((element) => element.id));
-  const elements = next.elements.map((element) => {
+  const previousFileIds = new Set(Object.keys(previous.files));
+  const elements = next.elements.map((incoming) => {
+    const element = isInitializedImageElement(incoming) && !previousFileIds.has(incoming.fileId) && incoming.status === "saved"
+      ? newElementWith(incoming, { status: "pending" }) : incoming;
     const old = prior.get(element.id);
     if (!old || old === element || JSON.stringify(old) === JSON.stringify(element)) return element;
     return element.version > old.version ? element
@@ -90,6 +93,7 @@ export class NativeRoom {
   constructor(private readonly options: Options) {
     this.roomId = options.link.roomId;
     this.roomKey = options.link.roomKey;
+    this.dirty = options.creating;
     const prefix = `${FIREBASE_STORAGE_PREFIXES.collabFiles}/${this.roomId}`;
     this.fileManager = new FileManager({
       getFiles: (ids) => loadFilesFromFirebase(prefix, this.roomKey, ids),
