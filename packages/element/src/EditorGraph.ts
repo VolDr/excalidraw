@@ -153,3 +153,42 @@ export const isCoreGraphTransitionValid = (
   }
   return true;
 };
+
+
+/** Resolve the selected groups and implicit frame/caption descendants once.
+ * The action solver still owns actual mutations; this preflight prevents a
+ * partial or locked selection from becoming a duplicate/delete operation. */
+export function canMutateCoreSelection(
+  elements: readonly ExcalidrawElement[],
+  selectedIds: readonly string[],
+  selectedGroupIds: Readonly<Record<string, boolean>>,
+): boolean {
+  const live = elements.filter(el => !el.isDeleted);
+  const byId = new Map(live.map(el => [el.id, el]));
+  const selected = new Set(selectedIds);
+  if (!selected.size || selected.size !== selectedIds.length || byId.size !== live.length) return false;
+  const isCaption = (el: ExcalidrawElement) => el.type === "text" && !!el.containerId;
+  if (selectedIds.some(id => { const el = byId.get(id); return !el || el.locked || isCaption(el); })) return false;
+  const children = new Map<string, string[]>();
+  const addChild = (owner: string, id: string) => {
+    const list = children.get(owner);
+    if (list) list.push(id); else children.set(owner, [id]);
+  };
+  for (const el of live) {
+    if (el.frameId) addChild(el.frameId, el.id);
+    if (el.type === "text" && el.containerId) addChild(el.containerId, el.id);
+    if (el.groupIds.some(id => selectedGroupIds[id])) {
+      if (!isCaption(el) && !selected.has(el.id)) return false;
+      selected.add(el.id);
+    }
+  }
+  const pending = [...selected];
+  for (let i = 0; i < pending.length; i++) {
+    const id = pending[i];
+    if (byId.get(id)?.locked) return false;
+    for (const child of children.get(id) ?? []) if (!selected.has(child)) {
+      selected.add(child); pending.push(child);
+    }
+  }
+  return true;
+}
