@@ -12,7 +12,7 @@
   import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -1167,30 +1167,7 @@
       if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) {
         return viewSize.x > 0 && viewSize.y > 0 && (!name.startsWith("zoomToFit") || document.elements.some(el => !el.isDeleted));
       }
-      if (name === "duplicateSelection" || name === "deleteSelectedElements") {
-        if (!ids.length || roots.length !== ids.length || roots.some(el => el.locked)) return false;
-        // The original actions own group/frame/binding expansion. Check the
-        // actual selection closure rather than a list of supported shape kinds.
-        // DocumentActionTransaction validates the resulting graph and locks.
-        const selected = new Set(ids);
-        const live = document.elements.filter(el => !el.isDeleted);
-        const groups = new Set(Object.keys(state.selectedGroupIds).filter(id => state.selectedGroupIds[id]));
-        for (const el of live) if (el.groupIds.some(id => groups.has(id))) {
-          if (!isBoundToContainer(el) && !selected.has(el.id)) return false;
-          selected.add(el.id);
-        }
-        let changed = true;
-        while (changed) {
-          changed = false;
-          for (const el of live) if (!selected.has(el.id) &&
-              ((el.frameId && selected.has(el.frameId)) ||
-                (el.type === "text" && el.containerId && selected.has(el.containerId)))) {
-            selected.add(el.id);
-            changed = true;
-          }
-        }
-        return !live.some(el => selected.has(el.id) && el.locked);
-      }
+      if (name === "duplicateSelection" || name === "deleteSelectedElements") return canMutateCoreSelection(document.elements, ids, state.selectedGroupIds);
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
