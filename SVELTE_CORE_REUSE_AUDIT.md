@@ -1,6 +1,43 @@
 # Svelte migration: Excalidraw core reuse audit
 
-## Continuation from d42f578 (implementation only)
+## Multi-point bindings, embeds and native UI continuation (implementation only)
+
+- Supported multi-point arrow endpoint rebinding/detachment and internal
+  vertex movement use the original linear editor and binding solver, preserving
+  stationary vertices and reciprocal relationships. Mixed graphs outside the
+  supported scope remain guarded.
+- Offline history now attempts original ElementsDelta replay for insertions,
+  deletions and order changes. Snapshot fallback remains authoritative when
+  replay cannot safely reproduce the target. Immutable element snapshots are
+  shared privately across history entries; memory and timing are unmeasured.
+- Native embeddable creation and link editing use original element constructors,
+  provider URL parsing and validation. Explicit interaction mounts a sandboxed
+  iframe; unactivated content remains a canvas placeholder. No arbitrary
+  imported iframe execution or same-origin sandbox privilege is enabled.
+  Embedded frames requiring clipping and provider behavior need acceptance.
+  The shared hostname matcher now respects its supplied allowlist.
+- Context commands use the original action registry and eligibility checks,
+  including keyboard invocation, focus restoration and touch-accessible menu.
+  Canvas settings and selection properties are separated from the tools strip.
+  Native dialogs use browser modal focus containment; responsive tool overflow,
+  touch target sizes and themed application chrome are implemented.
+- Language choice uses the original locale loader and is saved separately from
+  document data. Native shared labels update without remounting the document;
+  the compatibility editor receives the same locale. Remaining literal host
+  strings, RTL and complete original visual/accessibility parity are open.
+- Shared numeric dimension handlers import element bounds directly; render
+  environment imports use the public element surface. An opt-in Vite guard
+  (EXCALIDRAW_ASSERT_NATIVE_ENTRY=1) checks eager native entry chunks for
+  React/ReactDOM/Jotai dependencies during a future build, excluding lazy
+  compatibility entry points by following only static import edges. This is
+  not a proof of complete dependency removal and does not check all deferred
+  feature paths.
+- No tests, builds, typecheck or CI were manually run. Original React fallback
+  and production entry point are preserved. Full gesture and imported graph
+  parity, statistics drag controls, original panel/palette/keyboard behavior,
+  complete localization and measured performance remain outstanding.
+
+## Continuation from d42f578 (historical implementation status)
 
 - Native registry includes 78 shared synchronous action definitions and 14
   host/history adapters. The original midpoint snapping action now controls
