@@ -48,6 +48,46 @@ export type FinalizeActionData = {
   hitBoundText?: boolean;
 };
 
+/** Shared closure/validity rules for a completed linear or freehand path. */
+export function finalizePathGeometry(
+  element: NonDeleted<ExcalidrawElement>,
+  scene: SceneActionHost["scene"],
+  zoom: AppState["zoom"]["value"],
+) {
+  if (isLinearElement(element) || isFreeDrawElement(element)) {
+    // If the multi point line closes the loop,
+    // set the last point to first point.
+    // This ensures that loop remains closed at different scales.
+    const isLoop = isPathALoop(element.points, zoom);
+
+    if (isLoop && (isLineElement(element) || isFreeDrawElement(element))) {
+      const linePoints = element.points;
+      const firstPoint = linePoints[0];
+      const points: LocalPoint[] = linePoints.map((p, index) =>
+        index === linePoints.length - 1
+          ? pointFrom(firstPoint[0], firstPoint[1])
+          : p,
+      );
+      if (isLineElement(element)) {
+        scene.mutateElement(element, {
+          points,
+          polygon: true,
+        });
+      } else {
+        scene.mutateElement(element, {
+          points,
+        });
+      }
+    }
+
+    if (isLineElement(element) && !isValidPolygon(element.points)) {
+      scene.mutateElement(element, {
+        polygon: false,
+      });
+    }
+  }
+}
+
 export const actionFinalizeCore = {
   name: "finalize",
   label: "",
@@ -304,38 +344,7 @@ export const actionFinalizeCore = {
         });
       }
 
-      if (isLinearElement(element) || isFreeDrawElement(element)) {
-        // If the multi point line closes the loop,
-        // set the last point to first point.
-        // This ensures that loop remains closed at different scales.
-        const isLoop = isPathALoop(element.points, appState.zoom.value);
-
-        if (isLoop && (isLineElement(element) || isFreeDrawElement(element))) {
-          const linePoints = element.points;
-          const firstPoint = linePoints[0];
-          const points: LocalPoint[] = linePoints.map((p, index) =>
-            index === linePoints.length - 1
-              ? pointFrom(firstPoint[0], firstPoint[1])
-              : p,
-          );
-          if (isLineElement(element)) {
-            scene.mutateElement(element, {
-              points,
-              polygon: true,
-            });
-          } else {
-            scene.mutateElement(element, {
-              points,
-            });
-          }
-        }
-
-        if (isLineElement(element) && !isValidPolygon(element.points)) {
-          scene.mutateElement(element, {
-            polygon: false,
-          });
-        }
-      }
+      finalizePathGeometry(element, scene, appState.zoom.value);
     }
 
     let activeTool: AppState["activeTool"];
