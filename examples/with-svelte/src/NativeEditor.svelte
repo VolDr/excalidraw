@@ -2,11 +2,11 @@
   import { onMount, tick, untrack } from "svelte";
   import rough from "roughjs/bin/rough";
 
-  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString } from "@excalidraw/common";
+  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString } from "@excalidraw/common";
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, isNonDeletedElement } from "@excalidraw/element";
-  import { renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
+  import { Fonts, renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
   import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
@@ -914,6 +914,27 @@
   }
 
   const renderedImageSources = new WeakMap<ExcalidrawElement, HTMLImageElement | null>();
+
+  let loadedFontSignature = "";
+  let fontLoadSequence = 0;
+  $effect(() => {
+    const texts = scene.elements.filter((element): element is ExcalidrawTextElement =>
+      element.type === "text" && !element.isDeleted);
+    const signature = JSON.stringify(texts.map((element) => [element.fontFamily, element.text]));
+    if (signature === loadedFontSignature) return;
+    loadedFontSignature = signature;
+    const sequence = ++fontLoadSequence;
+    const prewarm = createText({ x: 0, y: 0 }, "Excalidraw");
+    void Fonts.loadElementsFonts([...texts, prewarm]).then(() => {
+      if (!editorAlive || sequence !== fontLoadSequence) return;
+      for (const element of scene.elements) {
+        if (element.type === "text") charWidth.clearCache(getFontString(element));
+        ShapeCache.delete(element);
+        elementWithCanvasCache.delete(element);
+      }
+      redraw();
+    }).catch(() => undefined);
+  });
 
   function redraw() {
     if (!canvas || viewSize.x <= 0 || viewSize.y <= 0) {
