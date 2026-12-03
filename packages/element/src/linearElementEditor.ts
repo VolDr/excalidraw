@@ -1533,6 +1533,11 @@ export class LinearElementEditor {
     );
 
     const { points } = element;
+    // The final point of a polygon is the closing copy of its first point.
+    // Duplicate the underlying vertex only once, preserving closure.
+    const selected = new Set(selectedPointsIndices.map(index =>
+      isLineElement(element) && element.polygon && index === points.length - 1 ? 0 : index,
+    ));
 
     const nextSelectedIndices: number[] = [];
 
@@ -1542,7 +1547,7 @@ export class LinearElementEditor {
       ++indexCursor;
       acc.push(p);
 
-      const isSelected = selectedPointsIndices.includes(index);
+      const isSelected = selected.has(index);
       if (isSelected) {
         const nextPoint = points[index + 1];
 
@@ -1599,15 +1604,19 @@ export class LinearElementEditor {
       app.state.selectedLinearElement?.lastUncommittedPoint ===
         element.points[element.points.length - 1];
 
-    const nextPoints = element.points.filter((_, idx) => {
-      return !pointIndices.includes(idx);
-    });
-
     const isPolygon = isLineElement(element) && element.polygon;
+    const last = element.points.length - 1;
+    const deleted = new Set(pointIndices.map(index => isPolygon && index === last ? 0 : index));
+    const polygonVertices = isPolygon && !isUncommittedPoint
+      ? element.points.slice(0, -1).filter((_, index) => !deleted.has(index)) : null;
+    const preservePolygon = !!polygonVertices && polygonVertices.length >= 3;
+    const nextPoints = preservePolygon
+      ? [...polygonVertices!, pointFrom<LocalPoint>(polygonVertices![0][0], polygonVertices![0][1])]
+      : element.points.filter((_, idx) => !pointIndices.includes(idx));
 
     // keep polygon intact if deleting start/end point or uncommitted point
     if (
-      isPolygon &&
+      isPolygon && !preservePolygon &&
       (isUncommittedPoint ||
         pointIndices.includes(0) ||
         pointIndices.includes(element.points.length - 1))
