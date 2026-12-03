@@ -177,6 +177,7 @@ export function createNativeActionRuntime(options: Options) {
   ]);
   return {
     resetWrap() { wrap.reset(); },
+    retainWrapAfterRemoteUpdate(elements: readonly ExcalidrawElement[], state: AppState) { wrap.retainAfterRemoteUpdate(elements, state); },
     retainWrapSelection(ids: AppState["selectedElementIds"]) { wrap.retainSelection(ids); },
     listCommands() {
       return dispatch(() => Object.values(manager.actions).flatMap(action => {
