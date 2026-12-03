@@ -422,7 +422,7 @@ export function reconnectNativeOrbitEndpoint(
     selected = item;
     break;
   }
-  if (selected?.id === oppositeBinding?.elementId) {
+  if (selected && selected.id === oppositeBinding?.elementId) {
     return scene;
   }
 
