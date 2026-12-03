@@ -1,4 +1,9 @@
-import { LinearElementEditor } from "@excalidraw/element";
+import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement } from "@excalidraw/element";
+import { getSizeFromPoints } from "@excalidraw/common";
+import { pointFrom } from "@excalidraw/math";
+import type { LocalPoint } from "@excalidraw/math";
+import { finalizePathGeometry } from "@excalidraw/excalidraw/headless";
+import type { AppState } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 
 import {
@@ -12,6 +17,8 @@ import {
   moveNativeLinearPointWithCore,
   moveNativeLinearPointsWithCore,
   nativeElementsMap,
+  updateNativeElement,
+  withNativeCoreScene,
 } from "./coreAdapter";
 
 import { blankScene } from "./scene";
@@ -19,6 +26,43 @@ import { blankScene } from "./scene";
 import type { Point, SceneFile } from "./scene";
 
 export type Endpoint = "start" | "end";
+
+/** Preview a new, unbound click-built path using the core size helper.
+ * The first local point is always the element origin, including reversed
+ * segments. The stable template owns ID/style and is never mutated. */
+export function buildLinearDraft(
+  template: ExcalidrawElement,
+  points: readonly Point[],
+): ExcalidrawElement | null {
+  if ((template.type !== "line" && template.type !== "arrow") ||
+      (template.type === "arrow" && template.elbowed) ||
+      !points.length || points.length > 128 ||
+      points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+  const first = points[0];
+  const local = points.map(p => pointFrom<LocalPoint>(p.x - first.x, p.y - first.y));
+  const size = getSizeFromPoints(local);
+  if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) return null;
+  return updateNativeElement(template, { x: first.x, y: first.y, ...size, points: local });
+}
+
+/** Only committed vertices enter the document, through the original polygon
+ * closure/validity rules. The isolated draft never enters history on cancel. */
+export function finalizeLinearDraft(
+  template: ExcalidrawElement,
+  points: readonly Point[],
+  zoom: AppState["zoom"]["value"],
+): ExcalidrawElement | null {
+  if (points.length < 2) return null;
+  const draft = buildLinearDraft(template, points);
+  if (!draft || isInvisiblySmallElement(draft)) return null;
+  const scene = { ...blankScene(), elements: [draft] };
+  const finalized = withNativeCoreScene(scene, core => {
+    const element = core.getNonDeletedElement(draft.id);
+    if (element && isNonDeletedElement(element)) finalizePathGeometry(element, core, zoom);
+  }).elements[0];
+  return finalized && !finalized.isDeleted && !isInvisiblySmallElement(finalized) ? finalized : null;
+}
+
 
 /**
  * Index-based handles for every vertex of an open polyline or simple arrow.
