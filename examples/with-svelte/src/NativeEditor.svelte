@@ -331,7 +331,7 @@
     if (nextTool === "selection" || nextTool === "lasso") {
       coreController.setAppState({ preferredSelectionTool: { type: nextTool, initialized: true } });
     }
-    setTool(nextTool);
+    setTool(nextTool, nextTool === "hand" || nextTool === "eraser");
   }
   function toolShortcut(nextTool: string) {
     void localeRevision;
@@ -1058,6 +1058,8 @@
         case "loadScene": onOpenDocument?.(); break;
         case "addToLibrary": saveSelectionToLibrary(); break;
         case "searchMenu": void openSearch(); break;
+        case "toggleShortcuts": helpOpen = true; break;
+        case "copyElementLink": void copySelectionLink(); break;
         case "commandPalette": queueMicrotask(() => { if (editorAlive) void togglePalette(); }); break;
         case "copyAsPng": void copyRendered("png"); break;
         case "copyAsSvg": void copyRendered("svg"); break;
@@ -1070,6 +1072,8 @@
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       const linear = state.selectedLinearElement;
+      if (name === "toggleShortcuts") return true;
+      if (name === "copyElementLink") return !linear?.isEditing && !!getLinkIdAndTypeFromSelection(roots, state);
       if (name === "toggleLinearEditor") return roots.length === 1 && canEditLinearPoints(roots[0]) && !linear?.isEditing;
       if (name === "finalize") return !!linear?.isEditing && roots.length === 1 && canEditLinearPoints(roots[0]);
       if (linear?.isEditing && (name === "duplicateSelection" || name === "deleteSelectedElements")) {
@@ -2878,9 +2882,6 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
-    if (event.key === "?" && !cmd && !event.altKey && !multiDraft && !textEditor) {
-      event.preventDefault(); helpOpen = true; return;
-    }
     if (multiDraft) {
       if (event.key === "Escape" || event.key === "Enter") {
         event.preventDefault();
@@ -3102,7 +3103,7 @@
     <button onclick={() => imageInput.click()} title={`${t("toolBar.image")} (${toolShortcut("image")})`}>{t("toolBar.image")}</button>
     <button aria-pressed={appState.activeTool.locked} title={`${t("labels.preferences_toolLock")} (Q)`} onclick={toggleToolLock}>{t("labels.preferences_toolLock")}</button>
     <button aria-pressed={appState.penMode} onclick={() => coreController.setAppState({ penMode: !appState.penMode, penDetected: true })}>{t("toolBar.penMode")}</button>
-    <button onclick={() => helpOpen = true} title={`${t("helpDialog.shortcuts")} (?)`}>{t("helpDialog.title")}</button>
+    <button onclick={() => actions.execute("toggleShortcuts")} title={`${t("helpDialog.shortcuts")} (?)`}>{t("helpDialog.title")}</button>
     <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>{t("toolBar.library")} ({library.length})</button>
     <button disabled={!undoAvailable} onclick={() => actions.execute("undo")} aria-label={t("buttons.undo")} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
     <button disabled={!redoAvailable} onclick={() => actions.execute("redo")} aria-label={t("buttons.redo")} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
@@ -3504,7 +3505,7 @@
       <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
     {/if}
     {#if linkSelection}
-      <button onclick={copySelectionLink} disabled={!!gesture || !!multiDraft || !!textEditor}>{t("buttons.copyLink")}</button>
+      <button onclick={() => actions.execute("copyElementLink")} disabled={!!gesture || !!multiDraft || !!textEditor}>{t("buttons.copyLink")}</button>
     {/if}
     {#if selectedId && scene.elements.some((element) => element.id === selectedId && canEditLinearPoints(element))}
       {#if appState.selectedLinearElement?.isEditing}
