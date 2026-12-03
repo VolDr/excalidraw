@@ -12,7 +12,7 @@
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -2827,6 +2827,11 @@
   }
 
   onMount(() => {
+    const unsubscribeLanguage = subscribeLanguage(() => {
+      localeRevision++;
+      if (paletteOpen) paletteCommands = actions.listCommands();
+      closeContextMenu(false);
+    });
     const resizeViewport = () => {
       viewSize = { x: viewport.clientWidth, y: viewport.clientHeight };
       coreController.setAppState({
@@ -2864,6 +2869,7 @@
     };
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => {
+      unsubscribeLanguage();
       observer.disconnect();
       viewport.removeEventListener("wheel", onWheel);
       if (laserClearTimer !== null) clearTimeout(laserClearTimer);
@@ -2878,11 +2884,14 @@
       editorSession.destroy();
     };
   });
+  let localeRevision = $state(0);
+  function t(...args: Parameters<typeof translate>) { void localeRevision; return translate(...args); }
 </script>
 
 <div class="native-shell">
   <div class="native-toolbar native-main-toolbar" inert={!!gesture} aria-label={t("headings.shapes")}>
     <div class="native-tool-strip" role="toolbar" aria-label={t("headings.shapes")}>
+    <button aria-label={t("buttons.menu")} onclick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); showContextMenu(rect.left, rect.bottom); }}>{t("buttons.menu")}</button>
     {#if multiDraft}
       <button onclick={() => finishMultiDraft()} disabled={multiDraft.points.length < 2}>{t("buttons.done")}</button>
       <button onclick={() => { cancelMultiDraft(); setTool("selection"); }}>{t("buttons.cancel")}</button>
