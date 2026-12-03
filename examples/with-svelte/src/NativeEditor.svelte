@@ -221,8 +221,10 @@
     if (!bounds || !id || width <= 0 || height <= 0) return;
     untrack(() => {
       if (gesture || textEditor) { onUnfollow?.(); return; }
-      const target = zoomToFitBounds({ appState: coreController.getAppState(), bounds, fit: "contain" }).appState;
-      if (![target.scrollX, target.scrollY, target.zoom.value].every(Number.isFinite)) return;
+      const current = coreController.getAppState();
+      const target = zoomToFitBounds({ appState: current, bounds, fit: "contain" }).appState;
+      if (![target.scrollX, target.scrollY, target.zoom.value].every(Number.isFinite) ||
+          (current.scrollX === target.scrollX && current.scrollY === target.scrollY && current.zoom.value === target.zoom.value)) return;
       applyingFollowViewport = true;
       try {
         coreController.setAppState({ scrollX: target.scrollX, scrollY: target.scrollY, zoom: target.zoom });
