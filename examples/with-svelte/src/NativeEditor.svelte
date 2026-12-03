@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import StatsNumberInput from "./StatsNumberInput.svelte";
   import rough from "roughjs/bin/rough";
 
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
@@ -15,7 +16,7 @@
   import { createNativeActionRuntime } from "./native/actions";
   import { NativeSnapSession } from "./native/snapping";
   import type { SnapLine } from "@excalidraw/excalidraw/headless";
-  import type { ActionName } from "@excalidraw/excalidraw/headless";
+  import { getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
@@ -464,6 +465,39 @@
     };
     return { count: elements.length, selected: selected.length, all: bounds(elements), selection: bounds(selected) };
   });
+  let statsFields = $derived(appState.stats.open ? getNumericStatsFields(durableScene.elements, appState) : []);
+  let statsSelectionKey = $derived(JSON.stringify([selectedIds, editingGroupId, appState.croppingElementId, documentEpoch, interactionEpoch]));
+  function statsLabel(property: NumericStatsProperty) {
+    switch (property) {
+      case "x": return "X";
+      case "y": return "Y";
+      case "width": return t("stats.width");
+      case "height": return t("stats.height");
+      case "angle": return "°";
+      case "fontSize": return t("labels.fontSize");
+      case "gridStep": return "Grid step";
+    }
+  }
+  function applyStats(property: NumericStatsProperty, value: number, source: SceneFile, key: string) {
+    if (source !== durableScene || key !== statsSelectionKey || gesture || multiDraft || textEditor || appState.viewModeEnabled) return;
+    try {
+      const result = applyNumericStats(source.elements, coreController.getAppState(), property, value);
+      if (result.elements !== source.elements) {
+        commit(source, { ...source, elements: [...result.elements] });
+      } else if (result.gridStep !== undefined && result.gridStep !== appState.gridStep) {
+        coreController.setAppState({ gridStep: result.gridStep });
+        if (!collaborative) {
+          const next = { ...source, appState: { ...source.appState, gridStep: result.gridStep } };
+          editorSession.replaceDocument(next);
+          onChange(next);
+          onCommit?.(next);
+        }
+      }
+      actionError = "";
+    } catch (error) {
+      actionError = error instanceof Error ? error.message : String(error);
+    }
+  }
   let currentHint = $derived.by(() => {
     if (!appState.showHints || appState.viewModeEnabled || appState.zenModeEnabled) return "";
     if (appState.croppingElementId) return t("hints.leaveCropEditor", { shortcut_1: "Enter", shortcut_2: "Esc" });
@@ -1303,8 +1337,8 @@
 
   // Grid is an editor preference, not an element-history operation.
   function preserveGridPreferences(document: SceneFile): SceneFile {
-    if (collaborative || (document.appState.gridModeEnabled === appState.gridModeEnabled && document.appState.objectsSnapModeEnabled === appState.objectsSnapModeEnabled)) return document;
-    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled, objectsSnapModeEnabled: appState.objectsSnapModeEnabled } };
+    if (collaborative || (document.appState.gridModeEnabled === appState.gridModeEnabled && document.appState.objectsSnapModeEnabled === appState.objectsSnapModeEnabled && document.appState.gridStep === appState.gridStep)) return document;
+    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled, objectsSnapModeEnabled: appState.objectsSnapModeEnabled, gridStep: appState.gridStep } };
     editorSession.replaceDocument(next);
     return next;
   }
@@ -3172,6 +3206,16 @@
         <dt>{t("stats.selected")}</dt><dd>{statsSummary.selected}</dd>
         {#if statsSummary.selected}<dt>{t("stats.width")} × {t("stats.height")}</dt><dd>{statsSummary.selection.width} × {statsSummary.selection.height}</dd>{/if}
       </dl>
+      {#if statsFields.length}
+        <div class="stats-fields">
+          <strong>{t("stats.elementProperties")}</strong>
+          {#each statsFields as field (field.property)}
+            <StatsNumberInput {field} label={statsLabel(field.property)} document={durableScene}
+              selectionKey={statsSelectionKey} disabled={!!gesture || !!multiDraft || !!textEditor || !!appState.viewModeEnabled}
+              onCommit={(value, source, key) => applyStats(field.property, value, source, key)} />
+          {/each}
+        </div>
+      {/if}
     </aside>
   {/if}
   {#if exportOpen}
@@ -3314,6 +3358,8 @@
   .native-stats { position: absolute; right: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
   .native-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 13px; }
   .native-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .stats-fields { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid #9995; }
+  .native-stats { max-height: 65%; overflow: auto; }
 
   .native-search { position: absolute; z-index: 20; right: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
   .native-search input { font: inherit; padding: 8px; min-width: 0; }
