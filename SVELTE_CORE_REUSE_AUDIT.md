@@ -21,8 +21,11 @@
   re-save helper. MIME normalization preserves File.handle. The active handle
   is scoped to the local workspace, not serialized, and never used implicitly
   to overwrite a private file from a collaborative room.
+- Native internal element/group links use the original generation, parsing,
+  group resolution and viewport fit helpers. Navigation is limited to the
+  current document URL; full canvas link and embed UI are not migrated.
 - Remaining: full binding/midpoint/graph/linear gesture parity, collaborative
-  reversible wrap, internal links and embeds, editable stats and original
+  reversible wrap, embeds and full link UI, editable stats and original
   dialogs/mobile/accessibility/localization, unified offline history, bundle
   dependency removal and performance audit. Cross-editor room and file
   acceptance and comprehensive regression checks are outstanding.
