@@ -1,5 +1,47 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## SVELTE-FINAL-PARITY — implementation ledger (2026-12-03)
+
+Baseline observed at the start of this pass: `a65e5f2018ad4cacf13fcb78bf2d4b8ea67c8979`.
+Status describes source implementation, not runtime acceptance. "Implemented"
+means the specified path exists, "Partial" means limited coverage, "Missing"
+means no native counterpart was identified. No row is marked verified:
+tests, build, typecheck and CI were deliberately not invoked.
+
+| Original editor capability | Implementation | Remaining acceptance / gaps |
+| --- | --- | --- |
+| Ordinary shapes, independent drag/resize/rotate, grouping and frame membership | Implemented | Cross-editor document round trips and edge cases |
+| Arbitrary nested groups, frames, labels, mixed ordinary/elbow bindings | Partial | Unsupported graph combinations remain guarded; no blanket relaxation |
+| Linear selection, multiple vertex movement, deletion/duplication, finalize and click-built paths | Implemented for eligible elements | Midpoint click inserts and selects a vertex; keyboard movement uses the same validated core multi-point operation |
+| Segment editing and midpoint snapping | Partial | Supported midpoint/endpoint solver and complex elbow fixed segments; full midpoint drag and complex graph parity remain |
+| Raster crop, pan crop window, polygon finalize | Implemented for eligible elements | Rotated/linked/imported cases require acceptance |
+| Embeddables and internal links | Partial | Provider validation, sandbox and current-document navigation exist; complete clipping and link selection UI remain |
+| Properties, numeric statistics, library, search, export, context commands | Partial | Functional native implementations exist; original iconography, controls, dialogs and layout not identical |
+| Tool keyboard mappings | Implemented for supported tools | Shared original letter/digit metadata, preferred selection tool, localized shortcut help; tool lock/toggle cycling not fully migrated |
+| Sticky note, bucket fill, auto-shape tools | Missing native authoring | Do not expose unsupported actions as working |
+| Locale, RTL, theme and accessibility | Partial | Shared translations, modal focus, logical panel positioning; remaining literal labels, complete RTL and keyboard/screen-reader review |
+| Touch/pinch and stylus | Partial | Capture recovery on multi-touch promotion, palm interruption protection, pen mode, original pressure simulation, coalesced pen samples; real device acceptance and full mobile UI remain |
+| Room protocol, files, presence/follow, reconnect | Partial | Original wire/storage/reconciliation reused; delayed callbacks scoped to connection, stale encrypted cursor sends rejected; concurrent offline edits/reconnect and two-peer acceptance remain |
+| History and action architecture | Partial | Persistent core controller/session, shared action dispatcher and original collaborative history; offline fallback and duplicate host adapters still present |
+| React/ReactDOM/Jotai-free native runtime | Partial | Shortcut metadata and formatter are framework-neutral; lazy feature dependency audit and bundle verification remain |
+| Large-scene and gesture performance | Partial | Long freehand bounds no longer use spread arguments; scene transaction copies, cache allocation and real performance still need profiling |
+
+This pass additionally made room startup idempotent and cleaned up
+connection-scoped timers on disconnect. The original tool shortcut table is
+now shared via `packages/excalidraw/components/toolShortcuts.ts` by React
+and Svelte; shortcut formatting uses `i18nCore` rather than the React/Jotai
+locale hook. The native keyboard dispatch uses that table and a separate
+existing Shift+A elbow shortcut. Supported point insertion and nudging go
+through existing native adapters to the original linear editor rather than
+writing point arrays directly. Pen-mode controls and capture recovery are
+native host interaction code; element creation still uses original element
+constructors. No safety guards, document formats or wire schemas were
+intentionally weakened or replaced.
+
+The React fallback and production entry point are preserved. **This is not
+a declaration that migration is complete.** The detailed historical sections
+below retain the status at their respective implementation checkpoints.
+
 ## Numeric drag, ordinary arrow binding and room lifecycle continuation (implementation only)
 
 - Native numeric fields now support mouse/touch/pen label dragging through
