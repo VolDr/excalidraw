@@ -472,7 +472,9 @@
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       if (name === "undo") return undoAvailable;
       if (name === "redo") return redoAvailable;
-      if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) return viewSize.x > 0 && viewSize.y > 0;
+      if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) {
+        return viewSize.x > 0 && viewSize.y > 0 && (!name.startsWith("zoomToFit") || document.elements.some(el => !el.isDeleted));
+      }
       if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && nativeStyleTargets(document, ids).length === ids.length;
       if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && (editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
@@ -515,6 +517,9 @@
       }
       // Native point gestures still have their own guarded selection UI.
       delete patch.selectedLinearElement;
+      if ((patch.zoom && (!Number.isFinite(patch.zoom.value) || patch.zoom.value <= 0)) ||
+          (patch.scrollX !== undefined && !Number.isFinite(patch.scrollX)) ||
+          (patch.scrollY !== undefined && !Number.isFinite(patch.scrollY))) throw new Error("Action produced invalid viewport");
       if (patch.selectedElementIds) {
         const allowed = new Set(elements.filter((el) => !el.isDeleted && !isBoundToContainer(el)).map((el) => el.id));
         patch.selectedElementIds = Object.fromEntries(Object.entries(patch.selectedElementIds).filter(([id, selected]) => selected && allowed.has(id)));
@@ -745,7 +750,10 @@
     if (!selectedIds.length || textEditor || gesture) {
       return;
     }
-    if (actions.execute("duplicateSelection")) return;
+    if (nativeStyleTargets(scene, selectedIds, editingGroupId).length === selectedIds.length && !editingGroupId) {
+      actions.execute("duplicateSelection");
+      return;
+    }
     const result = duplicateSelection(scene, selectedIds, 24, editorSession);
     if (result.ids.length) {
       commit(scene, result.scene);
@@ -2049,13 +2057,13 @@
       finishCropMode();
       return;
     }
-    if (actions.handleKeyDown(event)) return;
+    if (actions.handleKeyDown(event) || event.defaultPrevented) return;
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
       duplicate();
       return;
     }
-    if ((event.key === "Delete" || event.key === "Backspace") && selectedIds.length) {
+    if (!cmd && (event.key === "Delete" || event.key === "Backspace") && selectedIds.length) {
       event.preventDefault();
       const next = deleteSelection(scene, selectedIds, editorSession);
       if (next.elements.some((el, i) => el.isDeleted !== scene.elements[i].isDeleted)) {
@@ -2440,7 +2448,7 @@
             Начало
             <select
               aria-label="Начальный наконечник стрелки"
-              value={styleTarget.startArrowhead ?? "none"}
+              value={commonValue(styleTargets, el => el.type === "arrow" ? el.startArrowhead ?? "none" : "none") ?? ""}
               onchange={(event) => changeStyle({ key: "startArrowhead", value: event.currentTarget.value === "none" ? null : event.currentTarget.value as "arrow" | "triangle" | "bar" | "circle" | "diamond" })}
             >
               <option value="none">Нет</option>
@@ -2455,7 +2463,7 @@
             Конец
             <select
               aria-label="Наконечник стрелки"
-              value={styleTarget.endArrowhead ?? "none"}
+              value={commonValue(styleTargets, el => el.type === "arrow" ? el.endArrowhead ?? "none" : "none") ?? ""}
               onchange={(event) => changeStyle({ key: "endArrowhead", value: event.currentTarget.value === "none" ? null : event.currentTarget.value as "arrow" | "triangle" | "bar" | "circle" | "diamond" })}
             >
               <option value="none">Нет</option>

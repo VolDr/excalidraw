@@ -1,5 +1,31 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Shared actions continuation (implementation only)
+
+- React and native Svelte now use the same typed action dispatcher. Native
+  registers 45 shared synchronous action definitions plus undo/redo
+  adapters sharing the original shortcut metadata; the React registration
+  wrappers own JSX panels. No synthetic React App instance is mounted.
+- Shared actions cover selection, group/ungroup, z-order, alignment,
+  distribution, locking, grid, property changes, typography, arrow types,
+  flip, basic duplication/deletion and viewport navigation.
+- The native host executes document actions on isolated scenes and checks
+  identity, revision, fractional order, finite geometry, locked elements
+  and reciprocal relationships before adopting results. Safe complete
+  multi-selection styling and font loading guards are implemented. List
+  marker continuation is a separate history operation for shared duplicate.
+- The original safe native frame and complex-group duplication/deletion
+  paths remain where shared action eligibility is not established.
+- Not yet migrated through the common registry: clipboard/file/dialog/menu
+  host actions, interactive linear/shape-switch/finalize commands, further
+  text/frame/crop actions, view/theme and other preference actions,
+  collaboration-specific commands. The native property UI is not a complete
+  replacement for all React action panels. Native object snapping/follow
+  still need their own real capabilities.
+- No build, test suite, typecheck or CI executed as requested; runtime and
+  bundle parity are unverified.
+
+
 ## Latest continuation from 26ae49d (implementation only)
 
 - Original grid toggle action extracted as `gridModeCore.ts`; React registers

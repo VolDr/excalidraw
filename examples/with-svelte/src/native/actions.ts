@@ -124,6 +124,11 @@ export function createNativeActionRuntime(options: Options) {
         return true;
       }, false);
     },
-    handleKeyDown(event: KeyboardEvent) { return dispatch(() => manager.handleKeyDown(event), false); },
+    handleKeyDown(event: KeyboardEvent) {
+      // Unmodified tool hotkeys are not in this registered action set.
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
+          event.key !== "Backspace" && event.key !== "Delete") return false;
+      return dispatch(() => manager.handleKeyDown(event), false);
+    },
   };
 }
