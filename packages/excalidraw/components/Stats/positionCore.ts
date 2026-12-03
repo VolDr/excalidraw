@@ -71,7 +71,9 @@ export const handlePositionChange: StatsChangeCallback<"x" | "y"> = ({
         nextCrop = {
           ...crop,
           y: clamp(
-            nextValue * (crop.naturalHeight / uncroppedHeight),
+            isFlippedByY
+              ? crop.naturalHeight - nextValue * (crop.naturalHeight / uncroppedHeight) - crop.height
+              : nextValue * (crop.naturalHeight / uncroppedHeight),
             0,
             crop.naturalHeight - crop.height,
           ),
@@ -92,8 +94,8 @@ export const handlePositionChange: StatsChangeCallback<"x" | "y"> = ({
 
     nextCrop = {
       ...crop,
-      x: clamp(crop.x + changeInX, 0, crop.naturalWidth - crop.width),
-      y: clamp(crop.y + changeInY, 0, crop.naturalHeight - crop.height),
+      x: clamp(crop.x + changeInX * crop.naturalWidth / uncroppedWidth, 0, crop.naturalWidth - crop.width),
+      y: clamp(crop.y + changeInY * crop.naturalHeight / uncroppedHeight, 0, crop.naturalHeight - crop.height),
     };
 
     scene.mutateElement(element, {
