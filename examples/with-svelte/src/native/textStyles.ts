@@ -7,6 +7,7 @@ import type {
 } from "@excalidraw/element/types";
 
 import { nativeEditableLabel } from "./boundText";
+import { nativeStickyLabel } from "./stickyNotes";
 import { isSafeBoundBox } from "./bindings";
 import { nativeStyleTarget, nativeStyleTargets } from "./styles";
 
@@ -40,6 +41,10 @@ export const nativeTypographyTarget = (
   const selected = scene.elements.find((element) => element.id === id);
   if (!selected || selected.isDeleted || selected.locked) {
     return null;
+  }
+
+  if (selected.type === "stickynote" && nativeStyleTarget(scene, selected.id, editingGroupId)) {
+    return nativeStickyLabel(scene, selected) ?? null;
   }
 
   // Standalone typography: preserve the existing conservative policy.
