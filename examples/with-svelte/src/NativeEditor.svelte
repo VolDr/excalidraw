@@ -12,7 +12,7 @@
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -327,6 +327,20 @@
       coreController.setAppState({ croppingElementId: null, isCropping: false });
     }
   }
+  function chooseTool(nextTool: NativeTool) {
+    if (nextTool === "selection" || nextTool === "lasso") {
+      coreController.setAppState({ preferredSelectionTool: { type: nextTool, initialized: true } });
+    }
+    setTool(nextTool);
+  }
+  function toolShortcut(nextTool: string) {
+    void localeRevision;
+    if (nextTool === "elbow") return getShortcutKey("Shift+A");
+    const config = TOOL_CONFIG[nextTool as keyof typeof TOOL_CONFIG];
+    if (!config) return "";
+    const letters = typeof config.letterKey === "string" ? [config.letterKey] : config.letterKey ?? [];
+    return [...letters.map(key => getShortcutKey(config.shiftKey ? `Shift+${key.toUpperCase()}` : key.toUpperCase())), ...(config.numericKey ? [config.numericKey] : [])].join(` ${t("helpDialog.or")} `);
+  }
   function setTool(nextTool: NativeTool) {
     if (statsDrag) return;
     if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
@@ -530,6 +544,7 @@
   let linkTarget = $state<{ id: string; version: number; epoch: number } | null>(null);
   let linkInput: HTMLInputElement;
   let exportOpen = $state(false);
+  let helpOpen = $state(false);
   let exportSelection = $state(true);
   let exportingNative = $state(false);
   let exportError = $state("");
@@ -966,6 +981,7 @@
       clearSnapping();
       paletteOpen = false;
       exportOpen = false;
+      helpOpen = false;
       contextMenu = null;
       embedDraft = null;
       activeEmbed = null;
@@ -1011,7 +1027,7 @@
     getDocument: () => durableScene,
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
-    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag,
+    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag && !helpOpen && !multiTouch,
     history: direction => direction === "undo" ? undo() : redo(),
     hostCommand: (name, value) => {
       switch (name) {
@@ -2113,6 +2129,7 @@
     }
     event.preventDefault();
     if (!multiTouch) {
+      if (gesture) publishRoomCursor(event, "up");
       cancelActiveGesture();
       multiTouch = true;
     }
@@ -2133,7 +2150,7 @@
     if (!pinch || !a || !b) return true;
     const distance = Math.hypot(a.x - b.x, a.y - b.y);
     const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    const nextZoom = Math.max(0.2, Math.min(5, pinch.state.zoom.value * distance / pinch.distance));
+    const nextZoom = tool === "freedraw" && appState.penMode ? pinch.state.zoom.value : Math.max(0.2, Math.min(5, pinch.state.zoom.value * distance / pinch.distance));
     const next = getViewportForZoomWithScrollConstraints({
       viewportX: pinch.center.x,
       viewportY: pinch.center.y,
@@ -2159,9 +2176,13 @@
   }
 
   function pointerDown(event: PointerEvent) {
-    if (statsDrag) return;
+    if (statsDrag || helpOpen) return;
+    if (event.pointerType === "pen" && !appState.penDetected) {
+      coreController.setAppState({ penDetected: true, penMode: true, currentItemStrokeVariability: "variable" });
+    }
     if (followedId && (event.button === 0 || event.button === 1)) onUnfollow?.();
     if (trackTouchDown(event) || multiTouch) return;
+    if (event.pointerType === "touch" && appState.penMode && !["selection", "lasso", "text", "hand"].includes(tool)) return;
     if (gesture || textEditor || (event.button !== 0 && event.button !== 1)) {
       return;
     }
@@ -2231,6 +2252,16 @@
           };
           return;
         } else if (index === null && !event.altKey) {
+          const segment = pickLinearSegmentMidpoint(el, start, 9 / zoom);
+          if (segment !== null) {
+            event.preventDefault();
+            const next = insertLinearMidpoint(scene, el.id, segment);
+            if (next !== scene) {
+              commit(scene, next);
+              coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: [segment + 1] } });
+            }
+            return;
+          }
           // Clicking outside a handle exits point editing, rather than moving
           // the full line as an unexpected side effect of a point edit.
           actions.execute("finalize");
@@ -2797,7 +2828,7 @@
   function handleKeys(event: KeyboardEvent) {
     if (statsDrag) { if (event.key === "Escape") { event.preventDefault(); cancelStatsDrag(); } return; }
     const target = event.target as HTMLElement;
-    if (paletteOpen || exportOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
+    if (paletteOpen || exportOpen || helpOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -2820,6 +2851,9 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
+    if (event.key === "?" && !cmd && !event.altKey && !multiDraft && !textEditor) {
+      event.preventDefault(); helpOpen = true; return;
+    }
     if (multiDraft) {
       if (event.key === "Escape" || event.key === "Enter") {
         event.preventDefault();
@@ -2841,7 +2875,17 @@
       event.preventDefault(); actions.execute("finalize"); return;
     }
     if (actions.handleKeyDown(event) || event.defaultPrevented) return;
-    if (appState.selectedLinearElement?.isEditing) return;
+    if (appState.selectedLinearElement?.isEditing) {
+      const editor = appState.selectedLinearElement;
+      const delta = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[event.key];
+      if (!appState.viewModeEnabled && !cmd && !event.altKey && delta && editor.selectedPointsIndices?.length) {
+        event.preventDefault();
+        const step = event.shiftKey ? 10 : effectiveGrid(event) ?? 1;
+        const next = translateLinearPoints(scene, editor.elementId, editor.selectedPointsIndices, { x: delta[0] * step, y: delta[1] * step });
+        if (next !== scene) commit(scene, next);
+      }
+      return;
+    }
     if (appState.viewModeEnabled) return;
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
@@ -2897,19 +2941,12 @@
     if (cmd || event.altKey) {
       return;
     }
-    const key = event.key.toLowerCase();
-    if (key === "v") setTool("selection");
-    if (key === "q") setTool("lasso");
-    if (key === "k") setTool("laser");
-    if (key === "r") setTool("rectangle");
-    if (key === "e") setTool("ellipse");
-    if (key === "d") setTool("diamond");
-    if (key === "l") setTool("line");
-    if (key === "a") setTool(event.shiftKey ? "elbow" : "arrow");
-    if (key === "t") setTool("text");
-    if (key === "p") setTool("freedraw");
-    if (key === "x" && !editingGroupId) setTool("eraser");
-    if (key === "f" && !editingGroupId) setTool("frame");
+    const nextTool = event.shiftKey && event.key.toLowerCase() === "a" ? "elbow" : findToolByKey(event.key, appState.preferredSelectionTool.type, event.shiftKey);
+    if (nextTool === "image") { event.preventDefault(); imageInput?.click(); return; }
+    if (!nextTool || ["stickynote", "bucketfill", "autoshape"].includes(nextTool)) return;
+    if (editingGroupId && (nextTool === "eraser" || nextTool === "frame")) return;
+    event.preventDefault();
+    setTool(nextTool as NativeTool);
   }
 
   onMount(() => {
@@ -3007,8 +3044,8 @@
     ] as item}
       <button
         class:active={tool === item[0]}
-        onclick={() => { setTool(item[0] as NativeTool); setSelectedIds([]); }}
-        title={item[1]}
+        onclick={() => { chooseTool(item[0] as NativeTool); setSelectedIds([]); }}
+        title={toolShortcut(item[0]) ? `${item[1]} (${toolShortcut(item[0])})` : item[1]}
         aria-pressed={tool === item[0]}
       >
         {item[1]}
@@ -3026,9 +3063,11 @@
       accept={NATIVE_IMAGE_TYPES.join(",")}
       bind:this={imageInput}
       onchange={importImage}
-      aria-label="Выбрать изображение"
+      aria-label={t("toolBar.image")}
     />
-    <button onclick={() => imageInput.click()}>{t("toolBar.image")}</button>
+    <button onclick={() => imageInput.click()} title={`${t("toolBar.image")} (${toolShortcut("image")})`}>{t("toolBar.image")}</button>
+    <button aria-pressed={appState.penMode} onclick={() => coreController.setAppState({ penMode: !appState.penMode, penDetected: true })}>{t("toolBar.penMode")}</button>
+    <button onclick={() => helpOpen = true} title={`${t("helpDialog.shortcuts")} (?)`}>{t("helpDialog.title")}</button>
     <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>{t("toolBar.library")} ({library.length})</button>
     <button disabled={!undoAvailable} onclick={() => actions.execute("undo")} aria-label={t("buttons.undo")} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
     <button disabled={!redoAvailable} onclick={() => actions.execute("redo")} aria-label={t("buttons.redo")} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
@@ -3082,9 +3121,9 @@
     >{t("labels.wrapSelectionInFrame")}</button>
     {#if selectedFrame}
       <label>
-        Название рамки
+        {t("labels.name")}
         <input type="text"
-          aria-label="Название рамки"
+          aria-label={t("labels.name")}
           value={selectedFrame.name ?? ""}
           onchange={(event) => {
             if (!selectedId) return;
@@ -3480,6 +3519,23 @@
       {/if}
     </aside>
   {/if}
+  {#if helpOpen}
+    <NativeModal label={t("helpDialog.shortcuts")} onClose={() => helpOpen = false}>
+      <div class="native-palette">
+        <strong>{t("helpDialog.shortcuts")}</strong>
+        <dl class="native-shortcuts">
+          {#each ["selection", "rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "image", "eraser", "frame", "laser", "hand"] as name}
+            <dt>{t(`toolBar.${name}` as Parameters<typeof t>[0])}</dt><dd>{toolShortcut(name)}</dd>
+          {/each}
+          <dt>{t("labels.arrowtype_elbowed")}</dt><dd>{toolShortcut("elbow")}</dd>
+          <dt>{t("buttons.undo")}</dt><dd>{getShortcutKey("CtrlOrCmd+Z")}</dd>
+          <dt>{t("buttons.redo")}</dt><dd>{getShortcutKey("CtrlOrCmd+Shift+Z")}</dd>
+          <dt>{t("helpDialog.title")}</dt><dd>?</dd>
+        </dl>
+        <button onclick={() => helpOpen = false}>{t("buttons.close")}</button>
+      </div>
+    </NativeModal>
+  {/if}
   {#if exportOpen}
     <NativeModal label={t("imageExportDialog.header")} busy={exportingNative} onClose={() => exportOpen = false}>
       <div class="native-palette">
@@ -3646,13 +3702,13 @@
   .native-embed iframe { display: block; width: 100%; height: 100%; border: 0; }
   .embed-close { position: absolute; right: 0; top: -34px; min-width: 32px; min-height: 32px; border: 1px solid #9995; border-radius: 6px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); cursor: pointer; }
   .native-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 85%; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #000a; color: white; font-size: 12px; text-align: center; }
-  .native-stats { position: absolute; right: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
+  .native-stats { position: absolute; inset-inline-end: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
   .native-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 13px; }
   .native-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
   .stats-fields { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid #9995; }
   .native-stats { max-height: 65%; overflow: auto; }
 
-  .native-search { position: absolute; z-index: 20; right: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
+  .native-search { position: absolute; z-index: 20; inset-inline-end: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
   .native-search input { font: inherit; padding: 8px; min-width: 0; }
   .search-nav { display: flex; align-items: center; gap: 6px; }
   .search-nav span { flex: 1; }
@@ -3660,7 +3716,9 @@
   .native-palette { display: grid; gap: 8px; width: 100%; color: inherit; }
   .native-palette input { padding: 10px; font: inherit; }
   .palette-results { display: grid; gap: 2px; max-height: min(50vh, 400px); overflow: auto; }
-  .palette-results button { text-align: left; padding: 9px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+  .native-shortcuts { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; }
+  .native-shortcuts dd { margin: 0; font-family: monospace; }
+  .palette-results button { text-align: start; padding: 9px; border: 0; background: transparent; color: inherit; cursor: pointer; }
   .palette-results button.active { background: #6965db22; }
 
   .native-shell { height: 100%; display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
