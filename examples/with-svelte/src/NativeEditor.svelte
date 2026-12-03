@@ -586,6 +586,7 @@
     const drag = statsDrag;
     if (!drag) return;
     statsDrag = null;
+    coreController.setAppState({ elementsToHighlight: null });
     // A remote replacement already supplied the new durable scene. Never
     // restore an older baseline over it.
     if (restore && drag.source === durableScene && drag.latest !== drag.source) onChange(drag.source);
@@ -602,6 +603,7 @@
       const next = result.elements === drag.source.elements ? drag.source : { ...drag.source, elements: [...result.elements] };
       if (finalize) {
         statsDrag = null;
+        coreController.setAppState({ elementsToHighlight: null });
         if (next !== drag.source) commit(drag.source, next);
         else {
           if (drag.latest !== drag.source) onChange(drag.source);
@@ -609,6 +611,7 @@
         }
       } else {
         statsDrag = { ...drag, latest: next, gridStep: result.gridStep ?? drag.state.gridStep };
+        coreController.setAppState({ elementsToHighlight: result.highlights ?? null });
         if (next !== drag.latest) onChange(next);
       }
       actionError = "";
@@ -2773,7 +2776,7 @@
   }
 
   function handleKeys(event: KeyboardEvent) {
-    if (statsDrag) { if (event.key === "Escape") cancelStatsDrag(); return; }
+    if (statsDrag) { if (event.key === "Escape") { event.preventDefault(); cancelStatsDrag(); } return; }
     const target = event.target as HTMLElement;
     if (paletteOpen || exportOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
