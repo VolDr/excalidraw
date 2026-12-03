@@ -1,5 +1,5 @@
 import {
-  AppWrap, actionToggleWrapCore, actionToggleLinearEditorCore, actionFinalizeCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
+  AppWrap, actionToggleWrapCore, actionToggleArrowBindingCore, actionToggleLinearEditorCore, actionFinalizeCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -26,6 +26,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionToggleArrowBindingCore,
   actionToggleLinearEditorCore, actionFinalizeCore,
   actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore,
   actionToggleWrapCore,
@@ -168,7 +169,7 @@ export function createNativeActionRuntime(options: Options) {
   const paletteCommands = new Set<ActionName>([
     "selectAll", "deselect", "group", "ungroup", "sendBackward", "bringForward", "sendToBack", "bringToFront",
     "alignTop", "alignBottom", "alignLeft", "alignRight", "alignVerticallyCentered", "alignHorizontallyCentered",
-    "distributeHorizontally", "distributeVertically", "toggleElementLock", "unlockAllElements", "gridMode", "objectsSnapMode",
+    "distributeHorizontally", "distributeVertically", "toggleElementLock", "unlockAllElements", "gridMode", "objectsSnapMode", "arrowBinding",
     "copyStyles", "pasteStyles", "copyAsPng", "copyAsSvg", "copyText", "duplicateSelection", "deleteSelectedElements",
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",

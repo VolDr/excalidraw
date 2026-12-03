@@ -170,6 +170,7 @@
     },
     "statusPublished": "Опубликовано",
     "sidebarLock": "Держать боковую панель открытой",
+    "updateFrameRendering": "Показывать фреймы",
     "selectAllElementsInFrame": "Выбрать все элементы фрейма",
     "removeAllElementsFromFrame": "Убрать все элементы из фрейма",
     "eyeDropper": "Взять образец цвета с холста",

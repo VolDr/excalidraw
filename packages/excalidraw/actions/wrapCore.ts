@@ -101,7 +101,13 @@ export class AppWrap {
   }
   restorableIds(elements: readonly ExcalidrawElement[], state: AppState): ReadonlySet<string> {
     if (!this.unwrapped || !this.compareSelection(this.unwrapped.selectedElementIds, state.selectedElementIds)) return new Set();
-    return new Set(this.unwrapped.containers.filter(entry => elements.some(el => el.id === entry.containerId && el.isDeleted && el.version === entry.deletedVersion && el.versionNonce === entry.deletedNonce)).map(entry => entry.containerId));
+    const byId = new Map(elements.map(el => [el.id, el]));
+    const valid = this.unwrapped.containers.filter(entry => {
+      const el = byId.get(entry.containerId);
+      return el?.isDeleted && el.version === entry.deletedVersion && el.versionNonce === entry.deletedNonce;
+    });
+    if (valid.length !== this.unwrapped.containers.length) { this.reset(); return new Set(); }
+    return new Set(valid.map(entry => entry.containerId));
   }
 
   toggle = (

@@ -1,5 +1,35 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Wrap, search, export and linear-editor continuation (implementation only)
+
+- Native registry includes 77 shared synchronous action definitions and
+  13 host/history adapters. Original React wrappers retain their
+  rendering and reuse the extracted implementation.
+- Reversible container wrapping uses the original AppWrap implementation,
+  per-editor cache and revision/nonce-authorized restoration of tombstones.
+  Native wrap is local-document only and guarded against locked/grouped
+  roots. Cache resets on selection change, undo/redo and document replacement.
+- Original canvas text/frame search is now a synchronous headless core;
+  React and Svelte supply debounce and UI independently. Native search has
+  result navigation and the original interactive highlight rendering.
+- Export preferences are shared and a native export dialog supports
+  selection, background, scale, embedded scene and dark output. Existing
+  top-level quick exports remain distinct. Stats show scene and selection
+  geometry/counts (read-only, not the complete original properties panel).
+  Hints cover the currently supported gestures only.
+- Original toggle-linear-editor, finalize, and point deletion/duplication
+  logic are shared. Native independent open lines/arrows support point
+  selection, Shift selection, point deletion and duplication, single-point
+  dragging, and finish. Multi-point drag and multi-click creation remain
+  outstanding. Arrow binding toggle controls supported creation/reconnection
+  paths and preserves unrelated existing relationships.
+- Remaining gaps: midpoint binding snapping, full linear/shape-switch
+  gesture parity, rich original stats and dialogs, live follow/element-link
+  navigation, active-file handles, and complete React-free verification.
+- Tests, typecheck, builds and CI were not executed as requested.
+
+
+
 ## Object snapping, palette and canvas action continuation (implementation only)
 
 - Native registry now includes 66 shared synchronous action definitions

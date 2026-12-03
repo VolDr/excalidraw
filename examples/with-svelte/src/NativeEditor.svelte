@@ -211,6 +211,9 @@
     };
   }
 
+  function bindingEnabled(event: Pick<PointerEvent, "ctrlKey" | "metaKey">) {
+    return appState.bindingPreference !== "disabled" && !event.ctrlKey && !event.metaKey;
+  }
   function effectiveGrid(event: Pick<PointerEvent, "ctrlKey" | "metaKey">): NullableGridSize {
     return appState.gridModeEnabled && !event.ctrlKey && !event.metaKey
       ? appState.gridSize as NullableGridSize : null;
@@ -329,11 +332,13 @@
   let exportingNative = $state(false);
   let exportError = $state("");
   let projectNameDraft = $state("");
+  let exportNameInput: HTMLInputElement;
   function openExport() {
     exportSelection = selectedIds.length > 0;
     projectNameDraft = appState.name ?? "";
     exportError = "";
     exportOpen = true;
+    void tick().then(() => exportNameInput?.focus());
   }
   async function saveImage(format: "png" | "svg" | "clipboard") {
     if (exportingNative || gesture || textEditor) return;
@@ -367,7 +372,7 @@
     if (!appState.showHints || appState.viewModeEnabled || appState.zenModeEnabled) return "";
     if (appState.croppingElementId) return t("hints.leaveCropEditor", { shortcut_1: "Enter", shortcut_2: "Esc" });
     if (tool === "freedraw") return t("hints.freeDraw");
-    if (tool === "text") return t("hints.text");
+    if (tool === "text") return "Нажмите на холст, чтобы ввести текст.";
     if (tool === "selection" && selectedIds.length === 0) return "Перемещайте холст средней кнопкой мыши или инструментом «Рука»." ;
     return "";
   });
@@ -824,6 +829,8 @@
         setTool("selection");
       }
       if (patch.selectedElementIds) {
+        const currentLinear = coreController.getAppState().selectedLinearElement;
+        if (currentLinear && !patch.selectedElementIds[currentLinear.elementId]) coreController.setAppState({ selectedLinearElement: null });
         const crop = coreController.getAppState().croppingElementId;
         if (crop && !patch.selectedElementIds[crop]) finishCropMode();
       }
@@ -1783,7 +1790,7 @@
     }
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
-    if (paletteOpen || (appState.viewModeEnabled && tool !== "hand")) return;
+    if (paletteOpen || exportOpen || (appState.viewModeEnabled && tool !== "hand")) return;
     clearSnapping();
     if (tool === "selection" && event.button === 0 && appState.croppingElementId) {
       const crop = cropHandleAt(start, event.pointerType);
@@ -2166,13 +2173,13 @@
         const element = g.original.elements.find((item) => item.id === g.id);
         const next = g.endpoint && element &&
           isNativeLinkedArrow(g.original, element)
-          ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point)
+          ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
-            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point)
+            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
           : g.endpoint && element && canEditElbowEndpoints(element)
-            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point)
+            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
           : g.endpoint && element && nativeComplexElbowEndpoints(g.original, element.id)
-            ? reconnectNativeComplexElbowEndpoint(g.original, g.id, g.endpoint, point)
+            ? reconnectNativeComplexElbowEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
             : g.pointIndex !== null
               ? updateLinearPoint(g.original, g.id, g.pointIndex, point)
               : g.original;
@@ -2288,7 +2295,7 @@
         const next = tool === "elbow"
           ? routed
           : preview.type === "arrow"
-            ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event))
+            ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event), bindingEnabled(event))
             : plain;
         if (tool === "elbow" && routed === plain) {
           clearSnapping();
@@ -2540,6 +2547,7 @@
     {/if}
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
     <button aria-pressed={appState.objectsSnapModeEnabled} onclick={() => actions.execute("objectsSnapMode")}>{t("buttons.objectsSnapMode")}</button>
+    <button aria-pressed={appState.bindingPreference === "enabled"} onclick={() => actions.execute("arrowBinding")}>{t("labels.arrowBinding")}</button>
     <button aria-pressed={appState.viewModeEnabled} onclick={() => actions.execute("viewMode")}>{t("labels.viewMode")}</button>
     <button aria-pressed={appState.zenModeEnabled} onclick={() => actions.execute("zenMode")}>{t("buttons.zenMode")}</button>
     <button aria-pressed={appState.frameRendering.enabled} onclick={() => actions.execute("updateFrameRendering")}>{t("labels.updateFrameRendering")}</button>
@@ -2950,7 +2958,7 @@
     <div class="palette-backdrop" role="presentation" onclick={(event) => { if (!exportingNative && event.target === event.currentTarget) exportOpen = false; }}>
       <section role="dialog" aria-modal="true" aria-label={t("imageExportDialog.header")} class="native-palette" onkeydown={(event) => { if (event.key === "Escape" && !exportingNative) { event.stopPropagation(); exportOpen = false; viewport.focus(); } }}>
         <strong>{t("imageExportDialog.header")}</strong>
-        <label>{t("labels.fileTitle")} <input bind:value={projectNameDraft} onchange={() => actions.execute("changeProjectName", projectNameDraft.trim() || null)} /></label>
+        <label>{t("labels.fileTitle")} <input bind:this={exportNameInput} bind:value={projectNameDraft} onchange={() => actions.execute("changeProjectName", projectNameDraft.trim() || null)} /></label>
         <label><input type="checkbox" checked={appState.exportBackground} onchange={(event) => actions.execute("changeExportBackground", event.currentTarget.checked)} /> {t("imageExportDialog.label.withBackground")}</label>
         <label><input type="checkbox" checked={appState.exportEmbedScene} onchange={(event) => actions.execute("changeExportEmbedScene", event.currentTarget.checked)} /> {t("imageExportDialog.label.embedScene")}</label>
         <label><input type="checkbox" checked={appState.exportWithDarkMode} onchange={(event) => actions.execute("exportWithDarkMode", event.currentTarget.checked)} /> {t("imageExportDialog.label.darkMode")}</label>

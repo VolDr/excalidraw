@@ -107,10 +107,11 @@ export const reconnectNativeComplexElbowEndpoint = (
   id: string,
   end: End,
   at: Point,
+  bindingEnabled = true,
 ): SceneFile => {
   const arrow = nativeEditableComplexElbow(scene, id);
   if (!arrow || !finite(at)) return scene;
-  const target = findTarget(scene, at);
+  const target = bindingEnabled ? findTarget(scene, at) : null;
   const opposite = arrow[end === "start" ? "endBinding" : "startBinding"];
   if (target?.id === opposite?.elementId) return scene;
 

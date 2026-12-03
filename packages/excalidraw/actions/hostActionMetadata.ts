@@ -79,7 +79,7 @@ export const isCommandPaletteToggleShortcut = (event: Pick<KeyboardEvent, "altKe
 
 export const commandPaletteMetadata = {
   name: "commandPalette",
-  label: "labels.commandPalette",
+  label: "commandPalette.title",
   viewMode: true,
   trackEvent: false,
   keyTest: isCommandPaletteToggleShortcut,

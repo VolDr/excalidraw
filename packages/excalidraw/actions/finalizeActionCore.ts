@@ -100,7 +100,7 @@ export const actionFinalizeCore = {
         const angleLocked = shouldRotateWithDiscreteAngle(event);
         const effectiveGridSize = event[KEYS.CTRL_OR_CMD]
           ? null
-          : (app.getEffectiveGridSize?.() ?? (appState.gridModeEnabled ? appState.gridSize : null));
+          : (app.getEffectiveGridSize ? app.getEffectiveGridSize() : null);
 
         const draggedPoints: PointsPositionUpdates =
           selectedPointsIndices.reduce((map, index) => {
@@ -130,7 +130,7 @@ export const actionFinalizeCore = {
             newArrow,
             altKey: event.altKey,
             angleLocked,
-            gridSize: (app.getEffectiveGridSize?.() ?? (appState.gridModeEnabled ? appState.gridSize : null)),
+            gridSize: (app.getEffectiveGridSize ? app.getEffectiveGridSize() : null),
           },
         );
       } else if (isLineElement(element)) {

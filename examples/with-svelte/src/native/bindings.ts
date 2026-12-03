@@ -355,6 +355,7 @@ export function reconnectNativeOrbitEndpoint(
   arrowId: string,
   endpoint: End,
   pointer: Point,
+  bindingEnabled = true,
 ): SceneFile {
   if (![pointer.x, pointer.y].every(Number.isFinite)) {
     return scene;
@@ -389,7 +390,7 @@ export function reconnectNativeOrbitEndpoint(
   ];
   let selected: Box | null = null;
   const map = nativeElementsMap(scene);
-  for (let i = scene.elements.length - 1; i >= 0; i--) {
+  for (let i = bindingEnabled ? scene.elements.length - 1 : -1; i >= 0; i--) {
     const item = scene.elements[i];
     if (!isBox(item) || item.isDeleted || !hitTest(item, pointer, 10, map)) {
       continue;
@@ -643,8 +644,9 @@ export function appendNativeArrow(
   element: ExcalidrawElement,
   startAt: Point,
   endAt: Point,
+  bindingEnabled = true,
 ): SceneFile {
-  if (!isTwoPointArrow(element)) {
+  if (!bindingEnabled || !isTwoPointArrow(element)) {
     return { ...scene, elements: [...scene.elements, element] };
   }
   const startBox = findTarget(scene, startAt);
@@ -715,6 +717,7 @@ export function reconnectNativeEndpoint(
   arrowId: string,
   endpoint: End,
   pointer: Point,
+  bindingEnabled = true,
 ): SceneFile {
   if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) {
     return scene;
@@ -728,7 +731,7 @@ export function reconnectNativeEndpoint(
   const oldBinding = endpoint === "start" ? el.startBinding : el.endBinding;
   const otherBinding =
     opposite === "start" ? el.startBinding : el.endBinding;
-  const found = findTarget(scene, pointer);
+  const found = bindingEnabled ? findTarget(scene, pointer) : null;
   const shape = found?.id === otherBinding?.elementId ? null : found;
   const target = shape ? outline(scene, shape, before[opposite]) : pointer;
   if (

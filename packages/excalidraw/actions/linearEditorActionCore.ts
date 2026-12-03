@@ -34,7 +34,7 @@ export const actionToggleLinearEditorCore = {
   perform(elements, appState, _, app) {
     const target = app.scene.getSelectedElements(appState)[0];
     if (!target || !isLinearElement(target) || isElbowArrow(target)) return false;
-    const editor = appState.selectedLinearElement ?? new LinearElementEditor(target, app.scene.getNonDeletedElementsMap());
+    const editor = appState.selectedLinearElement?.elementId === target.id ? appState.selectedLinearElement : new LinearElementEditor(target, app.scene.getNonDeletedElementsMap());
 
     const selectedElement = app.scene.getElement(
       editor.elementId,
@@ -48,6 +48,7 @@ export const actionToggleLinearEditorCore = {
     };
 
     return {
+      elements: app.scene.getElementsIncludingDeleted(),
       appState: {
         ...appState,
         selectedLinearElement,
