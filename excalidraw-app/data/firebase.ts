@@ -1,11 +1,5 @@
-import { reconcileElements } from "@excalidraw/excalidraw";
+import { reconcileElements, decompressData, encryptData, decryptData, restoreElements, getSyncableElements } from "@excalidraw/excalidraw/headless";
 import { MIME_TYPES, toBrandedType } from "@excalidraw/common";
-import { decompressData } from "@excalidraw/excalidraw/data/encode";
-import {
-  encryptData,
-  decryptData,
-} from "@excalidraw/excalidraw/data/encryption";
-import { restoreElements } from "@excalidraw/excalidraw/data/restore";
 import { getSceneVersion } from "@excalidraw/element";
 import { initializeApp } from "firebase/app";
 import {
@@ -32,10 +26,8 @@ import type {
 
 import { FILE_CACHE_MAX_AGE_SEC } from "../app_constants";
 
-import { getSyncableElements } from ".";
 
-import type { SyncableExcalidrawElement } from ".";
-import type Portal from "../collab/Portal";
+import type { SyncableExcalidrawElement } from "@excalidraw/excalidraw/headless";
 import type { Socket } from "socket.io-client";
 
 // private
@@ -128,8 +120,10 @@ class FirebaseSceneVersionCache {
   };
 }
 
+export type RoomStorageConnection = { socket: Socket | null; roomId: string | null; roomKey: string | null };
+
 export const isSavedToFirebase = (
-  portal: Portal,
+  portal: RoomStorageConnection,
   elements: readonly ExcalidrawElement[],
 ): boolean => {
   if (portal.socket && portal.roomId && portal.roomKey) {
@@ -185,7 +179,7 @@ const createFirebaseSceneDocument = async (
 };
 
 export const saveToFirebase = async (
-  portal: Portal,
+  portal: RoomStorageConnection,
   elements: readonly SyncableExcalidrawElement[],
   appState: AppState,
 ) => {
