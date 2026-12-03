@@ -830,8 +830,9 @@ export function nativeLinkedEndpoints(
  * it in empty space detaches the old shape. Existing opposite binding remains.
  */
 export function canReconnectNativeArrow(scene: SceneFile, el: ExcalidrawElement): el is ExcalidrawArrowElement {
-  if (isNativeLinkedArrow(scene, el) || isNativeMultiLinkedArrow(scene, el)) return true;
-  return el.type === "arrow" && canEditNativeLinearPoints(el) &&
+  if (el.type !== "arrow") return false;
+  if (el.startBinding || el.endBinding) return isNativeLinkedArrow(scene, el) || isNativeMultiLinkedArrow(scene, el);
+  return canEditNativeLinearPoints(el) &&
     !scene.elements.some(other => other.id !== el.id && !other.isDeleted &&
       (other.boundElements?.some(ref => ref.id === el.id) ||
         (other.type === "text" && other.containerId === el.id)));
@@ -888,10 +889,7 @@ export function reconnectNativeEndpoint(
   const resultArrow = updated.elements.find((item) => item.id === arrowId);
   if (
     !resultArrow ||
-    (!isNativeLinkedArrow(updated, resultArrow) && !isNativeMultiLinkedArrow(updated, resultArrow) &&
-      !((isTwoPointArrow(resultArrow) || isMultiArrowCandidate(resultArrow)) &&
-        !resultArrow.startBinding &&
-        !resultArrow.endBinding))
+    !canReconnectNativeArrow(updated, resultArrow)
   ) {
     return scene;
   }
