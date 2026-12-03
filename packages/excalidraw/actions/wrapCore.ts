@@ -50,6 +50,7 @@ type UnwrappedContainer = {
   containerId: ExcalidrawTextContainer["id"];
   deletedVersion?: number;
   deletedNonce?: number;
+  remoteDependencies?: readonly Pick<ExcalidrawElement, "id" | "version" | "versionNonce">[];
   textId: ExcalidrawTextElement["id"];
   baseFontSize: ExcalidrawTextElement["baseFontSize"];
   labelPosition: ExcalidrawTextElement["labelPosition"];
@@ -108,6 +109,24 @@ export class AppWrap {
     });
     if (valid.length !== this.unwrapped.containers.length) { this.reset(); return new Set(); }
     return new Set(valid.map(entry => entry.containerId));
+  }
+
+  /** A peer edit to the freed text, former container or affected arrows
+   * invalidates the reversible restoration cache. Unrelated peer edits do
+   * not discard it. Never authorize restoration on an obsolete revision. */
+  retainAfterRemoteUpdate(elements: readonly ExcalidrawElement[], state: AppState) {
+    if (!this.unwrapped) return;
+    this.retainSelection(state.selectedElementIds);
+    if (!this.unwrapped) return;
+    this.restorableIds(elements, state);
+    if (!this.unwrapped) return;
+    const byId = new Map(elements.map(el => [el.id, el]));
+    if (this.unwrapped.containers.some(entry =>
+      !entry.remoteDependencies || entry.remoteDependencies.some(dep => {
+        const current = byId.get(dep.id);
+        return !current || current.version !== dep.version || current.versionNonce !== dep.versionNonce;
+      })
+    )) this.reset();
   }
 
   toggle = (
@@ -279,6 +298,9 @@ export class AppWrap {
       const container = elements.find(el => el.id === entry.containerId);
       entry.deletedVersion = container?.version;
       entry.deletedNonce = container?.versionNonce;
+      const ids = new Set([entry.textId, ...entry.arrows.map(arrow => arrow.id)]);
+      entry.remoteDependencies = elements.filter(el => ids.has(el.id))
+        .map(({ id, version, versionNonce }) => ({ id, version, versionNonce }));
     }
     this.unwrapped = {
       selectedElementIds: selection.selectedElementIds,
