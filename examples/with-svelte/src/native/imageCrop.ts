@@ -52,7 +52,7 @@ export function cropNativeImageCenter(
 export function applyNativeCropGesture(
   scene: SceneFile,
   id: string,
-  intent: Extract<Parameters<CoreEditorSession<SceneFile>["previewImageCropDocument"]>[2], { kind: "handle" | "uncrop" }>,
+  intent: Extract<Parameters<CoreEditorSession<SceneFile>["previewImageCropDocument"]>[2], { kind: "handle" | "uncrop" | "move" }>,
   naturalSize: { width: number; height: number },
   session?: CoreEditorSession<SceneFile>,
 ): SceneFile {

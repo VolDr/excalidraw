@@ -16,7 +16,6 @@ import {
   dragSelectedElements,
   getCommonBounds,
   getCommonFrameId,
-  getElementAbsoluteCoords,
   getElementsInGroup,
   getElementsInResizingFrame,
   getElementWithTransformHandleType,
@@ -24,7 +23,7 @@ import {
   getResizeArrowDirection,
   getResizeOffsetXY,
   getTransformHandleTypeFromCoords,
-  getUncroppedWidthAndHeight,
+  moveCropRegion,
   handleFocusPointPointerDown,
   hitElementBoundingBoxOnly,
   isBindingElement,
@@ -47,15 +46,8 @@ import {
   updateFrameMembershipOfSelectedElements,
 } from "@excalidraw/element";
 import {
-  clamp,
   pointDistance,
   pointFrom,
-  pointRotateRads,
-  vector,
-  vectorDot,
-  vectorFromPoint,
-  vectorNormalize,
-  vectorSubtract,
 } from "@excalidraw/math";
 
 import type { TransformHandleType } from "@excalidraw/element";
@@ -882,83 +874,18 @@ export class AppSelectionTool {
               this.app.imageCache.get(croppingElement.fileId)?.image;
 
             if (image && !(image instanceof Promise)) {
-              const uncroppedSize = getUncroppedWidthAndHeight(croppingElement);
-              // moved by what the drag moved since the previous pointer move
-              // (locked to an axis with shift, as dragging elements is), so
-              // that the image moves back right away after being dragged past
-              // its edge
+              // Use the incremental delta so reversing at a clamped edge
+              // immediately moves the image back.
               const { lastOffset } = pointerDownState.drag;
-              const instantDragOffset = vector(
-                dragOffset.x - lastOffset.x,
-                dragOffset.y - lastOffset.y,
-              );
+              const nextCrop = moveCropRegion(croppingElement, elementsMap,
+                image.naturalWidth, image.naturalHeight, {
+                  x: dragOffset.x - lastOffset.x,
+                  y: dragOffset.y - lastOffset.y,
+                });
               pointerDownState.drag.lastOffset = dragOffset;
-
-              // to reduce cursor:image drift, we need to take into account
-              // the canvas image element scaling so we can accurately
-              // track the pixels on movement
-              instantDragOffset[0] *= image.naturalWidth / uncroppedSize.width;
-              instantDragOffset[1] *=
-                image.naturalHeight / uncroppedSize.height;
-
-              const [x1, y1, x2, y2, cx, cy] = getElementAbsoluteCoords(
-                croppingElement,
-                elementsMap,
-              );
-
-              const topLeft = vectorFromPoint(
-                pointRotateRads(
-                  pointFrom(x1, y1),
-                  pointFrom(cx, cy),
-                  croppingElement.angle,
-                ),
-              );
-              const topRight = vectorFromPoint(
-                pointRotateRads(
-                  pointFrom(x2, y1),
-                  pointFrom(cx, cy),
-                  croppingElement.angle,
-                ),
-              );
-              const bottomLeft = vectorFromPoint(
-                pointRotateRads(
-                  pointFrom(x1, y2),
-                  pointFrom(cx, cy),
-                  croppingElement.angle,
-                ),
-              );
-              const topEdge = vectorNormalize(
-                vectorSubtract(topRight, topLeft),
-              );
-              const leftEdge = vectorNormalize(
-                vectorSubtract(bottomLeft, topLeft),
-              );
-
-              // project instantDrafOffset onto leftEdge and topEdge to decompose
-              const offsetVector = vector(
-                vectorDot(instantDragOffset, topEdge),
-                vectorDot(instantDragOffset, leftEdge),
-              );
-
-              const nextCrop = {
-                ...crop,
-                x: clamp(
-                  crop.x -
-                    offsetVector[0] * Math.sign(croppingElement.scale[0]),
-                  0,
-                  image.naturalWidth - crop.width,
-                ),
-                y: clamp(
-                  crop.y -
-                    offsetVector[1] * Math.sign(croppingElement.scale[1]),
-                  0,
-                  image.naturalHeight - crop.height,
-                ),
-              };
-
-              this.app.scene.mutateElement(croppingElement, {
-                crop: nextCrop,
-              });
+              if (nextCrop && nextCrop !== crop) {
+                this.app.scene.mutateElement(croppingElement, { crop: nextCrop });
+              }
 
               return true;
             }

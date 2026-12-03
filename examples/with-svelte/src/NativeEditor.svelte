@@ -376,7 +376,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop";
+    action: "draw" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -385,6 +385,7 @@
     ids: string[];
     handle: Handle | null;
     crop?: { handle: TransformHandleDirection; offset: Point; width: number; height: number };
+    cropPan?: { width: number; height: number; lastOffset: Point };
     endpoint: Endpoint | null;
     pointIndex: number | null;
     initialSelection: string[];
@@ -1416,7 +1417,21 @@
         };
         return;
       }
-      if (pickElement(scene.elements, start, 8 / zoom)?.id === appState.croppingElementId) return;
+      const hit = pickElement(scene.elements, start, 8 / zoom);
+      if (hit?.id === appState.croppingElementId) {
+        const image = hit.type === "image" && hit.fileId ? imageCache.get(hit.fileId) : null;
+        if (hit.type === "image" && hit.crop && image) {
+          viewport.setPointerCapture(event.pointerId);
+          gesture = {
+            pointerId: event.pointerId, action: "crop-move", start, original: scene, latest: scene,
+            initialPan: { ...pan }, id: hit.id, ids: [hit.id], handle: null,
+            cropPan: { width: image.naturalWidth, height: image.naturalHeight, lastOffset: { x: 0, y: 0 } },
+            endpoint: null, pointIndex: null, initialSelection: [...selectedIds],
+            draft: null, changed: false, points: [start], pressures: [],
+          };
+        }
+        return;
+      }
       finishCropMode();
     }
     // Alt-click on a selected internal point removes it; Alt-click on a
@@ -1664,6 +1679,19 @@
       }, crop, editorSession);
       coreController.setAppState({ isCropping: next !== g.original });
       applyGesturePreview(g, next);
+    } else if (g.action === "crop-move" && g.cropPan && g.id) {
+      const crop = g.cropPan;
+      const offset = {
+        x: event.shiftKey && Math.abs(dx) < Math.abs(dy) ? 0 : dx,
+        y: event.shiftKey && Math.abs(dy) < Math.abs(dx) ? 0 : dy,
+      };
+      const delta = { x: offset.x - crop.lastOffset.x, y: offset.y - crop.lastOffset.y };
+      crop.lastOffset = offset;
+      if (!delta.x && !delta.y) return;
+      const next = applyNativeCropGesture(g.latest, g.id, {
+        kind: "move", width: crop.width, height: crop.height, offset: delta,
+      }, crop, editorSession);
+      applyGesturePreview(g, next);
     } else if (g.action === "erase") {
       eraseAt(point);
     } else if (g.action === "laser") {
@@ -1784,7 +1812,7 @@
     }
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
       g.changed
     ) {
       // The move was previewed in-place; record the *original* scene once.
@@ -1873,7 +1901,7 @@
     const g = gesture;
     if (!g) return;
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
       g.changed
     ) {
       onChange(g.original);

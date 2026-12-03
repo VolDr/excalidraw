@@ -3,7 +3,7 @@ import { getTextAnchorRatios } from "./newElement";
 import { redrawTextBoundingBox } from "./textElement";
 import { normalizeText } from "./textMeasurements";
 import { updateBoundElements } from "./binding";
-import { cropElement, getUncroppedImageElement, uncropElementSides } from "./cropElement";
+import { cropElement, getUncroppedImageElement, uncropElementSides, moveCropRegion } from "./cropElement";
 import type { TransformHandleDirection } from "./transformHandles";
 import { pointFrom, pointRotateRads } from "@excalidraw/math";
 import type { ElementsMap, SceneElementsMap } from "./types";
@@ -577,7 +577,8 @@ export class CoreEditorSession<
     id: string,
     intent: { kind: "reset" } | { kind: "center"; width: number; height: number } |
       { kind: "handle"; width: number; height: number; handle: TransformHandleDirection; point: { x: number; y: number }; shouldResizeFromCenter?: boolean; shouldMaintainAspectRatio?: boolean } |
-      { kind: "uncrop"; handle: TransformHandleDirection; mirrored?: boolean },
+      { kind: "uncrop"; handle: TransformHandleDirection; mirrored?: boolean } |
+      { kind: "move"; width: number; height: number; offset: { x: number; y: number } },
   ): TDoc {
     this.assertOpen();
     const element = original.elements.find((item) => item.id === id);
@@ -597,6 +598,12 @@ export class CoreEditorSession<
         const update = uncropElementSides(element, elementsMap, intent.handle, intent.mirrored);
         if (!update) return original;
         next = newElementWith(element, update);
+      } else if (intent.kind === "move") {
+        if (![intent.width, intent.height].every((n) => Number.isFinite(n) && n > 0) ||
+            ![intent.offset.x, intent.offset.y].every(Number.isFinite)) return original;
+        const crop = moveCropRegion(element, elementsMap, intent.width, intent.height, intent.offset);
+        if (!crop || crop === element.crop) return original;
+        next = newElementWith(element, { crop });
       } else if (intent.kind === "handle") {
         if (![intent.width, intent.height].every((n) => Number.isFinite(n) && n > 0) ||
             ![intent.point.x, intent.point.y].every(Number.isFinite)) return original;

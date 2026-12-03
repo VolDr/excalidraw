@@ -3,6 +3,8 @@ import {
   pointFrom,
   pointRotateRads,
   vectorFromPoint,
+  vector,
+  vectorDot,
   vectorNormalize,
   vectorSubtract,
   vectorAdd,
@@ -356,4 +358,32 @@ export const getFlipAdjustedCropPosition = (
     x: cropX / (crop.naturalWidth / width),
     y: cropY / (crop.naturalHeight / height),
   };
+};
+
+/** Move the image underneath its fixed crop window by an incremental scene delta.
+ * Shared by both editor hosts; retain the original projection and edge clamping.
+ */
+export const moveCropRegion = (
+  element: ExcalidrawImageElement,
+  elementsMap: ElementsMap,
+  naturalWidth: number,
+  naturalHeight: number,
+  offset: { x: number; y: number },
+): ImageCrop | null => {
+  const crop = element.crop;
+  if (!crop) return null;
+  const uncroppedSize = getUncroppedWidthAndHeight(element);
+  const instantDragOffset = vector(
+    offset.x * naturalWidth / uncroppedSize.width,
+    offset.y * naturalHeight / uncroppedSize.height,
+  );
+  const [x1, y1, x2, y2, cx, cy] = getElementAbsoluteCoords(element, elementsMap);
+  const topLeft = vectorFromPoint(pointRotateRads(pointFrom(x1, y1), pointFrom(cx, cy), element.angle));
+  const topRight = vectorFromPoint(pointRotateRads(pointFrom(x2, y1), pointFrom(cx, cy), element.angle));
+  const bottomLeft = vectorFromPoint(pointRotateRads(pointFrom(x1, y2), pointFrom(cx, cy), element.angle));
+  const topEdge = vectorNormalize(vectorSubtract(topRight, topLeft));
+  const leftEdge = vectorNormalize(vectorSubtract(bottomLeft, topLeft));
+  const x = clamp(crop.x - vectorDot(instantDragOffset, topEdge) * Math.sign(element.scale[0]), 0, naturalWidth - crop.width);
+  const y = clamp(crop.y - vectorDot(instantDragOffset, leftEdge) * Math.sign(element.scale[1]), 0, naturalHeight - crop.height);
+  return x === crop.x && y === crop.y ? crop : { ...crop, x, y };
 };
