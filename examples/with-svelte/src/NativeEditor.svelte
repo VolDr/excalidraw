@@ -5,13 +5,13 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
-  import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds } from "@excalidraw/element";
+  import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
-  import type { RoomCursor } from "./native/room";
+  import type { RoomCursor, RoomViewport } from "./native/room";
   import { createNativeActionRuntime } from "./native/actions";
   import { NativeSnapSession } from "./native/snapping";
   import type { SnapLine } from "@excalidraw/excalidraw/headless";
@@ -150,10 +150,14 @@
     library?: LibraryItems;
     onLibraryChange?: (items: LibraryItems) => void;
     roomCursors?: readonly RoomCursor[];
+    followedId?: string | null;
+    followedViewport?: RoomViewport | null;
+    onUnfollow?: () => void;
+    onViewportChange?: (bounds: RoomViewport) => void;
     onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
+  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor, followedId = null, followedViewport = null, onUnfollow, onViewportChange }: Props = $props();
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let libraryError = $state("");
@@ -191,8 +195,39 @@
     x: appState.scrollX * zoom,
     y: appState.scrollY * zoom,
   });
+  let applyingFollowViewport = false;
   const unsubscribeCore = coreController.onUpdate(() => {
-    appState = coreController.getAppState();
+    const next = coreController.getAppState();
+    if (!applyingFollowViewport && followedId &&
+        (next.scrollX !== appState.scrollX || next.scrollY !== appState.scrollY || next.zoom.value !== appState.zoom.value)) {
+      onUnfollow?.();
+    }
+    appState = next;
+  });
+
+  // Relay only camera changes, not every selection/scene subscription update.
+  let lastViewportKey = "";
+  $effect(() => {
+    const bounds = getVisibleSceneBounds(appState);
+    const key = bounds.join(",");
+    if (appState.width <= 0 || appState.height <= 0 || key === lastViewportKey) return;
+    lastViewportKey = key;
+    untrack(() => onViewportChange?.(bounds));
+  });
+  $effect(() => {
+    const bounds = followedViewport;
+    const id = followedId;
+    const width = appState.width, height = appState.height;
+    if (!bounds || !id || width <= 0 || height <= 0) return;
+    untrack(() => {
+      if (gesture || textEditor) { onUnfollow?.(); return; }
+      const target = zoomToFitBounds({ appState: coreController.getAppState(), bounds, fit: "contain" }).appState;
+      if (![target.scrollX, target.scrollY, target.zoom.value].every(Number.isFinite)) return;
+      applyingFollowViewport = true;
+      try {
+        coreController.setAppState({ scrollX: target.scrollX, scrollY: target.scrollY, zoom: target.zoom });
+      } finally { applyingFollowViewport = false; }
+    });
   });
 
   function lockedGroups(document: SceneFile): AppState["lockedMultiSelections"] {
@@ -1786,6 +1821,7 @@
   }
 
   function pointerDown(event: PointerEvent) {
+    if (followedId && (event.button === 0 || event.button === 1)) onUnfollow?.();
     if (trackTouchDown(event)) return;
     if (gesture || textEditor || (event.button !== 0 && event.button !== 1)) {
       return;
@@ -2371,6 +2407,11 @@
     if (paletteOpen || exportOpen || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
+    if (followedId && event.key === "Escape") {
+      event.preventDefault();
+      onUnfollow?.();
+      return;
+    }
     if (gesture) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -2474,6 +2515,7 @@
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      if (followedId) onUnfollow?.();
       if (event.ctrlKey || event.metaKey) {
         const bounds = viewport.getBoundingClientRect();
         const px = event.clientX - bounds.left;
