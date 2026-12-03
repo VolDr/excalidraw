@@ -5,8 +5,9 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString } from "@excalidraw/common";
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession, elementWithCanvasCache, isNonDeletedElement } from "@excalidraw/element";
-  import { renderStaticScene } from "@excalidraw/excalidraw/headless";
+  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, isNonDeletedElement } from "@excalidraw/element";
+  import { renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems } from "@excalidraw/excalidraw/headless";
+  import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
   import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
@@ -136,9 +137,14 @@
     documentEpoch: number;
     onChange: (scene: SceneFile) => void;
     onCommit?: (scene: SceneFile) => void;
+    library?: LibraryItems;
+    onLibraryChange?: (items: LibraryItems) => void;
   };
 
-  let { scene, theme, documentEpoch, onChange, onCommit }: Props = $props();
+  let { scene, theme, documentEpoch, onChange, onCommit, library = [], onLibraryChange }: Props = $props();
+  let libraryOpen = $state(false);
+  let libraryError = $state("");
+  let libraryInput: HTMLInputElement;
 
   let canvas: HTMLCanvasElement;
   let viewport: HTMLDivElement;
@@ -421,6 +427,85 @@
       setSelectedIds(result.ids);
       setTool("selection");
     }
+  }
+
+  async function importLibrary(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file || !onLibraryChange) return;
+    try {
+      const incoming = await loadLibraryFromBlob(file);
+      const merged = mergeLibraryItems(library, incoming);
+      // A repeated ID may refer to a changed version. Keep both versions
+      // addressable rather than deleting an existing library item.
+      const ids = new Set<string>();
+      onLibraryChange(merged.map((item) => {
+        const id = ids.has(item.id) ? crypto.randomUUID() : item.id;
+        ids.add(id);
+        return id === item.id ? item : { ...item, id };
+      }));
+      libraryError = "";
+    } catch (error) {
+      libraryError = error instanceof Error ? error.message : "Не удалось открыть библиотеку.";
+    }
+  }
+
+  function exportLibrary() {
+    const blob = new Blob([serializeLibraryAsJSON(library)], {
+      type: "application/vnd.excalidrawlib+json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "library.excalidrawlib";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function saveSelectionToLibrary() {
+    if (!onLibraryChange || gesture || textEditor) return;
+    const payload = copyNativeSelection(scene, selectedIds, editorSession);
+    if (!payload) {
+      libraryError = "Выделение не поддерживается библиотекой.";
+      return;
+    }
+    const items = (JSON.parse(payload) as { elements: ExcalidrawElement[] }).elements;
+    // The original library file format has no embedded image file store.
+    if (items.some((element) => element.type === "image" || element.isDeleted)) {
+      libraryError = "Библиотека не поддерживает встроенные изображения.";
+      return;
+    }
+    const item: LibraryItem = {
+      id: crypto.randomUUID(),
+      status: "unpublished",
+      created: Date.now(),
+      elements: items.filter(isNonDeletedElement),
+    };
+    onLibraryChange([item, ...library]);
+    libraryError = "";
+  }
+
+  function insertLibraryItem(item: LibraryItem) {
+    if (gesture || textEditor) return;
+    const result = pasteNativeSelection(scene, JSON.stringify({
+      type: "excalidraw/clipboard", elements: item.elements, files: {},
+    }), 0);
+    if (!result.ids.length) {
+      libraryError = "Состав элемента библиотеки пока не поддерживается.";
+      return;
+    }
+    const previousIds = new Set(scene.elements.map((element) => element.id));
+    const inserted = result.scene.elements.filter((element) => !previousIds.has(element.id));
+    const [left, top, right, bottom] = getCommonBounds(inserted);
+    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
+    const next = editorSession.previewDragDocument(result.scene, result.ids,
+      center.x - (left + right) / 2, center.y - (top + bottom) / 2);
+    commit(scene, next);
+    setSelectedIds(result.ids);
+    setTool("selection");
+    libraryError = "";
+    viewport.focus({ preventScroll: true });
   }
 
   function duplicate() {
@@ -1718,6 +1803,7 @@
       aria-label="Выбрать изображение"
     />
     <button onclick={() => imageInput.click()}>Изображение</button>
+    <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>Библиотека ({library.length})</button>
     <button
       disabled={!selectedIds.length || !!editingGroupId}
       onclick={wrapSelectedInFrame}
@@ -2047,6 +2133,22 @@
     </div>
   {/if}
 
+  {#if libraryOpen}
+    <section class="native-toolbar" aria-label="Библиотека элементов">
+      <input class="file-input" type="file" accept=".excalidrawlib"
+        bind:this={libraryInput} onchange={importLibrary} aria-label="Импорт библиотеки" />
+      <button onclick={() => libraryInput.click()}>Импорт библиотеки</button>
+      <button disabled={!library.length} onclick={exportLibrary}>Экспорт библиотеки</button>
+      <button disabled={!selectedIds.length} onclick={saveSelectionToLibrary}>Добавить выделение</button>
+      {#each library as item, index (item.id)}
+        <div role="group" aria-label={item.name || "Элемент " + (index + 1)}>
+          <button onclick={() => insertLibraryItem(item)}>{item.name || "Элемент " + (index + 1)} ({item.elements.length})</button>
+          <button aria-label={"Удалить элемент " + (index + 1)} onclick={() => onLibraryChange?.(library.filter((entry) => entry.id !== item.id))}>×</button>
+        </div>
+      {/each}
+      {#if libraryError}<span role="alert">{libraryError}</span>{/if}
+    </section>
+  {/if}
   <div
     class="native-viewport"
     class:hand={tool === "hand"}
