@@ -380,15 +380,24 @@ export function moveNativeLinearPointWithCore(
   pointIndex: number,
   pointer: { x: number; y: number },
 ): SceneFile {
+  return moveNativeLinearPointsWithCore(scene, id, new Map([[pointIndex, pointer]]));
+}
+
+/** Move all selected vertices atomically in the original editor's coordinate space. */
+export function moveNativeLinearPointsWithCore(
+  scene: SceneFile,
+  id: string,
+  targets: ReadonlyMap<number, { x: number; y: number }>,
+): SceneFile {
   const original = scene.elements.find((item) => item.id === id);
   if (
     !original ||
     !canEditNativeLinearPoints(original) ||
-    !Number.isInteger(pointIndex) ||
-    pointIndex < 0 ||
-    pointIndex >= original.points.length ||
-    !Number.isFinite(pointer.x) ||
-    !Number.isFinite(pointer.y) ||
+    !targets.size ||
+    [...targets].some(([index, target]) =>
+      !Number.isInteger(index) || index < 0 || index >= original.points.length ||
+      !Number.isFinite(target.x) || !Number.isFinite(target.y),
+    ) ||
     scene.elements.some(
       (item) =>
         item.id !== id &&
@@ -407,10 +416,10 @@ export function moveNativeLinearPointWithCore(
   );
   if (
     !before.every((p) => p.every(Number.isFinite)) ||
-    Math.hypot(
-      before[pointIndex][0] - pointer.x,
-      before[pointIndex][1] - pointer.y,
-    ) < 1e-8
+    [...targets].every(([index, target]) => Math.hypot(
+      before[index][0] - target.x,
+      before[index][1] - target.y,
+    ) < 1e-8)
   ) {
     return scene;
   }
@@ -430,18 +439,12 @@ export function moveNativeLinearPointWithCore(
         LinearElementEditor.getNormalizeElementPointsAndCoords(current);
       core.mutateElement(current, normalized);
     }
-    const local = LinearElementEditor.createPointAt(
-      current,
-      core.getNonDeletedElementsMap(),
-      pointer.x,
-      pointer.y,
-      null,
-    );
-    LinearElementEditor.movePoints(
-      current,
-      core,
-      new Map([[pointIndex, { point: local }]]),
-    );
+    const map = core.getNonDeletedElementsMap();
+    const updates = new Map([...targets].map(([index, target]) => [
+      index,
+      { point: LinearElementEditor.createPointAt(current, map, target.x, target.y, null) },
+    ] as const));
+    LinearElementEditor.movePoints(current, core, updates);
   });
   if (projected === scene) {
     return scene;
@@ -468,8 +471,8 @@ export function moveNativeLinearPointWithCore(
       (point, i) =>
         !point.every(Number.isFinite) ||
         Math.hypot(
-          point[0] - (i === pointIndex ? pointer.x : before[i][0]),
-          point[1] - (i === pointIndex ? pointer.y : before[i][1]),
+          point[0] - (targets.get(i)?.x ?? before[i][0]),
+          point[1] - (targets.get(i)?.y ?? before[i][1]),
         ) > 0.01,
     )
   ) {
