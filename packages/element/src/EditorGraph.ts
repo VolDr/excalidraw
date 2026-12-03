@@ -7,7 +7,7 @@ const same = (a: unknown, b: unknown) =>
 const finite = (element: ExcalidrawElement): boolean =>
   [element.x, element.y, element.width, element.height, element.angle]
     .every(Number.isFinite) &&
-  (element.type !== "arrow" && element.type !== "line" ||
+  (element.type !== "arrow" && element.type !== "line" && element.type !== "freedraw" ||
     element.points.every((point) =>
       point.length === 2 && point.every(Number.isFinite)
     ));
