@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
-  import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor, type RoomPresence } from "./native/room";
+  import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor, type RoomPresence, type RoomViewport } from "./native/room";
   import { generateCollaborationLinkData, getCollaborationLinkData, t } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
@@ -41,6 +41,8 @@
   let roomBusy = $state(false);
   let roomCursors = $state.raw<RoomCursor[]>([]);
   let roomPresence = $state.raw<RoomPresence[]>([]);
+  let followedId = $state<string | null>(null);
+  let followedViewport = $state.raw<RoomViewport | null>(null);
   let shareOpen = $state(false);
   let snapshotLink = $state("");
   let snapshotInput = $state("");
@@ -175,6 +177,8 @@
         onError: (message) => { if (room === client) status = message; },
         onCursors: (cursors) => { if (room === client) roomCursors = cursors; },
         onPresence: (members) => { if (room === client) roomPresence = members; },
+        onFollow: (id) => { if (room === client) { followedId = id; followedViewport = null; } },
+        onViewport: (bounds) => { if (room === client) followedViewport = bounds; },
       });
       room = client;
       roomLink = client.link;
@@ -189,6 +193,8 @@
       roomReady = false;
       roomCursors = [];
       roomPresence = [];
+      followedId = null;
+      followedViewport = null;
       documentEpoch++;
       status = error instanceof Error ? error.message : "Не удалось открыть комнату.";
     } finally { roomBusy = false; }
@@ -207,6 +213,8 @@
       roomReady = false;
       roomCursors = [];
       roomPresence = [];
+      followedId = null;
+      followedViewport = null;
       if (privateScene) scene = committedScene = privateScene;
       privateScene = null;
       documentEpoch++;
@@ -422,7 +430,9 @@
         {#if roomPresence.length}
           <ul aria-label="Участники комнаты">
             {#each roomPresence as member (member.socketId)}
-              <li>{member.username || "Участник"} — {member.userState === "active" ? "активен" : member.userState === "idle" ? "неактивен" : member.userState === "away" ? "отошёл" : "статус неизвестен"}</li>
+              <li>{member.username || "Участник"} — {member.userState === "active" ? "активен" : member.userState === "idle" ? "неактивен" : member.userState === "away" ? "отошёл" : "статус неизвестен"}
+                <button disabled={roomState !== "active"} aria-pressed={followedId === member.socketId} onclick={() => room?.follow(followedId === member.socketId ? null : member.socketId)}>{followedId === member.socketId ? "Перестать следовать" : "Следовать"}</button>
+              </li>
             {/each}
           </ul>
         {/if}
@@ -468,6 +478,10 @@
         {library}
         onLibraryChange={libraryChanged}
         {roomCursors}
+        {followedId}
+        {followedViewport}
+        onUnfollow={() => room?.follow(null)}
+        onViewportChange={(bounds) => room?.viewportChanged(bounds)}
         onRoomCursor={(pointer, button, selected) => room?.cursor(pointer, button, selected)}
       />
       {/key}
