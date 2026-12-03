@@ -6,7 +6,7 @@
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, isNonDeletedElement } from "@excalidraw/element";
-  import { renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems } from "@excalidraw/excalidraw/headless";
+  import { renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
   import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
@@ -352,6 +352,9 @@
       lastPastedText = null;
       pasteNumber = 0;
       gesture = null;
+      touchPoints.clear();
+      multiTouch = false;
+      pinch = null;
       preview = null;
       textEditor = null;
       marquee = null;
@@ -1143,7 +1146,67 @@
     onChange(next);
   }
 
+  const touchPoints = new Map<number, Point>();
+  let multiTouch = false;
+  let pinch: { distance: number; center: Point; state: ReturnType<typeof coreController.getAppState> } | null = null;
+
+  function beginPinch() {
+    const [a, b] = [...touchPoints.values()];
+    if (!a || !b) { pinch = null; return; }
+    pinch = {
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      state: { ...coreController.getAppState(), offsetLeft: 0, offsetTop: 0 },
+    };
+  }
+
+  function trackTouchDown(event: PointerEvent): boolean {
+    if (event.pointerType !== "touch" || textEditor) return false;
+    touchPoints.set(event.pointerId, getScreenPoint(event));
+    if (touchPoints.size < 2 && !multiTouch) return false;
+    event.preventDefault();
+    if (!multiTouch) {
+      cancelActiveGesture();
+      multiTouch = true;
+    }
+    viewport.setPointerCapture(event.pointerId);
+    beginPinch();
+    return true;
+  }
+
+  function trackTouchMove(event: PointerEvent): boolean {
+    if (event.pointerType !== "touch" || !touchPoints.has(event.pointerId)) return false;
+    touchPoints.set(event.pointerId, getScreenPoint(event));
+    if (!multiTouch) return false;
+    const [a, b] = [...touchPoints.values()];
+    if (!pinch || !a || !b) return true;
+    const distance = Math.hypot(a.x - b.x, a.y - b.y);
+    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const nextZoom = Math.max(0.2, Math.min(5, pinch.state.zoom.value * distance / pinch.distance));
+    const next = getViewportForZoomWithScrollConstraints({
+      viewportX: pinch.center.x,
+      viewportY: pinch.center.y,
+      nextZoom: nextZoom as typeof pinch.state.zoom.value,
+    }, pinch.state);
+    coreController.setViewport(next.zoom.value, {
+      x: next.scrollX * next.zoom.value + center.x - pinch.center.x,
+      y: next.scrollY * next.zoom.value + center.y - pinch.center.y,
+    });
+    return true;
+  }
+
+  function trackTouchEnd(event: PointerEvent): boolean {
+    if (event.pointerType !== "touch") return false;
+    touchPoints.delete(event.pointerId);
+    if (!multiTouch) return false;
+    if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+    if (!touchPoints.size) multiTouch = false;
+    beginPinch();
+    return true;
+  }
+
   function pointerDown(event: PointerEvent) {
+    if (trackTouchDown(event)) return;
     if (gesture || textEditor || (event.button !== 0 && event.button !== 1)) {
       return;
     }
@@ -1339,6 +1402,7 @@
   }
 
   function pointerMove(event: PointerEvent) {
+    if (trackTouchMove(event)) return;
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
       return;
@@ -1486,6 +1550,7 @@
   }
 
   function pointerUp(event: PointerEvent) {
+    if (trackTouchEnd(event)) return;
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
       return;
@@ -1574,10 +1639,14 @@
   }
 
   function pointerCancel(event: PointerEvent) {
+    if (trackTouchEnd(event)) return;
+    if (gesture?.pointerId !== event.pointerId) return;
+    cancelActiveGesture();
+  }
+
+  function cancelActiveGesture() {
     const g = gesture;
-    if (!g || event.pointerId !== g.pointerId) {
-      return;
-    }
+    if (!g) return;
     if (
       (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform") &&
       g.changed
