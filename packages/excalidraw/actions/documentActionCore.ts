@@ -15,10 +15,10 @@ import { canConvertIndependentShape, isConvertibleGenericType, isConvertibleLine
  */
 export class DocumentActionTransaction {
   readonly scene: Scene;
-  private readonly baseline: Map<string, ExcalidrawElement>;
+  private readonly baseline: Map<string, string>;
   constructor(readonly source: readonly ExcalidrawElement[], readonly state: AppState) {
     this.scene = new Scene(structuredClone(source), { skipValidation: true });
-    this.baseline = new Map(this.scene.getElementsIncludingDeleted().map((el) => [el.id, structuredClone(el)]));
+    this.baseline = new Map(this.scene.getElementsIncludingDeleted().map((el) => [el.id, JSON.stringify(el)]));
   }
 
   adopt(name: ActionName, result: Exclude<ActionResult, false>, restorableIds: ReadonlySet<string> = new Set()): readonly ExcalidrawElement[] {
@@ -36,7 +36,7 @@ export class DocumentActionTransaction {
     const next = result.elements.map((candidate) => {
       const old = previous.get(candidate.id);
       const baseline = this.baseline.get(candidate.id);
-      if (old && baseline && same(baseline, candidate)) {
+      if (old && baseline !== undefined && baseline === JSON.stringify(candidate)) {
         return orderChanged && old.index !== candidate.index
           ? newElementWith(old, { index: candidate.index }, true) : old;
       }
