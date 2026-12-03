@@ -9,7 +9,7 @@
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
@@ -114,6 +114,7 @@
     pickElbowEndpoint,
     updateLinearPoint,
     translateLinearPoints,
+    dragLinearPoints,
     buildLinearDraft,
     finalizeLinearDraft,
     type Endpoint,
@@ -2723,7 +2724,7 @@
             !g.pointIndices && g.pointIndex === element.points.length - 1 ? "end" : null)
           : null;
         const next = g.pointIndices
-          ? translateLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, { x: dx, y: dy })
+          ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, g.pointIndex!, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event))
           : ordinaryEnd
           ? reconnectNativeEndpoint(g.original, g.id, ordinaryEnd, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
