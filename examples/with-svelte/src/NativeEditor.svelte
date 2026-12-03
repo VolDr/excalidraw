@@ -37,16 +37,6 @@
     pickNativeFrameHandle,
     resizeNativeFrameWithCore,
   } from "./native/frameResize";
-  import {
-    nativeComplexElbowMidpoints,
-    pickNativeComplexElbowSegment,
-    updateNativeComplexElbowSegment,
-  } from "./native/complexElbow";
-  import {
-    nativeComplexElbowEndpoints,
-    pickNativeComplexElbowEndpoint,
-    reconnectNativeComplexElbowEndpoint,
-  } from "./native/complexElbowEndpoints";
   import { missingNativeImportedBindings, repairNativeImportedBindings } from "./native/importedBindings";
   import {
     missingNativeImportedOrbitBindings,
@@ -67,16 +57,7 @@
   } from "./native/images";
   import {
     appendNativeArrow,
-    canReconnectNativeArrow,
-    isNativeMultiLinkedArrow,
     nativeMultiLinkedPoints,
-    moveNativeMultiLinkedPoint,
-    isNativeOrbitLinkedArrow,
-    nativeLinkedEndpoints,
-    nativeOrbitEndpoints,
-    pickNativeLinkedEndpoint,
-    pickNativeOrbitEndpoint,
-    reconnectNativeEndpoint,
     reconnectNativeOrbitEndpoint,
   } from "./native/bindings";
   import {
@@ -100,19 +81,19 @@
     type CoreHandle,
   } from "./native/transforms";
   import {
-    canEditElbowEndpoints,
+    coreElbowEndpoints,
+    pickCoreElbowEndpoint,
+    coreElbowSegmentHandles,
+    pickCoreElbowSegment,
     canEditLinearPoints,
     canEditLinearInDocument,
     convertArrowToElbow,
     deleteLinearMidpoint,
-    elbowEndpointLocations,
     insertLinearMidpoint,
     linearPointLocations,
     linearSegmentMidpoints,
     pickLinearPoint,
     pickLinearSegmentMidpoint,
-    pickElbowEndpoint,
-    updateLinearPoint,
     translateLinearPoints,
     dragLinearPoints,
     buildLinearDraft,
@@ -2027,16 +2008,8 @@
         paintHandles(coreAvailableHandles(element, scene, zoom), element.angle);
       }
       if (selectedId === element.id) {
-        const linked = nativeLinkedEndpoints(scene, element);
-        const orbit = nativeOrbitEndpoints(scene, element);
-        const elbow = elbowEndpointLocations(element);
-        const complexElbow = nativeComplexElbowEndpoints(scene, element.id);
-        const connected = linked ?? orbit ?? complexElbow;
-        const points = (appState.selectedLinearElement?.isEditing ? linearPointLocations(element, scene) : null) ?? nativeMultiLinkedPoints(scene, element) ?? (connected
-          ? [connected.start, connected.end]
-          : elbow
-            ? [elbow.start, elbow.end]
-            : linearPointLocations(element));
+        const elbow = coreElbowEndpoints(scene, element);
+        const points = elbow ? [elbow.start, elbow.end] : linearPointLocations(element, scene);
         if (points) {
           ctx.save();
           ctx.fillStyle = theme === "dark" ? "#282637" : "#fff";
@@ -2053,7 +2026,7 @@
           }
           ctx.restore();
         }
-        const complexSegments = nativeComplexElbowMidpoints(scene, element.id);
+        const complexSegments = coreElbowSegmentHandles(scene, element, appState);
         if (complexSegments.length) {
           ctx.save();
           ctx.lineWidth = 1.5 / zoom;
@@ -2067,7 +2040,7 @@
           }
           ctx.restore();
         }
-        if ((!linked && !orbit && !elbow) || appState.selectedLinearElement?.isEditing) {
+        if (!elbow) {
           const midpoints = linearSegmentMidpoints(element, scene, appState);
           if (midpoints) {
             ctx.save();
@@ -2368,14 +2341,10 @@
     ) {
       const selected = scene.elements.find((element) => element.id === selectedId);
       if (selected) {
-        const segment = pickNativeComplexElbowSegment(
-          scene, selected.id, start, 9 / zoom,
-        );
+        const segment = pickCoreElbowSegment(scene, selected, start, 9 / zoom, appState);
         if (segment !== null) {
           event.preventDefault();
-          const next = updateNativeComplexElbowSegment(
-            scene, selected.id, segment, null,
-          );
+          const next = editorSession.previewLinearDocument(scene, selected.id, { kind: "elbow-segment", index: segment, pointer: null });
           if (next !== scene) commit(scene, next);
           return;
         }
@@ -2445,15 +2414,11 @@
         ? pickNativeFrameHandle(scene, selectedId, start, zoom, 9 / zoom)
         : null;
       const selected = scene.elements.find((element) => element.id === selectedId);
-      endpoint = !event.shiftKey && selected
-        ? (pickNativeLinkedEndpoint(scene, selected, start, 9 / zoom) ??
-           pickNativeOrbitEndpoint(scene, selected, start, 9 / zoom) ??
-           pickElbowEndpoint(selected, start, 9 / zoom) ??
-           pickNativeComplexElbowEndpoint(scene, selected.id, start, 9 / zoom)) : null;
+      endpoint = !event.shiftKey && selected ? pickCoreElbowEndpoint(scene, selected, start, 9 / zoom) : null;
       pointIndex = !event.shiftKey && selected && !endpoint
-        ? (pickLinearPoint(selected, start, 9 / zoom) ?? pickMultiLinkedInteriorPoint(scene, selected, start, 9 / zoom)) : null;
+        ? pickLinearPoint(selected, start, 9 / zoom, scene) : null;
       const elbowSegment = !event.shiftKey && selected && !endpoint
-        ? pickNativeComplexElbowSegment(scene, selected.id, start, 9 / zoom)
+        ? pickCoreElbowSegment(scene, selected, start, 9 / zoom, appState)
         : null;
       handle = selected
         ? pickCoreAvailableHandle(selected, scene, start, zoom, 9 / zoom)
@@ -2698,34 +2663,18 @@
     } else if (g.action === "elbow-segment" && g.id &&
                g.pointIndex !== null) {
       if (Math.hypot(dx, dy) > 0.2) {
-        const next = updateNativeComplexElbowSegment(
-          g.original, g.id, g.pointIndex, point,
-        );
+        const next = editorSession.previewLinearDocument(g.original, g.id, { kind: "elbow-segment", index: g.pointIndex, pointer: point });
         applyGesturePreview(g, next);
       }
     } else if (g.action === "endpoint" && g.id &&
                (g.endpoint || g.pointIndex !== null)) {
       if (Math.hypot(dx, dy) > 0.2) {
         const element = g.original.elements.find((item) => item.id === g.id);
-        const ordinaryEnd = element && canReconnectNativeArrow(g.original, element)
-          ? g.endpoint ?? (!g.pointIndices && g.pointIndex === 0 ? "start" :
-            !g.pointIndices && g.pointIndex === element.points.length - 1 ? "end" : null)
-          : null;
-        const next = g.pointIndices
-          ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, g.pointIndex!, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event), editorSession, { enabled: bindingEnabled(event), altKey: event.altKey })
-          : ordinaryEnd
-          ? reconnectNativeEndpoint(g.original, g.id, ordinaryEnd, point, bindingEnabled(event), bindingSnapping(event))
-          : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
-            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
-          : g.endpoint && element && canEditElbowEndpoints(element)
-            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
-          : g.endpoint && element && nativeComplexElbowEndpoints(g.original, element.id)
-            ? reconnectNativeComplexElbowEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
-            : g.pointIndex !== null
-              ? element && isNativeMultiLinkedArrow(g.original, element)
-                ? moveNativeMultiLinkedPoint(g.original, g.id, g.pointIndex, point)
-                : updateLinearPoint(g.original, g.id, g.pointIndex, point)
-              : g.original;
+        const next = g.endpoint && element
+          ? editorSession.previewLinearDocument(g.original, g.id, { kind: "elbow-endpoint", end: g.endpoint, pointer: point, bindingEnabled: bindingEnabled(event), midpoint: bindingSnapping(event).midpoint })
+          : g.pointIndex !== null
+            ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices ?? [g.pointIndex], g.pointIndex, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event), editorSession, { enabled: bindingEnabled(event), altKey: event.altKey })
+            : g.original;
         applyGesturePreview(g, next);
       }
     } else if (g.action === "point-select") {
@@ -3702,9 +3651,7 @@
       {/if}
       <span class="zoom">Alt+клик: добавить точку на маркере сегмента / удалить внутренний узел</span>
     {:else if selectedId && scene.elements.some((element) => element.id === selectedId &&
-      (canEditElbowEndpoints(element) ||
-       isNativeOrbitLinkedArrow(scene, element) ||
-       !!nativeComplexElbowEndpoints(scene, element.id)))}
+      !!coreElbowEndpoints(scene, element))}
       <span class="zoom">Угловая стрелка: перетащите конец на фигуру для orbit-привязки</span>
     {/if}
     <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Shift+2">{t("helpDialog.zoomToSelection")}</button>
