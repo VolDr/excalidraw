@@ -1,14 +1,5 @@
-import { KEYS, CODES, isDarwin } from "@excalidraw/common";
-
-import {
-  moveOneLeft,
-  moveOneRight,
-  moveAllLeft,
-  moveAllRight,
-} from "@excalidraw/element";
-
-import { CaptureUpdateAction } from "@excalidraw/element";
-
+import { register } from "./register";
+import { isDarwin } from "@excalidraw/common";
 import {
   BringForwardIcon,
   BringToFrontIcon,
@@ -17,27 +8,11 @@ import {
 } from "../components/icons";
 import { t } from "../i18n";
 import { getShortcutKey } from "../shortcut";
-
-import { register } from "./register";
+import { actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore } from "./zindexCore";
 
 export const actionSendBackward = register({
-  name: "sendBackward",
-  label: "labels.sendBackward",
-  keywords: ["move down", "zindex", "layer"],
+  ...actionSendBackwardCore,
   icon: SendBackwardIcon,
-  trackEvent: { category: "element" },
-  perform: (elements, appState, value, app) => {
-    return {
-      elements: moveOneLeft(elements, appState, app.scene),
-      appState,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    };
-  },
-  keyPriority: 40,
-  keyTest: (event) =>
-    event[KEYS.CTRL_OR_CMD] &&
-    !event.shiftKey &&
-    event.code === CODES.BRACKET_LEFT,
   PanelComponent: ({ updateData, appState }) => (
     <button
       type="button"
@@ -51,23 +26,8 @@ export const actionSendBackward = register({
 });
 
 export const actionBringForward = register({
-  name: "bringForward",
-  label: "labels.bringForward",
-  keywords: ["move up", "zindex", "layer"],
+  ...actionBringForwardCore,
   icon: BringForwardIcon,
-  trackEvent: { category: "element" },
-  perform: (elements, appState, value, app) => {
-    return {
-      elements: moveOneRight(elements, appState, app.scene),
-      appState,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    };
-  },
-  keyPriority: 40,
-  keyTest: (event) =>
-    event[KEYS.CTRL_OR_CMD] &&
-    !event.shiftKey &&
-    event.code === CODES.BRACKET_RIGHT,
   PanelComponent: ({ updateData, appState }) => (
     <button
       type="button"
@@ -81,26 +41,8 @@ export const actionBringForward = register({
 });
 
 export const actionSendToBack = register({
-  name: "sendToBack",
-  label: "labels.sendToBack",
-  keywords: ["move down", "zindex", "layer"],
+  ...actionSendToBackCore,
   icon: SendToBackIcon,
-  trackEvent: { category: "element" },
-  perform: (elements, appState) => {
-    return {
-      elements: moveAllLeft(elements, appState),
-      appState,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    };
-  },
-  keyTest: (event) =>
-    isDarwin
-      ? event[KEYS.CTRL_OR_CMD] &&
-        event.altKey &&
-        event.code === CODES.BRACKET_LEFT
-      : event[KEYS.CTRL_OR_CMD] &&
-        event.shiftKey &&
-        event.code === CODES.BRACKET_LEFT,
   PanelComponent: ({ updateData, appState }) => (
     <button
       type="button"
@@ -118,27 +60,8 @@ export const actionSendToBack = register({
 });
 
 export const actionBringToFront = register({
-  name: "bringToFront",
-  label: "labels.bringToFront",
-  keywords: ["move up", "zindex", "layer"],
+  ...actionBringToFrontCore,
   icon: BringToFrontIcon,
-  trackEvent: { category: "element" },
-
-  perform: (elements, appState) => {
-    return {
-      elements: moveAllRight(elements, appState),
-      appState,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    };
-  },
-  keyTest: (event) =>
-    isDarwin
-      ? event[KEYS.CTRL_OR_CMD] &&
-        event.altKey &&
-        event.code === CODES.BRACKET_RIGHT
-      : event[KEYS.CTRL_OR_CMD] &&
-        event.shiftKey &&
-        event.code === CODES.BRACKET_RIGHT,
   PanelComponent: ({ updateData, appState }) => (
     <button
       type="button"

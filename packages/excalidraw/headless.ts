@@ -26,3 +26,13 @@ export { t, setLanguage, getLanguage, languages, defaultLang, subscribeLanguage 
 export { Fonts } from "./fonts";
 
 export { gridModeActionCore } from "./actions/gridModeCore";
+
+export { ActionManagerCore } from "./actions/managerCore";
+export type { ActionDispatchHost } from "./actions/managerCore";
+export type { SceneActionHost } from "./actions/sceneActionHost";
+export * from "./actions/zindexCore";
+export * from "./actions/alignCore";
+export { distributeHorizontallyCore, distributeVerticallyCore } from "./actions/distributeCore";
+export { actionGroupCore, actionUngroupCore } from "./actions/groupCore";
+export { actionSelectAllCore } from "./actions/selectAllCore";
+export { actionToggleElementLockCore, actionUnlockAllElementsCore } from "./actions/elementLockCore";

@@ -9,7 +9,7 @@ import type {
 
 import { trackEvent } from "../analytics";
 
-import type { AppClassProperties, AppState } from "../types";
+import type { AppClassProperties, AppState, ExcalidrawProps, UIOptions } from "../types";
 import type {
   Action,
   UpdaterFn,
@@ -18,12 +18,19 @@ import type {
   ActionSource,
 } from "./types";
 
-export const trackAction = (
-  action: Action,
+export type ActionDispatchHost = Pick<AppClassProperties,
+  "editorInterface" | "isInteractionEnabled" | "isNavigationEnabled"
+> & {
+  props: ExcalidrawProps & { UIOptions: { canvasActions: NonNullable<UIOptions["canvasActions"]> } };
+  viewport: Pick<AppClassProperties["viewport"], "isLockedTransitionPending">;
+};
+
+export const trackAction = <THost extends ActionDispatchHost>(
+  action: Action<any, THost>,
   source: ActionSource,
   appState: Readonly<AppState>,
   elements: readonly ExcalidrawElement[],
-  app: AppClassProperties,
+  app: THost,
   value: any,
 ) => {
   if (action.trackEvent) {
@@ -48,20 +55,21 @@ export const trackAction = (
   }
 };
 
-export class ActionManagerCore {
-  actions = {} as Record<ActionName, Action>;
+export class ActionManagerCore<THost extends ActionDispatchHost = AppClassProperties> {
+  actions = {} as Record<ActionName, Action<any, THost>>;
 
   updater: (actionResult: ActionResult | Promise<ActionResult>) => void;
 
   getAppState: () => Readonly<AppState>;
   getElementsIncludingDeleted: () => readonly OrderedExcalidrawElement[];
-  app: AppClassProperties;
+  app: THost;
 
   constructor(
     updater: UpdaterFn,
     getAppState: () => AppState,
     getElementsIncludingDeleted: () => readonly OrderedExcalidrawElement[],
-    app: AppClassProperties,
+    app: THost,
+    private readonly canExecute?: (action: Action<any, THost>) => boolean,
   ) {
     this.updater = (actionResult) => {
       if (isPromiseLike(actionResult)) {
@@ -77,15 +85,15 @@ export class ActionManagerCore {
     this.app = app;
   }
 
-  registerAction(action: Action) {
+  registerAction(action: Action<any, THost>) {
     this.actions[action.name] = action;
   }
 
-  registerAll(actions: readonly Action[]) {
+  registerAll(actions: readonly Action<any, THost>[]) {
     actions.forEach((action) => this.registerAction(action));
   }
 
-  protected isActionBlockedByViewportTransition = (action: Action) =>
+  protected isActionBlockedByViewportTransition = (action: Action<any, THost>) =>
     action.navigation === true && this.app.viewport.isLockedTransitionPending;
 
   handleKeyDown(event: React.KeyboardEvent | KeyboardEvent) {
@@ -94,6 +102,8 @@ export class ActionManagerCore {
     }
 
     const canvasActions = this.app.props.UIOptions.canvasActions;
+    const appState = this.getAppState();
+    const elements = this.getElementsIncludingDeleted();
     const data = Object.values(this.actions)
       .sort((a, b) => (b.keyPriority || 0) - (a.keyPriority || 0))
       .filter(
@@ -102,12 +112,8 @@ export class ActionManagerCore {
             ? canvasActions[action.name as keyof typeof canvasActions]
             : true) &&
           action.keyTest &&
-          action.keyTest(
-            event,
-            this.getAppState(),
-            this.getElementsIncludingDeleted(),
-            this.app,
-          ),
+          action.keyTest(event, appState, elements, this.app) &&
+          (!this.canExecute || this.canExecute(action)),
       );
 
     if (data.length !== 1) {
@@ -135,8 +141,6 @@ export class ActionManagerCore {
       return true;
     }
 
-    const elements = this.getElementsIncludingDeleted();
-    const appState = this.getAppState();
     const value = null;
 
     trackAction(action, "keyboard", appState, elements, this.app, null);
@@ -147,7 +151,7 @@ export class ActionManagerCore {
     return true;
   }
 
-  executeAction<T extends Action>(
+  executeAction<T extends Action<any, THost>>(
     action: T,
     source: ActionSource = "api",
     value: Parameters<T["perform"]>[2] = null,
@@ -163,7 +167,8 @@ export class ActionManagerCore {
       return;
     }
 
-    if (this.isActionBlockedByViewportTransition(action)) {
+    if (this.isActionBlockedByViewportTransition(action) ||
+        (this.canExecute && !this.canExecute(action))) {
       return;
     }
 
@@ -180,8 +185,8 @@ export class ActionManagerCore {
     const appState = this.getAppState();
 
     return (
-      !action.predicate ||
-      action.predicate(elements, appState, this.app.props, this.app)
+      (!this.canExecute || this.canExecute(action)) &&
+      (!action.predicate || action.predicate(elements, appState, this.app.props, this.app))
     );
   };
 }

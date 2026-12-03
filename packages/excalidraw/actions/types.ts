@@ -32,11 +32,11 @@ export type ActionResult =
     }
   | false;
 
-type ActionFn<TData = any> = (
+type ActionFn<TData = any, THost = AppClassProperties> = (
   elements: readonly OrderedExcalidrawElement[],
   appState: Readonly<AppState>,
   formData: TData | undefined,
-  app: AppClassProperties,
+  app: THost,
 ) => ActionResult | Promise<ActionResult>;
 
 export type UpdaterFn = (res: ActionResult) => void;
@@ -161,14 +161,14 @@ export type PanelComponentProps = {
   ) => React.JSX.Element | null;
 };
 
-export interface Action<TData = any> {
+export interface Action<TData = any, THost = AppClassProperties> {
   name: ActionName;
   label:
     | string
     | ((
         elements: readonly ExcalidrawElement[],
         appState: Readonly<UIAppState>,
-        app: AppClassProperties,
+        app: THost,
       ) => string);
   keywords?: string[];
   icon?:
@@ -178,19 +178,19 @@ export interface Action<TData = any> {
         elements: readonly ExcalidrawElement[],
       ) => React.ReactNode);
   PanelComponent?: React.FC<PanelComponentProps>;
-  perform: ActionFn<TData>;
+  perform: ActionFn<TData, THost>;
   keyPriority?: number;
   keyTest?: (
     event: React.KeyboardEvent | KeyboardEvent,
     appState: AppState,
     elements: readonly ExcalidrawElement[],
-    app: AppClassProperties,
+    app: THost,
   ) => boolean;
   predicate?: (
     elements: readonly ExcalidrawElement[],
     appState: AppState,
     appProps: ExcalidrawProps,
-    app: AppClassProperties,
+    app: THost,
   ) => boolean;
   checked?: (appState: Readonly<UIAppState>) => boolean;
   trackEvent:

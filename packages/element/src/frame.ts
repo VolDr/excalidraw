@@ -725,7 +725,7 @@ export const updateFrameMembershipOfSelectedElements = <
 >(
   allElements: T,
   appState: AppState,
-  app: AppClassProperties,
+  app: Pick<AppClassProperties, "scene">,
 ) => {
   const selectedElements = app.scene.getSelectedElements({
     selectedElementIds: appState.selectedElementIds,
