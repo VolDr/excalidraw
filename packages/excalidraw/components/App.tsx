@@ -41,7 +41,6 @@ import {
   DEFAULT_COLLISION_THRESHOLD,
   ARROW_TYPE,
   DEFAULT_REDUCED_GLOBAL_ALPHA,
-  DEFAULT_STICKY_NOTE_SIZE,
   ZEN_MODE_TRANSITION_DURATION,
   isLocalLink,
   normalizeLink,
@@ -151,7 +150,7 @@ import {
   getContainerCenter,
   getContainerElement,
   getColorUpdate,
-  getStickyNoteMinSize,
+  getStickyNoteCreationGeometry,
   isValidTextContainer,
   redrawTextBoundingBox,
   hasBoundingBox,
@@ -9845,63 +9844,19 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (newElement && isStickyNoteElement(newElement)) {
-        // a gesture under the drag threshold is a click: the default square,
-        // centered on the pointer. A drag keeps its size — previewed
-        // unclamped while the pointer is down — and snaps to the minimum
-        // only now, growing away from the origin corner like the drag did
-        const zoom = this.state.zoom.value;
-        const isClick =
-          newElement.width * zoom < DRAGGING_THRESHOLD &&
-          newElement.height * zoom < DRAGGING_THRESHOLD;
-        let nextGeometry;
-        if (isClick) {
-          const size = DEFAULT_STICKY_NOTE_SIZE;
-          // Snap after centering: half the default size need not be on the grid.
-          const [x, y] = getGridPoint(
-            pointerDownState.origin.x - size / 2,
-            pointerDownState.origin.y - size / 2,
-            childEvent[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-          );
-          nextGeometry = {
-            x,
-            y,
-            width: size,
-            height: size,
-          };
-        } else {
-          // one line at the current font ceiling must fit, or the note would
-          // grow on the first keystroke
-          const minSize = getStickyNoteMinSize({
-            fontSize: this.state.currentItemFontSize,
-            fontFamily: this.state.currentItemFontFamily,
-          });
-          let width = Math.max(newElement.width, minSize.width);
-          let height = Math.max(newElement.height, minSize.height);
-          if (!shouldMaintainAspectRatio(childEvent)) {
-            // a plain drag is proportional (Shift frees it); the two floors
-            // differ, so the square is kept through the snap
-            width = height = Math.max(width, height);
-          }
-          const { originInGrid } = pointerDownState;
-          nextGeometry = {
-            // a drag toward the top/left put the note's origin before the
-            // pointer origin; that far edge stays put when the size grows
-            x:
-              newElement.x < originInGrid.x
-                ? originInGrid.x - width
-                : newElement.x,
-            y:
-              newElement.y < originInGrid.y
-                ? originInGrid.y - height
-                : newElement.y,
-            width,
-            height,
-          };
-        }
+        const nextGeometry = getStickyNoteCreationGeometry(newElement, {
+          origin: pointerDownState.origin,
+          originInGrid: pointerDownState.originInGrid,
+          zoom: this.state.zoom.value,
+          gridSize: childEvent[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
+          freeAspect: shouldMaintainAspectRatio(childEvent),
+          fontSize: this.state.currentItemFontSize,
+          fontFamily: this.state.currentItemFontFamily,
+        });
 
         this.scene.mutateElement(
           newElement,
-          { ...nextGeometry, baseHeight: nextGeometry.height },
+          nextGeometry,
           { informMutation: false, isDragging: false },
         );
 
