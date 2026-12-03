@@ -1,8 +1,7 @@
-import { CaptureUpdateAction } from "@excalidraw/excalidraw";
-import { compressData } from "@excalidraw/excalidraw/data/encode";
+import { CaptureUpdateAction } from "@excalidraw/element";
+import { compressData, t } from "@excalidraw/excalidraw/headless";
 import { newElementWith } from "@excalidraw/element";
 import { isInitializedImageElement } from "@excalidraw/element";
-import { t } from "@excalidraw/excalidraw/i18n";
 
 import type {
   ExcalidrawElement,
