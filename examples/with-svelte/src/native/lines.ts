@@ -1,4 +1,4 @@
-import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement, canEditCoreLinearGraph, canEditCoreLinearIndices, type CoreEditorSession } from "@excalidraw/element";
+import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement, canEditCoreLinearGraph, canEditCoreElbowGraph, canEditCoreLinearIndices, type CoreEditorSession } from "@excalidraw/element";
 import { getSizeFromPoints } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 import type { LocalPoint, GlobalPoint } from "@excalidraw/math";
@@ -383,4 +383,45 @@ export function updateLineEndpoint(
   return item && canEditEndpoints(item)
     ? moveNativeLinearEndpointWithCore(scene, id, endpoint, target)
     : scene;
+}
+
+
+/** Live elbow handles use the same graph eligibility as the shared session. */
+export function coreElbowEndpoints(scene: SceneFile, element: ExcalidrawElement): { start: Point; end: Point } | null {
+  if (!canEditCoreElbowGraph(scene.elements, element)) return null;
+  try {
+    const map = nativeElementsMap(scene);
+    const start = LinearElementEditor.getPointAtIndexGlobalCoordinates(element, 0, map);
+    const end = LinearElementEditor.getPointAtIndexGlobalCoordinates(element, -1, map);
+    return [...start, ...end].every(Number.isFinite) ? { start: { x: start[0], y: start[1] }, end: { x: end[0], y: end[1] } } : null;
+  } catch { return null; }
+}
+
+export function pickCoreElbowEndpoint(scene: SceneFile, element: ExcalidrawElement, pointer: Point, tolerance: number): Endpoint | null {
+  const handles = coreElbowEndpoints(scene, element);
+  if (!handles) return null;
+  for (const end of ["end", "start"] as const) {
+    if (Math.hypot(handles[end].x-pointer.x, handles[end].y-pointer.y) <= tolerance) return end;
+  }
+  return null;
+}
+
+export function coreElbowSegmentHandles(scene: SceneFile, element: ExcalidrawElement, state: AppState): { index: number; point: Point; fixed: boolean }[] {
+  if (!canEditCoreElbowGraph(scene.elements, element)) return [];
+  try {
+    const points = LinearElementEditor.getEditorMidPoints(element, nativeElementsMap(scene), state);
+    const fixed = new Set((element.fixedSegments ?? []).map(segment => segment.index));
+    return points.flatMap((p,i) => p && i > 0 && i < element.points.length-2 && p.every(Number.isFinite)
+      ? [{ index: i+1, point: { x: p[0], y: p[1] }, fixed: fixed.has(i+1) }] : []);
+  } catch { return []; }
+}
+
+export function pickCoreElbowSegment(scene: SceneFile, element: ExcalidrawElement, pointer: Point, tolerance: number, state: AppState): number | null {
+  let index: number | null = null;
+  let distance = tolerance;
+  for (const handle of coreElbowSegmentHandles(scene, element, state)) {
+    const d = Math.hypot(handle.point.x-pointer.x, handle.point.y-pointer.y);
+    if (d <= distance) { index = handle.index; distance = d; }
+  }
+  return index;
 }
