@@ -33,6 +33,7 @@ export type CoreEditorVersion = {
   id: string;
   version: number;
   versionNonce: number;
+  index: ExcalidrawElement["index"];
 };
 
 export type CoreEditorTransactionResult = {
@@ -439,6 +440,7 @@ export class CoreEditorController {
         id: element.id,
         version: element.version,
         versionNonce: element.versionNonce,
+        index: element.index,
       }));
     const before = new Map(baseline.map((v) => [v.id, v]));
     // Some of the original Scene APIs replace arrays or reorder elements
