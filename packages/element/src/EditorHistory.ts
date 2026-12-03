@@ -39,23 +39,19 @@ const validIndices = (elements: readonly ExcalidrawElement[]) => {
 };
 
 /**
- * Only pure edits to the same element IDs and z-order can enter the delta
- * path. Original Excalidraw deltas own property changes and binding repair.
- * Insertion, removal, layer changes and malformed imports still use the
- * previous whole-scene snapshots: no element can silently disappear.
+ * Original Excalidraw deltas own insertions, tombstones, property changes,
+ * ordering and binding repair. A malformed document or delta which cannot
+ * reproduce the exact known target remains on the lossless snapshot path.
  */
 const calculateCoreDelta = (
   previous: CoreEditorDocumentLike,
   next: CoreEditorDocumentLike,
 ): ElementsDelta | null => {
   if (
-    previous.elements.length !== next.elements.length ||
     !validIndices(previous.elements) ||
     !validIndices(next.elements) ||
-    previous.elements.some((element, i) =>
-      element.id !== next.elements[i].id ||
-      element.index !== next.elements[i].index
-    )
+    new Set(previous.elements.map(el => el.id)).size !== previous.elements.length ||
+    new Set(next.elements.map(el => el.id)).size !== next.elements.length
   ) {
     return null;
   }
@@ -108,25 +104,27 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
 ): TDoc | null => {
   if (
     !delta ||
-    current.elements.length !== target.elements.length ||
-    current.elements.some((element, i) => element.id !== target.elements[i].id) ||
-    !validIndices(current.elements)
+    !validIndices(current.elements) || !validIndices(target.elements) ||
+    new Set(current.elements.map(el => el.id)).size !== current.elements.length
   ) {
     return null;
   }
   try {
     const coreMap = toElementsMap(structuredClone(current.elements));
     const change = direction === "undo" ? delta.inverse() : delta;
-    const [updated] = change.applyTo(coreMap, undefined, {
+    const [updated] = change.applyTo(coreMap, toElementsMap(structuredClone(target.elements)), {
       // Match Excalidraw's HistoryDelta: undo/redo are new local revisions.
       excludedProperties: new Set(["version", "versionNonce"]),
     });
-    const elements = current.elements.map((element) =>
-      updated.get(element.id),
-    );
+    // Offline file history retains the exact target's IDs. The original
+    // delta may carry additional deleted elements as collaboration tombstones.
+    // Only omit tombstones absent from the target, never a live element.
+    const expectedIds = new Set(target.elements.map(el => el.id));
+    if ([...updated.values()].some(el => !expectedIds.has(el.id) && !el.isDeleted)) return null;
+    const elements = [...updated.values()].filter(el => expectedIds.has(el.id));
     if (
-      elements.some((element) => !element) ||
-      !validIndices(elements as ExcalidrawElement[]) ||
+      elements.length !== target.elements.length ||
+      !validIndices(elements) ||
       elements.some((element, index) =>
         contentSignature(element!) !== contentSignature(target.elements[index])
       )
@@ -134,8 +132,8 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
       return null;
     }
     return {
-      ...structuredClone(target),
-      elements: elements as ExcalidrawElement[],
+      ...structuredClone({ ...target, elements: [] }),
+      elements: structuredClone(elements),
     } as TDoc;
   } catch {
     return null;
@@ -153,6 +151,26 @@ export class CoreEditorHistory<
 > {
   private past: HistoryEntry<TDoc>[] = [];
   private future: HistoryEntry<TDoc>[] = [];
+  private elementSnapshots = new WeakMap<ExcalidrawElement, ExcalidrawElement>();
+
+  /** Session documents use immutable element identities; the legacy public
+   * one-argument history API still defensively clones arbitrary input. */
+  constructor(private readonly options: { immutableInputs?: boolean } = {}) {}
+
+  private snapshot(document: TDoc, immutable = this.options.immutableInputs): TDoc {
+    if (!immutable) return structuredClone(document);
+    const elements = document.elements.map(el => {
+      let copy = this.elementSnapshots.get(el);
+      if (!copy) {
+        copy = structuredClone(el);
+        this.elementSnapshots.set(el, copy);
+      }
+      return copy;
+    });
+    // Clone all non-element fields (including files and extension data).
+    // Only privately owned element snapshots are shared between entries.
+    return { ...structuredClone({ ...document, elements: [] }), elements } as TDoc;
+  }
 
   get canUndo() {
     return this.past.length > 0;
@@ -166,12 +184,13 @@ export class CoreEditorHistory<
     if (previous === next) {
       return;
     }
+    const snapshot = this.snapshot(previous, !!next && this.options.immutableInputs);
     this.past.push({
-      snapshot: structuredClone(previous),
+      snapshot,
       // Preserve the legacy one-argument snapshot API for existing editor
       // integrations. A two-argument transaction uses original ElementsDelta;
       // one-argument callers safely use the full snapshot undo path.
-      delta: next ? calculateCoreDelta(previous, next) : null,
+      delta: next ? calculateCoreDelta(snapshot, this.snapshot(next)) : null,
     });
     if (this.past.length > MAX_UNDO) {
       this.past.shift();
@@ -185,7 +204,7 @@ export class CoreEditorHistory<
       return current;
     }
     this.future.push({
-      snapshot: structuredClone(current),
+      snapshot: this.snapshot(current),
       delta: entry.delta,
     });
     return (
@@ -200,7 +219,7 @@ export class CoreEditorHistory<
       return current;
     }
     this.past.push({
-      snapshot: structuredClone(current),
+      snapshot: this.snapshot(current),
       delta: entry.delta,
     });
     return (
@@ -212,5 +231,6 @@ export class CoreEditorHistory<
   clear() {
     this.past = [];
     this.future = [];
+    this.elementSnapshots = new WeakMap();
   }
 }
