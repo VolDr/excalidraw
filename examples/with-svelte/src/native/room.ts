@@ -5,7 +5,7 @@ import {
 } from "@excalidraw/excalidraw/headless";
 import type { SocketUpdateData, SocketUpdateDataSource } from "@excalidraw/excalidraw/headless";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
-import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { AppState, BinaryFiles, OnUserFollowedPayload } from "@excalidraw/excalidraw/types";
 import { newElementWith, isInitializedImageElement, syncInvalidIndices } from "@excalidraw/element";
 import type { FileId, OrderedExcalidrawElement } from "@excalidraw/element/types";
 import { io, type Socket } from "socket.io-client";
@@ -19,6 +19,7 @@ export type RoomLinkData = { roomId: string; roomKey: string };
 export type RoomState = "connecting" | "active" | "disconnected";
 export type RoomCursor = SocketUpdateDataSource["MOUSE_LOCATION"]["payload"];
 export type RoomPresence = { socketId: string; username?: string; userState?: UserIdleState };
+export type RoomViewport = SocketUpdateDataSource["USER_VISIBLE_SCENE_BOUNDS"]["payload"]["sceneBounds"];
 
 /**
  * Undo of an insertion must transmit a tombstone; undo of a property edit
@@ -73,6 +74,8 @@ type Options = {
   onError: (message: string) => void;
   onCursors: (cursors: RoomCursor[]) => void;
   onPresence?: (members: RoomPresence[]) => void;
+  onFollow?: (id: string | null) => void;
+  onViewport?: (bounds: RoomViewport) => void;
   username: string;
 };
 
@@ -89,6 +92,10 @@ export class NativeRoom {
   private initializationTimer: ReturnType<typeof setTimeout> | null = null;
   private cursors = new Map<string, RoomCursor>();
   private members = new Map<string, RoomPresence>();
+  private following: OnUserFollowedPayload["userToFollow"] | null = null;
+  private followedBy = new Set<string>();
+  private viewportBounds: RoomViewport | null = null;
+  private viewportTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private activeTimer: ReturnType<typeof setInterval> | null = null;
   private userState = UserIdleState.ACTIVE;
@@ -167,8 +174,15 @@ export class NativeRoom {
       for (const id of this.cursors.keys()) if (!current.has(id)) this.cursors.delete(id);
       for (const id of this.members.keys()) if (!current.has(id)) this.members.delete(id);
       for (const id of current) if (!this.members.has(id)) this.members.set(id, { socketId: id });
+      if (this.following && !current.has(this.following.socketId)) this.follow(null);
+      for (const id of this.followedBy) if (!current.has(id)) this.followedBy.delete(id);
       this.options.onPresence?.([...this.members.values()]);
       this.options.onCursors([...this.cursors.values()]);
+    });
+    socket.on(WS_EVENTS.USER_FOLLOW_ROOM_CHANGE, (ids: string[]) => {
+      if (!Array.isArray(ids)) return;
+      this.followedBy = new Set(ids.filter(id => id !== socket.id && this.members.has(id)));
+      this.scheduleViewport();
     });
     socket.on("client-broadcast", (encrypted: ArrayBuffer, iv: Uint8Array<ArrayBuffer>) => {
       const connectionId = socket.id;
@@ -181,6 +195,13 @@ export class NativeRoom {
           if (!Array.isArray(data.payload?.elements)) return;
           await this.merge(data.payload.elements as readonly RemoteExcalidrawElement[]);
           if (isCurrent() && !this.active) await this.initialize();
+        } else if (data.type === WS_SUBTYPES.USER_VISIBLE_SCENE_BOUNDS) {
+          const payload = data.payload;
+          if (!payload || !this.following || payload.socketId !== this.following.socketId || this.followedBy.has(payload.socketId)) return;
+          const bounds = payload.sceneBounds;
+          if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) ||
+              bounds[2] <= bounds[0] || bounds[3] <= bounds[1] || !Number.isFinite(bounds[2] - bounds[0]) || !Number.isFinite(bounds[3] - bounds[1])) return;
+          this.options.onViewport?.(bounds);
         } else if (data.type === WS_SUBTYPES.IDLE_STATUS) {
           const member = data.payload;
           if (!member || typeof member.socketId !== "string" || member.socketId === socket.id ||
@@ -216,6 +237,9 @@ export class NativeRoom {
       this.cursors.clear();
       this.members.clear();
       this.cursorButton = null;
+      this.following = null;
+      this.followedBy.clear();
+      this.options.onFollow?.(null);
       this.options.onCursors([]);
       this.options.onPresence?.([]);
       this.options.onState("disconnected");
@@ -249,6 +273,7 @@ export class NativeRoom {
     this.initialized = true;
     this.options.onState("active");
     this.broadcastPresence();
+    this.scheduleViewport();
     if (initialCreate || this.dirty) await this.publish(true);
   }
 
@@ -353,6 +378,46 @@ export class NativeRoom {
     if (unchanged && this.changeRevision === revision) this.dirty = false;
   }
 
+  follow(id: string | null) {
+    const socket = this.socket;
+    if (id === this.following?.socketId) return;
+    if (this.following && socket?.connected) {
+      socket.emit(WS_EVENTS.USER_FOLLOW_CHANGE, { userToFollow: this.following, action: "UNFOLLOW" } satisfies OnUserFollowedPayload);
+    }
+    this.following = null;
+    const member = id ? this.members.get(id) : null;
+    if (member && this.active && socket?.connected) {
+      this.following = { socketId: member.socketId as OnUserFollowedPayload["userToFollow"]["socketId"], username: member.username ?? "" };
+      socket.emit(WS_EVENTS.USER_FOLLOW_CHANGE, { userToFollow: this.following, action: "FOLLOW" } satisfies OnUserFollowedPayload);
+    }
+    this.options.onFollow?.(this.following?.socketId ?? null);
+  }
+
+  viewportChanged(bounds: RoomViewport) {
+    this.viewportBounds = bounds;
+    this.scheduleViewport();
+  }
+
+  private scheduleViewport() {
+    if (this.viewportTimer !== null || !this.active || !this.followedBy.size || !this.viewportBounds) return;
+    this.viewportTimer = setTimeout(() => {
+      this.viewportTimer = null;
+      const socket = this.socket;
+      const bounds = this.viewportBounds;
+      if (!this.active || !socket?.connected || !socket.id || !bounds || !this.followedBy.size) return;
+      const connectionId = socket.id;
+      const data = {
+        type: WS_SUBTYPES.USER_VISIBLE_SCENE_BOUNDS,
+        payload: { socketId: connectionId, username: this.options.username, sceneBounds: bounds },
+      } as SocketUpdateData;
+      void encodeCollaborationMessage(data, this.roomKey).then(({ encryptedBuffer, iv }) => {
+        if (!this.stopped && this.socket === socket && socket.connected && socket.id === connectionId && this.followedBy.size && this.viewportBounds === bounds) {
+          socket.emit(WS_EVENTS.SERVER_VOLATILE, `follow@${connectionId}`, encryptedBuffer, iv);
+        }
+      }).catch(() => undefined);
+    }, 50);
+  }
+
   private broadcastPresence() {
     const socket = this.socket;
     if (!this.active || !socket?.connected || !socket.id || this.stopped) return;
@@ -429,6 +494,10 @@ export class NativeRoom {
     this.stopped = true;
     this.active = false;
     this.clearPresenceTimers();
+    if (this.viewportTimer !== null) clearTimeout(this.viewportTimer);
+    this.viewportTimer = null;
+    this.following = null;
+    this.followedBy.clear();
     document.removeEventListener("pointermove", this.reportActivity);
     document.removeEventListener("keydown", this.reportActivity);
     document.removeEventListener("visibilitychange", this.visibilityChanged);
