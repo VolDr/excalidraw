@@ -163,8 +163,15 @@ export class NativeRoom {
           if (!Array.isArray(data.payload?.elements)) return;
           await this.merge(data.payload.elements as readonly RemoteExcalidrawElement[]);
           if (!this.active) await this.initialize();
-        } else if (data.type === WS_SUBTYPES.MOUSE_LOCATION && data.payload?.socketId !== socket.id) {
-          this.cursors.set(data.payload.socketId, data.payload);
+         } else if (data.type === WS_SUBTYPES.MOUSE_LOCATION) {
+          const cursor = data.payload;
+          if (!cursor || typeof cursor.socketId !== "string" || cursor.socketId === socket.id ||
+              typeof cursor.username !== "string" || !Number.isFinite(cursor.pointer?.x) ||
+              !Number.isFinite(cursor.pointer?.y) ||
+              (cursor.button !== "down" && cursor.button !== "up") ||
+              !cursor.selectedElementIds || typeof cursor.selectedElementIds !== "object" ||
+              Array.isArray(cursor.selectedElementIds)) return;
+          this.cursors.set(cursor.socketId, cursor);
           this.options.onCursors([...this.cursors.values()]);
         }
       }).catch(() => undefined);

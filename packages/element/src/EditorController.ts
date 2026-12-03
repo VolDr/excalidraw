@@ -1,4 +1,5 @@
 import { Scene } from "./Scene";
+import { getSelectAllElementIds } from "./selection";
 import { getDefaultAppState } from "../../excalidraw/appState";
 import { dragSelectedElements } from "./dragElements";
 import { fixBindingsAfterDeletion } from "./binding";
@@ -350,12 +351,7 @@ export class CoreEditorController {
   selectAll(): void {
     this.assertOpen();
     this.setSelection(
-      this.scene.getNonDeletedElements()
-        .filter((element) =>
-          !element.locked &&
-          !(element.type === "text" && !!element.containerId)
-        )
-        .map((element) => element.id),
+      Object.keys(getSelectAllElementIds(this.scene.getNonDeletedElements())),
       null,
     );
   }

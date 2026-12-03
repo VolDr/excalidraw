@@ -1,13 +1,12 @@
-import { getNonDeletedElements } from "@excalidraw/element";
+import { getNonDeletedElements, getSelectAllElementIds } from "@excalidraw/element";
 import { LinearElementEditor } from "@excalidraw/element";
-import { isLinearElement, isTextElement } from "@excalidraw/element";
+import { isLinearElement } from "@excalidraw/element";
 
 import { arrayToMap, KEYS } from "@excalidraw/common";
 
 import { CaptureUpdateAction } from "@excalidraw/element";
 
 import type {
-  ExcalidrawElement,
   ExcalidrawLinearElement,
   NonDeleted,
 } from "@excalidraw/element/types";
@@ -29,17 +28,7 @@ export const actionSelectAll = register({
       return false;
     }
 
-    const selectedElementIds = elements
-      .filter(
-        (element) =>
-          !element.isDeleted &&
-          !(isTextElement(element) && element.containerId) &&
-          !element.locked,
-      )
-      .reduce((map: Record<ExcalidrawElement["id"], true>, element) => {
-        map[element.id] = true;
-        return map;
-      }, {});
+    const selectedElementIds = getSelectAllElementIds(elements);
 
     return {
       appState: {

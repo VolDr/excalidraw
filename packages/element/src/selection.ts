@@ -26,6 +26,15 @@ import type {
   NonDeletedExcalidrawElement,
 } from "./types";
 
+/** The original Select All action excludes deleted, locked and container text. */
+export const getSelectAllElementIds = (elements: readonly ExcalidrawElement[]) =>
+  elements.reduce((ids: Record<ExcalidrawElement["id"], true>, element) => {
+    if (!element.isDeleted && !(isTextElement(element) && element.containerId) && !element.locked) {
+      ids[element.id] = true;
+    }
+    return ids;
+  }, {});
+
 export const shouldIgnoreElementFromSelection = (element: ExcalidrawElement) =>
   element.locked || isBoundToContainer(element);
 

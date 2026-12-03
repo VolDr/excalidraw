@@ -6,7 +6,7 @@ import type { MakeBrand } from "@excalidraw/common/utility-types";
 import type { SceneBounds } from "@excalidraw/element";
 import type { OrderedExcalidrawElement } from "@excalidraw/element/types";
 import type { AppState, SocketId } from "../types";
-import { t } from "../i18n";
+import { t } from "../i18nCore";
 import { decryptData, encryptData, generateEncryptionKey } from "./encryption";
 import { reconcileElements } from "./reconcile";
 import type { RemoteExcalidrawElement, ReconciledExcalidrawElement } from "./reconcile";
