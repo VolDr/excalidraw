@@ -1,5 +1,5 @@
 import { KEYS, updateActiveTool } from "@excalidraw/common";
-import { LinearElementEditor, getNonDeletedElements, fixBindingsAfterDeletion, newElementWith, getContainerElement, isBoundToContainer, isElbowArrow, isFrameLikeElement, getFrameChildren, getElementsInGroup, CaptureUpdateAction } from "@excalidraw/element";
+import { LinearElementEditor, handleBindTextResize, getNonDeletedElements, fixBindingsAfterDeletion, newElementWith, getContainerElement, isBoundToContainer, isElbowArrow, isFrameLikeElement, getFrameChildren, getElementsInGroup, CaptureUpdateAction } from "@excalidraw/element";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { getSelectedElements, isSomeElementSelected } from "../scene";
 import { selectGroupsForSelectedElements } from "../components/App.selection";
@@ -210,13 +210,12 @@ export const actionDeleteSelectedCore = {
 
       // case: deleting all points
       if (selectedPointsIndices.length >= linearElement.points.length) {
-        const nextElements = elements.map((el) => {
-          if (el.id === linearElement.id) {
-            return newElementWith(el, { isDeleted: true });
-          }
-          return el;
-        });
-        const nextAppState = handleGroupEditingState(appState, nextElements);
+        const { elements: nextElements, appState: deletionState } = deleteSelectedElements(
+          elements, { ...appState, selectedElementIds: { [linearElement.id]: true } },
+          app, false,
+        );
+        fixBindingsAfterDeletion(nextElements, nextElements.filter(el => el.isDeleted));
+        const nextAppState = handleGroupEditingState(deletionState, nextElements);
 
         return {
           elements: nextElements,
@@ -233,6 +232,7 @@ export const actionDeleteSelectedCore = {
         app,
         selectedPointsIndices,
       );
+      if (linearElement.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(linearElement, app.scene, false);
 
       return {
         elements,
