@@ -12,13 +12,13 @@ and production entry point are preserved until parity is established.
 | Area | Implemented | Remaining / not verified |
 | --- | --- | --- |
 | Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | 78 shared actions and 14 host/history adapters; remaining specialized gesture and graph integration |
-| Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, full object snapping parity, embedded/SVG and uncommon element editing, visual parity |
-| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag, click-built paths, numeric stats and supported midpoint binding implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and multi-point arrow binding remain |
+| Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, full object snapping parity, full embed/SVG and uncommon element editing, visual parity |
+| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag, click-built paths, numeric stats and supported midpoint binding implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and remaining complex multi-point binding cases remain |
 | Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, active-file Save/Save As using original browser filesystem, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
-| History | Existing offline ElementsDelta replay/snapshot fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
-| App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader and some shared labels; native library panel and PWA configuration | Older/invalid storage recovery, language selection and all labels, install/file handler/share-target parity, accessibility, production deployment |
+| History | Offline ElementsDelta replay for insert/delete/reorder with shared private element snapshots and safe fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
+| App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader, persistent language choice, context menu, modal focus containment, responsive panels, native library panel and PWA configuration | Older/invalid storage recovery, remaining host labels, RTL, install/file handler/share-target parity, accessibility, production deployment |
 | Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Presence/idle/follow/viewport and guarded reversible wrap wired; reconnect, conflict and two-client verification remain |
-| React removal | Headless package entry and original renderer/data operations without mounting React editor | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
+| React removal | Headless package entry and original renderer/data operations without mounting React editor; opt-in eager dependency boundary guard | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
 
 ## Architecture
 
@@ -35,7 +35,44 @@ and production entry point are preserved until parity is established.
 
 See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed reuse inventory.
 
-## Continuation from d42f578 (implementation only)
+## Multi-point bindings, embeds and native UI continuation (implementation only)
+
+- Supported multi-point arrow endpoint rebinding/detachment and internal
+  vertex movement use the original linear editor and binding solver, preserving
+  stationary vertices and reciprocal relationships. Mixed graphs outside the
+  supported scope remain guarded.
+- Offline history now attempts original ElementsDelta replay for insertions,
+  deletions and order changes. Snapshot fallback remains authoritative when
+  replay cannot safely reproduce the target. Immutable element snapshots are
+  shared privately across history entries; memory and timing are unmeasured.
+- Native embeddable creation and link editing use original element constructors,
+  provider URL parsing and validation. Explicit interaction mounts a sandboxed
+  iframe; unactivated content remains a canvas placeholder. No arbitrary
+  imported iframe execution or same-origin sandbox privilege is enabled.
+  Embedded frames requiring clipping and provider behavior need acceptance.
+  The shared hostname matcher now respects its supplied allowlist.
+- Context commands use the original action registry and eligibility checks,
+  including keyboard invocation, focus restoration and touch-accessible menu.
+  Canvas settings and selection properties are separated from the tools strip.
+  Native dialogs use browser modal focus containment; responsive tool overflow,
+  touch target sizes and themed application chrome are implemented.
+- Language choice uses the original locale loader and is saved separately from
+  document data. Native shared labels update without remounting the document;
+  the compatibility editor receives the same locale. Remaining literal host
+  strings, RTL and complete original visual/accessibility parity are open.
+- Shared numeric dimension handlers import element bounds directly; render
+  environment imports use the public element surface. An opt-in Vite guard
+  (EXCALIDRAW_ASSERT_NATIVE_ENTRY=1) checks eager native entry chunks for
+  React/ReactDOM/Jotai dependencies during a future build, excluding lazy
+  compatibility entry points by following only static import edges. This is
+  not a proof of complete dependency removal and does not check all deferred
+  feature paths.
+- No tests, builds, typecheck or CI were manually run. Original React fallback
+  and production entry point are preserved. Full gesture and imported graph
+  parity, statistics drag controls, original panel/palette/keyboard behavior,
+  complete localization and measured performance remain outstanding.
+
+## Continuation from d42f578 (historical implementation status)
 
 - Native registry includes 78 shared synchronous action definitions and 14
   host/history adapters. The original midpoint snapping action now controls
