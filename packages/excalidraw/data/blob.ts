@@ -7,7 +7,7 @@ import {
   isPromiseLike,
 } from "@excalidraw/common";
 
-import { getRenderEnvironment } from "@excalidraw/element/renderEnvironment";
+import { getRenderEnvironment } from "@excalidraw/element";
 
 import type { ValueOf } from "@excalidraw/common/utility-types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/element/types";
