@@ -10,7 +10,7 @@ import {
   normalizeText,
   wrapText,
 } from "@excalidraw/element";
-import { getFontString } from "@excalidraw/common";
+import { DEFAULT_STROKE_STREAMLINE, DEFAULT_STROKE_STREAMLINE_PRECISE, getFontString } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 
 import type {
@@ -281,23 +281,27 @@ export function replaceText(
 export function createFreeDraw(
   points: readonly Point[],
   pressures: readonly number[],
+  input?: { simulatePressure: boolean; pointerType: string },
 ) {
   if (!points.length) {
     throw new Error("Freehand drawing needs at least one point.");
   }
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
+  // Long strokes must not exceed the engine argument limit of Math.min(...xs).
+  let x = points[0].x, y = points[0].y, maxX = x, maxY = y;
+  for (const point of points) {
+    x = Math.min(x, point.x); y = Math.min(y, point.y);
+    maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
+  }
   return newFreeDrawElement({
     type: "freedraw",
     x,
     y,
-    width: Math.max(...xs) - x,
-    height: Math.max(...ys) - y,
+    width: maxX - x,
+    height: maxY - y,
     points: points.map((p) => pointFrom<LocalPoint>(p.x - x, p.y - y)),
-    pressures: [...pressures],
-    simulatePressure: false,
+    pressures: input?.simulatePressure ? [] : [...pressures],
+    simulatePressure: input?.simulatePressure ?? false,
+    ...(input ? { strokeOptions: { streamline: input.pointerType === "mouse" ? DEFAULT_STROKE_STREAMLINE : DEFAULT_STROKE_STREAMLINE_PRECISE } } : {}),
   });
 }
 
