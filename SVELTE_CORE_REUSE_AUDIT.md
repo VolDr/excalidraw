@@ -5,6 +5,14 @@ second geometry/binding engine. Svelte is the UI host. This file tracks
 actual imports and the remaining architectural debt; the current PR is
 still an unverified draft.
 
+## Shared style and typography commands (current continuation)
+
+- `CoreEditorSession.previewStyleDocument` owns the existing style-property validation, roundness selection, immutable Excalidraw revision updates and document graph validation.
+- `CoreEditorSession.previewTypographyDocument` owns text-property mutations, original font metrics and bound-container reflow via `redrawTextBoundingBox`, and standalone text anchor preservation using `getTextAnchorRatios`. The command runs through the controller's existing preview transaction.
+- Svelte's `native/styles.ts` and `native/textStyles.ts` retain only UI eligibility and font-menu restrictions. `NativeEditor.svelte` passes its persistent session to both commands; standalone consumers retain a temporary-session compatibility path.
+- Existing style/typography editing eligibility has not been broadened. Remaining work includes the original React action integration, arbitrary multi-selection styling and other specialized gestures.
+- Build, tests and CI execution are deferred at the user's request. This is unverified implementation, not a feature-parity claim.
+
 ## Shared controller and AppState milestone (PR #2)
 
 The persistent `CoreEditorController` now owns the **whole typed Excalidraw
