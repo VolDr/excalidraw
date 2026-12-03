@@ -1,41 +1,55 @@
 # Svelte 5 migration strategy
 
-## Current state (phase 2, partial)
+## Current implementation (draft, verification deferred)
 
-`examples/with-svelte` now boots a Svelte 5 application with a **native** Rough.js/Canvas 2D vertical slice for shapes, unbound text, freehand, selection, marquee, duplication, basic line endpoint editing, one-level safe grouping, rotation/resize, raster image rendering/insertion, proportional resizing and flipping, improved font-baseline/aligned text rendering, conservative reciprocal box-label display, creation, editing, detachment, duplication and transform syncing, flat bound-label grouping with safe group transforms, native tagged copy/paste for compatible selections (including raster files), scene JSON handling, and undo history. The user can switch to the existing React editor for the unported functionality. The React editor loads lazily on demand.
+The Svelte host at `examples/with-svelte` now integrates the original
+Excalidraw Scene, typed AppState, geometry, binding, text, history, static
+renderer, file formats, library merging, encryption, room reconciliation,
+Firebase scene/file storage and backend snapshot sharing. This is a migration
+of domain operations, not a second geometry engine. The original React editor
+and production entry point are preserved until parity is established.
 
-Core Excalidraw remains a React/Jotai application and library. The new native editor is **not feature-complete** or an equivalent drop-in replacement.
+| Area | Implemented | Remaining / not verified |
+| --- | --- | --- |
+| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop document commands | Specialized binding/linear/frame adapters and original React action integration |
+| Rendering | Original static renderer, core caches, frame clipping, text and raster rendering | Native interactive overlay, all embedded/SVG image and uncommon element editing, visual parity |
+| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch | Full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing |
+| Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
+| History | Existing ElementsDelta replay, snapshot fallback, monotonic room revisions and tombstones | Original granular collaboration-aware history; peer scene edits currently reset local history |
+| App | IndexedDB workspace, native library panel, offline shell/PWA configuration | Production local-data migration, install/file handler/share-target parity, localization/accessibility, production deployment |
+| Collaboration | Original encrypted socket wire protocol, room scene reconciliation, Firebase persistence, file manager, room URLs, participant cursors, snapshot backend | Remote history rebase, follow/idle/viewport presence, reconnect and large-file verification, two-client parity |
+| React removal | Headless package entry and original renderer/data operations without mounting React editor | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
 
 ## Architecture
 
-The core-reuse inventory and remaining React-coupled APIs are tracked in
-[SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md). The Svelte UI should
-consume existing element/maths/serialization algorithms through an adapter;
-only UI state and unsupported compatibility policies remain native.
+- `packages/element/src/EditorController.ts` and `EditorSession.ts`: framework-independent scene, AppState and document command boundary.
+- `packages/excalidraw/headless.ts`: headless export surface for the existing rendering, restoration, viewport, library, serialization and collaboration functions. It is not yet a guarantee of zero transitive React imports.
+- `packages/excalidraw/data/collaboration.ts`: shared original room formats, encryption wrappers and reconciliation.
+- `excalidraw-app/data/firebase.ts`, `FileManager.ts`, `storageConstants.ts` and `data/index.ts`: shared original encrypted backend services; the React application continues using them.
+- `examples/with-svelte/src/native/room.ts`: Svelte room lifecycle adapter, private workspace isolation, commit-only publishing and version/tombstone handling.
+- `examples/with-svelte/src/native/workspaceStorage.ts`: isolated IndexedDB workspace with revision protection.
+- `examples/with-svelte/src/ExcalidrawEditor.svelte`: lazy React compatibility fallback.
 
-- `packages/excalidraw/`: original React editor. Untouched.
-- `excalidraw-app/`: original production site. Untouched.
-- `packages/common`, `packages/element`, `packages/math`: reusable existing geometry and data types, subject to per-module dependency audits.
-- `examples/with-svelte/src/native/coreAdapter.ts`: React-independent bridge to official Excalidraw element maps and immutable `newElementWith` updates.
-- `examples/with-svelte/src/native/scene.ts`: framework-independent scene serialization; official Excalidraw constructors and collision geometry, with Svelte pointer/event plumbing.
-- `examples/with-svelte/src/native/history.ts`: undo/redo snapshots.
-- `examples/with-svelte/src/NativeEditor.svelte`: new Svelte UI, interactions, rough canvas painting, text editor and pointer handling.
-- `examples/with-svelte/src/ExcalidrawEditor.svelte`: temporary React interoperability boundary.
+See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed reuse inventory.
 
-## Next steps
+## Run and build
 
-1. Run `check`, tests, build and headless Chrome interaction smoke checks in CI; add broader cross-browser and visual parity tests.
-2. Extract/reuse precise Excalidraw rendering, element geometry and transform routines (text, arrows, bindings and rotated objects).
-3. Port rich selection, resize/rotate, keyboard/pointer/touch gestures, clipboard, text editing, freehand, images, libraries and menus.
-4. Replace snapshot history with granular Excalidraw-compatible history.
-5. Port the site's local-first persistence, collaboration, end-to-end encryption, share links and PWA functions.
-6. Compare saved documents between old and new implementations and add automated end-to-end parity tests.
-7. Remove the React adapter and runtime dependencies only after parity. Preserve MIT licensing and project notices.
+From the repository root, after dependency installation:
 
-## Non-negotiable parity
+```sh
+yarn start:svelte
+yarn build:svelte
+yarn preview:svelte
+```
 
-- No data loss for imported `.excalidraw` files, including embedded images.
-- Import/export PNG, SVG and JSON when feature parity is claimed.
-- Full shape edit/selection/transform, arrow bindings and frame operations.
-- Keyboard, mouse, touch and stylus interaction correctness.
-- Collaboration, encrypted sharing, offline, accessibility and localization.
+The Svelte Vite config reads the existing root backend environment variables.
+No new backend or encryption algorithm is required. Existing production
+`yarn start` and `yarn build` still target React.
+
+## Acceptance requirements
+
+Full build, typecheck, unit/browser/visual parity, interoperability between
+native and React peers, offline reload, cross-tab persistence, security and
+data preservation must be verified before switching production or deleting
+React. The user explicitly deferred running tests and builds; no claim that
+this draft passes any of these checks is made.
