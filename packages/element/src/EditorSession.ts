@@ -1,6 +1,10 @@
 import { FONT_FAMILY, getLineHeight, ROUNDNESS } from "@excalidraw/common";
 import { getTextAnchorRatios } from "./newElement";
-import { redrawTextBoundingBox } from "./textElement";
+import { normalizeText, redrawTextBoundingBox } from "./textElement";
+import { updateBoundElements } from "./binding";
+import { cropElement, getUncroppedImageElement } from "./cropElement";
+import { pointFrom, pointRotateRads } from "@excalidraw/math";
+import type { ElementsMap } from "./types";
 import { CoreEditorController, type CoreEditorTransactionResult } from "./EditorController";
 import { getCommonBounds } from "./bounds";
 import { getCoreGraphDefects, isCoreGraphTransitionValid } from "./EditorGraph";
@@ -489,6 +493,88 @@ export class CoreEditorSession<
       });
       const next = applyCoreDocumentTransaction(original, tx);
       return isCoreGraphTransitionValid(original.elements, next.elements) ? next : original;
+    } catch {
+      return original;
+    }
+  }
+
+  /** Edit an existing reciprocal caption using the original layout and binding lifecycle. */
+  previewCaptionDocument(
+    original: TDoc,
+    labelId: string,
+    containerId: string,
+    value: string,
+  ): TDoc {
+    this.assertOpen();
+    const originalText = normalizeText(value.trimEnd());
+    const label = original.elements.find((item) => item.id === labelId);
+    const container = original.elements.find((item) => item.id === containerId);
+    if (!originalText || !label || label.type !== "text" || label.isDeleted ||
+        label.locked || label.containerId !== containerId ||
+        label.originalText === originalText || !container || container.isDeleted ||
+        container.locked ||
+        !container.boundElements?.some((ref) => ref.type === "text" && ref.id === labelId)) {
+      return original;
+    }
+    try {
+      const tx = this.controller.previewTransaction(original.elements, (core) => {
+        const text = core.getNonDeletedElement(labelId);
+        const owner = core.getNonDeletedElement(containerId);
+        if (!text || text.type !== "text" || !owner) return;
+        const width = owner.width;
+        const height = owner.height;
+        core.mutateElement(text, { originalText, text: originalText });
+        redrawTextBoundingBox(text, owner, core);
+        if (owner.type !== "arrow" && (owner.width !== width || owner.height !== height)) {
+          updateBoundElements(owner, core);
+        }
+      });
+      const next = applyCoreDocumentTransaction(original, tx);
+      return isCoreGraphTransitionValid(original.elements, next.elements) ? next : original;
+    } catch {
+      return original;
+    }
+  }
+
+  /** Original crop geometry; the host supplies decoded image dimensions and intent. */
+  previewImageCropDocument(
+    original: TDoc,
+    id: string,
+    intent: { kind: "reset" } | { kind: "center"; width: number; height: number },
+  ): TDoc {
+    this.assertOpen();
+    const element = original.elements.find((item) => item.id === id);
+    if (!element || element.type !== "image" || element.locked || element.isDeleted ||
+        element.width <= 0 || element.height <= 0) return original;
+    const elementsMap = new Map(original.elements.map((item) => [item.id, item])) as ElementsMap;
+    try {
+      let next: ExcalidrawElement;
+      if (intent.kind === "reset") {
+        if (!element.crop) return original;
+        const restored = getUncroppedImageElement(element, elementsMap);
+        if (restored.crop !== null) return original;
+        next = newElementWith(element, {
+          x: restored.x, y: restored.y, width: restored.width, height: restored.height, crop: null,
+        });
+      } else {
+        if (![intent.width, intent.height].every((n) => Number.isFinite(n) && n > 0)) return original;
+        const center = pointFrom(element.x + element.width / 2, element.y + element.height / 2);
+        const pointer = pointRotateRads(
+          pointFrom(element.x + element.width * 0.9, element.y + element.height * 0.9),
+          center, element.angle,
+        );
+        const update = cropElement(
+          element, elementsMap, "se", intent.width, intent.height,
+          pointer[0], pointer[1],
+          { shouldResizeFromCenter: true, shouldMaintainAspectRatio: true },
+        );
+        next = newElementWith(element, update);
+      }
+      if (next === element || next.width <= 0 || next.height <= 0 ||
+          ![next.x, next.y, next.width, next.height].every(Number.isFinite)) return original;
+      const elements = original.elements.map((item) => item.id === id ? next : item);
+      return isCoreGraphTransitionValid(original.elements, elements)
+        ? ({ ...original, elements } as TDoc) : original;
     } catch {
       return original;
     }
