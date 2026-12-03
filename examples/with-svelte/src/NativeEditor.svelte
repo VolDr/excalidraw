@@ -462,7 +462,7 @@
     if (!typographyTarget || gesture || textEditor) {
       return;
     }
-    const next = applyNativeTypography(scene, selectedId ?? typographyTarget.id, change, editingGroupId);
+    const next = applyNativeTypography(scene, selectedId ?? typographyTarget.id, change, editingGroupId, editorSession);
     if (next !== scene) {
       commit(scene, next);
     }
@@ -472,7 +472,7 @@
     if (!styleTarget || gesture || textEditor) {
       return;
     }
-    const next = applyNativeStyle(scene, styleTarget.id, change, editingGroupId);
+    const next = applyNativeStyle(scene, styleTarget.id, change, editingGroupId, editorSession);
     if (next !== scene) {
       commit(scene, next);
     }
