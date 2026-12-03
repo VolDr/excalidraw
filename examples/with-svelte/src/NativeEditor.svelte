@@ -144,7 +144,7 @@
     collaborative?: boolean;
     onChange: (scene: SceneFile) => void;
     onCommit?: (scene: SceneFile) => void;
-    onSaveDocument?: (name?: string) => void;
+    onSaveDocument?: (name?: string, saveAs?: boolean) => void;
     onOpenDocument?: () => void;
     onThemeChange?: (theme: AppState["theme"]) => void;
     library?: LibraryItems;
@@ -714,7 +714,8 @@
         case "copy": if (value instanceof ClipboardEvent) copySelected(value); break;
         case "cut": if (value instanceof ClipboardEvent) cutSelected(value); break;
         case "paste": if (value instanceof ClipboardEvent) pasteSelected(value); break;
-        case "saveFileToDisk": onSaveDocument?.(coreController.getAppState().name ?? undefined); break;
+        case "saveFileToDisk": onSaveDocument?.(coreController.getAppState().name ?? undefined, true); break;
+        case "saveToActiveFile": onSaveDocument?.(coreController.getAppState().name ?? undefined, false); break;
         case "loadScene": onOpenDocument?.(); break;
         case "addToLibrary": saveSelectionToLibrary(); break;
         case "searchMenu": void openSearch(); break;
@@ -746,7 +747,7 @@
       if (name === "toggleShapeSwitch") return roots.length > 0 && roots.length === ids.length && roots.every(canConvertIndependentShape);
       if (name === "hyperlink") return roots.length === 1 && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
       if (name === "loadScene") return !collaborative && !!onOpenDocument;
-      if (name === "saveFileToDisk") return !!onSaveDocument;
+      if (name === "saveFileToDisk" || name === "saveToActiveFile") return !!onSaveDocument;
       if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
       if (name === "paste") return true;
       if (name === "copyAsPng") return probablySupportsClipboardBlob && document.elements.some(el => !el.isDeleted);
