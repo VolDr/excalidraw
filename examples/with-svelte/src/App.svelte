@@ -19,7 +19,8 @@
   let mode = $state<"native" | "full">("native");
   let scene = $state.raw<SceneFile>(blankScene());
   let documentEpoch = $state(0);
-  let committedScene = scene;
+  let committedScene = $state.raw<SceneFile>(scene);
+  let interactionEpoch = $state(0);
   let library = $state.raw<LibraryItems>([]);
   let ready = $state(false);
   let storageStatus = $state("");
@@ -162,11 +163,11 @@
       const client = new NativeRoom({
         link, creating, username: username.trim() || "Участник",
         getScene: () => committedScene,
-        onScene: (next, resetHistory) => {
+        onScene: (next, cancelPreview) => {
           if (room !== client) return;
           const previewActive = scene !== committedScene;
           scene = committedScene = next;
-          if (resetHistory || previewActive) documentEpoch++;
+          if (cancelPreview || previewActive) interactionEpoch++;
         },
         onState: (next) => {
           if (room !== client) return;
@@ -446,6 +447,9 @@
         {scene}
         {theme}
         {documentEpoch}
+        {interactionEpoch}
+        committedDocument={committedScene}
+        collaborative={!!roomLink}
         onChange={sceneChanged}
         onCommit={sceneCommitted}
         {library}
