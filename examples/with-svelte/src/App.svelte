@@ -434,12 +434,13 @@
     </section>
   {/if}
 
-  <main class="canvas-container">
+  <main class="canvas-container" inert={!!roomLink && roomBusy}>
     {#if !ready}
       <p class="loading">{t("labels.loadingScene")}</p>
-    {:else if roomLink && (!roomReady || roomBusy)}
+    {:else if roomLink && !roomReady}
       <p class="loading">Загрузка зашифрованной комнаты…</p>
     {:else if mode === "native"}
+      {#key roomLink}
       <NativeEditor
         {scene}
         {theme}
@@ -454,6 +455,7 @@
         {roomCursors}
         onRoomCursor={(pointer, button, selected) => room?.cursor(pointer, button, selected)}
       />
+      {/key}
     {:else if FullEditor}
       {#key documentEpoch}
         <FullEditor

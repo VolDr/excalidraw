@@ -23,3 +23,5 @@ export { getDefaultAppState } from "./appState";
 export { t, setLanguage, getLanguage, languages, defaultLang, subscribeLanguage } from "./i18nCore";
 
 export { Fonts } from "./fonts";
+
+export { gridModeActionCore } from "./actions/gridModeCore";

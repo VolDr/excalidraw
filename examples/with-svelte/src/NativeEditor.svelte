@@ -2,12 +2,12 @@
   import { onMount, tick, untrack } from "svelte";
   import rough from "roughjs/bin/rough";
 
-  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString } from "@excalidraw/common";
+  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint } from "@excalidraw/common";
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, getElementAbsoluteCoords, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
-  import { t, Fonts, renderStaticScene, renderSelectionBorder, renderRemoteCursors, getClientColor, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
-  import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
+  import { t, Fonts, gridModeActionCore, renderStaticScene, renderSelectionBorder, renderRemoteCursors, getClientColor, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import type { LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
@@ -187,6 +187,35 @@
   const unsubscribeCore = coreController.onUpdate(() => {
     appState = coreController.getAppState();
   });
+
+  function gridPreferences(document: SceneFile) {
+    const { gridModeEnabled, gridSize, gridStep } = document.appState;
+    return {
+      gridModeEnabled: gridModeEnabled === true,
+      ...(typeof gridSize === "number" && Number.isFinite(gridSize) && gridSize >= 1 ? { gridSize } : {}),
+      ...(typeof gridStep === "number" && Number.isFinite(gridStep) && gridStep >= 1 ? { gridStep } : {}),
+    };
+  }
+
+  function effectiveGrid(event: Pick<PointerEvent, "ctrlKey" | "metaKey">): NullableGridSize {
+    return appState.gridModeEnabled && !event.ctrlKey && !event.metaKey
+      ? appState.gridSize as NullableGridSize : null;
+  }
+  function snapPoint(point: Point, event: PointerEvent): Point {
+    const [x, y] = getGridPoint(point.x, point.y, effectiveGrid(event));
+    return { x, y };
+  }
+  function toggleGrid() {
+    if (gesture || textEditor) return;
+    const { appState: next } = gridModeActionCore.perform([], coreController.getAppState());
+    coreController.setAppState({ gridModeEnabled: next.gridModeEnabled, objectsSnapModeEnabled: next.objectsSnapModeEnabled });
+    if (!collaborative) {
+      const updated = { ...scene, appState: { ...scene.appState, gridModeEnabled: next.gridModeEnabled } };
+      editorSession.replaceDocument(updated);
+      onChange(updated);
+      onCommit?.(updated);
+    }
+  }
 
   function setTool(nextTool: NativeTool) {
     coreController.setActiveTool({
@@ -369,6 +398,7 @@
     documentEpoch;
     untrack(() => {
       editorSession.reset(scene);
+      coreController.setAppState(gridPreferences(scene));
       refreshHistory();
     });
   });
@@ -1364,7 +1394,7 @@
       return;
     }
     viewport.focus({ preventScroll: true });
-    const start = getPoint(event);
+    let start = getPoint(event);
     // Alt-click on a selected internal point removes it; Alt-click on a
     // visible segment midpoint inserts a point. Both are atomic history
     // operations, not drag gestures, and are implemented by core Scene APIs.
@@ -1522,8 +1552,10 @@
       laserStroke = new NativeLaserStroke(zoom);
       laserOutline = laserStroke.add(start, event.pressure || 0.5);
     } else if (action === "draw" && tool === "frame") {
+      start = snapPoint(start, event);
       setSelectedIds([]);
     } else if (action === "draw" || action === "free") {
+      if (action === "draw" && tool !== "elbow") start = snapPoint(start, event);
       setSelectedIds([]);
       draft = action === "free"
         ? createFreeDraw([start], [event.pressure || 0.5])
@@ -1609,7 +1641,7 @@
         // Original Scene alone computes the drag and updates bindings.
         // Rejected imports are no-ops, never custom geometry fallbacks.
         const next = editorSession.previewDragDocument(
-          g.original, g.ids, dx, dy,
+          g.original, g.ids, dx, dy, effectiveGrid(event),
         );
         if (next !== g.original) {
           g.changed = true;
@@ -1620,7 +1652,7 @@
     } else if (g.action === "transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, [g.id], g.handle, point, event.shiftKey,
+          g.original, [g.id], g.handle, g.handle === "rotate" ? point : snapPoint(point, event), event.shiftKey,
         );
         if (next !== g.original) {
           g.changed = true;
@@ -1632,7 +1664,7 @@
                g.handle && g.handle !== "rotate") {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = resizeNativeFrameWithCore(
-          g.original, g.id, g.handle, point, editorSession,
+          g.original, g.id, g.handle, snapPoint(point, event), editorSession,
         );
         if (next !== g.original) {
           g.changed = true;
@@ -1643,7 +1675,7 @@
     } else if (g.action === "group-transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, g.ids, g.handle, point,
+          g.original, g.ids, g.handle, g.handle === "rotate" ? point : snapPoint(point, event),
         );
         if (next !== g.original) {
           g.changed = true;
@@ -1705,9 +1737,9 @@
         versionNonce: g.draft.versionNonce,
       };
     } else if (g.action === "draw" && tool === "frame") {
-      preview = nativeFrameFromDrag(g.start, point);
+      preview = nativeFrameFromDrag(g.start, snapPoint(point, event));
     } else if (g.action === "draw" && g.draft) {
-      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, point);
+      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, tool === "elbow" ? point : snapPoint(point, event));
       preview = {
         ...shape,
         id: g.draft.id,
@@ -1846,6 +1878,11 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
+    if (gridModeActionCore.keyTest(event)) {
+      event.preventDefault();
+      toggleGrid();
+      return;
+    }
     if (!cmd && event.shiftKey && event.key === "!") {
       event.preventDefault();
       fitView("all");
@@ -2037,6 +2074,7 @@
       >{lassoMode === "contain" ? "Лассо: внутри" : "Лассо: пересечение"}</button>
     {/if}
     <span class="separator"></span>
+    <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
     <input
       class="file-input"
       type="file"

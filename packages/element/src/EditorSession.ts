@@ -17,7 +17,7 @@ import type { Alignment } from "./align";
 import type { Distribution } from "./distribute";
 import type { Arrowhead, ExcalidrawElement, ExcalidrawTextElement, FillStyle, FontFamilyValues, StrokeStyle } from "./types";
 import { duplicateElements } from "./duplicate";
-import type { AppState } from "../../excalidraw/types";
+import type { AppState, NullableGridSize } from "../../excalidraw/types";
 import {
   CoreEditorHistory,
   type CoreEditorDocumentLike,
@@ -385,6 +385,7 @@ export class CoreEditorSession<
     selectedIds: readonly string[],
     dx: number,
     dy: number,
+    gridSize: NullableGridSize = null,
   ): TDoc {
     this.assertOpen();
     if (
@@ -399,7 +400,7 @@ export class CoreEditorSession<
 
     try {
       const tx = this.controller.previewDragSelection(
-        original.elements, new Set(selectedIds), dx, dy,
+        original.elements, new Set(selectedIds), dx, dy, gridSize,
       );
       const next = applyCoreDocumentTransaction(original, tx);
       return next !== original &&

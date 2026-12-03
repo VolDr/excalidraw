@@ -19,6 +19,7 @@ import type {
   AppState,
   InteractiveCanvasAppState,
   PointerDownState,
+  NullableGridSize,
 } from "../../excalidraw/types";
 
 export type CoreEditorSelectionState = Pick<
@@ -745,6 +746,7 @@ export class CoreEditorController {
     selectedIds: ReadonlySet<string>,
     dx: number,
     dy: number,
+    gridSize: NullableGridSize = null,
   ): CoreEditorTransactionResult {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
       throw new Error("Invalid drag offset");
@@ -755,6 +757,7 @@ export class CoreEditorController {
         Object.fromEntries([...selectedIds].map((id) => [id, true])),
         dx,
         dy,
+        gridSize,
       );
     });
   }
@@ -764,6 +767,7 @@ export class CoreEditorController {
     selectedElementIds: AppState["selectedElementIds"],
     dx: number,
     dy: number,
+    gridSize: NullableGridSize = null,
   ): void {
     if (!dx && !dy) return;
     const selected = scene.getSelectedElements({ selectedElementIds });
@@ -779,7 +783,7 @@ export class CoreEditorController {
       { x: dx, y: dy },
       scene,
       { x: 0, y: 0 },
-      null,
+      gridSize,
     );
   }
 
