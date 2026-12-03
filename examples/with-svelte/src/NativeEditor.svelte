@@ -12,7 +12,7 @@
   import { ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -974,7 +974,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "autoshape";
+    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "autoshape" | "point-select";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -1666,7 +1666,10 @@
       finishText();
     }
     const owner = boxId ? editorSession.document.elements.find(el => el.id === boxId && !el.isDeleted) : null;
-    if (boxId && (!owner || nativeCaptionTarget(editorSession.document, owner) === undefined)) return;
+    if (boxId) {
+      const target = owner ? nativeCaptionTarget(editorSession.document, owner) : undefined;
+      if (target === undefined || (target?.id ?? null) !== (existing?.id ?? null)) return;
+    }
     textEditor = {
       id: existing?.id ?? null,
       boxId,
@@ -2326,7 +2329,7 @@
           gesture = {
             pointerId: event.pointerId, action: "endpoint", start, original: scene, latest: scene,
             initialPan: { ...pan }, id: el.id, ids: [el.id], handle: null,
-            endpoint: null, pointIndex: index, pointIndices: next, initialSelection: [...selectedIds],
+            endpoint: null, pointIndex: index, pointIndices: next, priorLinearSelection: lineEditor, initialSelection: [...selectedIds],
             draft: null, changed: false, points: [start], pressures: [],
           };
           return;
@@ -2350,9 +2353,16 @@
             }
             return;
           }
-          // Clicking outside a handle exits point editing, rather than moving
-          // the full line as an unexpected side effect of a point edit.
-          actions.execute("finalize");
+          // In point-editing mode an empty-space drag selects vertices, not
+          // document elements. A click clears the vertex selection.
+          event.preventDefault();
+          viewport.setPointerCapture(event.pointerId);
+          gesture = {
+            pointerId: event.pointerId, action: "point-select", start, original: scene, latest: scene,
+            initialPan: { ...pan }, id: el.id, ids: [el.id], handle: null,
+            endpoint: null, pointIndex: null, priorLinearSelection: lineEditor,
+            initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
+          };
           return;
         }
       }
@@ -2729,6 +2739,18 @@
               : g.original;
         applyGesturePreview(g, next);
       }
+    } else if (g.action === "point-select") {
+      const prior = g.priorLinearSelection;
+      const element = g.original.elements.find(el => el.id === g.id);
+      if (!prior || !element || !canEditLinearPoints(element)) return;
+      const drag = Math.hypot(dx, dy) > 4 / zoom;
+      marquee = drag ? { start: g.start, end: point } : null;
+      const map = g.recognitionMap ??= new Map(g.original.elements.filter(isNonDeletedElement).map(el => [el.id, el])) as ElementsMap;
+      const bounds: [number, number, number, number] = [Math.min(g.start.x, point.x), Math.min(g.start.y, point.y), Math.max(g.start.x, point.x), Math.max(g.start.y, point.y)];
+      const points = drag ? LinearElementEditor.getPointsInSelection(element, map, bounds, prior.selectedPointsIndices, event.shiftKey)
+        : event.shiftKey ? prior.selectedPointsIndices ?? [] : [];
+      const current = coreController.getAppState().selectedLinearElement;
+      if (current?.elementId === element.id) coreController.setAppState({ selectedLinearElement: { ...current, selectedPointsIndices: points.length ? points : null } });
     } else if (g.action === "select") {
       if (Math.hypot(dx, dy) > 4 / zoom) {
         g.changed = true;
@@ -3040,6 +3062,15 @@
     }
     if (appState.selectedLinearElement?.isEditing && (event.key === "Escape" || event.key === "Enter")) {
       event.preventDefault(); actions.execute("finalize"); return;
+    }
+    if (appState.selectedLinearElement?.isEditing && cmd && event.key.toLowerCase() === "a") {
+      const editor = appState.selectedLinearElement;
+      const element = durableScene.elements.find(el => el.id === editor.elementId);
+      if (element && canEditLinearPoints(element)) {
+        event.preventDefault();
+        coreController.setAppState({ selectedLinearElement: { ...editor, selectedPointsIndices: element.points.map((_, i) => i) } });
+      }
+      return;
     }
     if (actions.handleKeyDown(event) || event.defaultPrevented) return;
     if (appState.selectedLinearElement?.isEditing) {
