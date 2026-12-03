@@ -3,7 +3,7 @@
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
   import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor, type RoomPresence, type RoomViewport } from "./native/room";
-  import { generateCollaborationLinkData, getCollaborationLinkData, t, fileOpen, fileSave, getFileHandleType, getDefaultAppState, resaveAsImageWithScene, parseFileContents } from "@excalidraw/excalidraw/headless";
+  import { generateCollaborationLinkData, getCollaborationLinkData, t as translate, getLanguage, languages, setLanguage, subscribeLanguage, fileOpen, fileSave, getFileHandleType, getDefaultAppState, resaveAsImageWithScene, parseFileContents } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
   import type { ExportSceneData } from "@excalidraw/excalidraw";
@@ -14,6 +14,18 @@
     serializeScene,
     type SceneFile,
   } from "./native/scene";
+
+  let langCode = $state(getLanguage().code);
+  let localeRevision = $state(0);
+  function t(...args: Parameters<typeof translate>) { void localeRevision; return translate(...args); }
+  async function chooseLanguage(code: string) {
+    const language = languages.find((item) => item.code === code);
+    if (!language) return;
+    await setLanguage(language);
+    if (getLanguage().code === code) {
+      try { localStorage.setItem("excalidraw-svelte-language", code); } catch { /* optional preference */ }
+    }
+  }
 
   let theme = $state<"light" | "dark">("light");
   let mode = $state<"native" | "full">("native");
@@ -50,6 +62,7 @@
   let snapshotBusy = $state(false);
 
   onMount(() => {
+    const unsubscribeLanguage = subscribeLanguage((language) => { langCode = language.code; localeRevision++; });
     let alive = true;
     const restore = async () => {
       try {
@@ -84,6 +97,7 @@
     window.addEventListener("beforeunload", beforeUnload);
     return () => {
       alive = false;
+      unsubscribeLanguage();
       window.removeEventListener("beforeunload", beforeUnload);
       room?.close();
     };
@@ -412,6 +426,11 @@
     </div>
 
     <div class="actions">
+      <select aria-label={t("buttons.selectLanguage")} value={langCode} onchange={(event) => void chooseLanguage(event.currentTarget.value)}>
+        {#each languages as language (language.code)}
+          <option value={language.code}>{language.label}</option>
+        {/each}
+      </select>
       <button disabled={!ready || !!roomLink || roomBusy || fileBusy} onclick={() => void openFile()}>{t("buttons.load")}</button>
       {#if activeFileHandle && !roomLink}
         <button disabled={!ready || roomBusy || fileBusy} onclick={() => void saveFile()}>{t("buttons.save")} · {activeFileHandle.name}</button>
@@ -513,6 +532,7 @@
       {#key documentEpoch}
         <FullEditor
           {theme}
+          {langCode}
           initialScene={scene}
           onSceneChange={fullSceneChanged}
         />
