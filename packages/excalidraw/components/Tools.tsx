@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 
-import { KEYS, capitalizeString } from "@excalidraw/common";
+import { capitalizeString } from "@excalidraw/common";
 
 import type { PointerType } from "@excalidraw/element/types";
 
@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { getShortcutKey } from "../shortcut";
 
 import { IconButton } from "./IconButton";
+import { TOOL_CONFIG, findToolByKey } from "./toolShortcuts";
 import { ToolPopover } from "./ToolPopover";
 import {
   SelectionIcon,
@@ -67,96 +68,24 @@ const defineTools = <T extends Record<string, ToolConfig>>(tools: T) =>
  * manually, so entries without a toolbar slot (e.g. laser) are data-only.
  */
 export const TOOLS = defineTools({
-  hand: {
-    icon: handIcon,
-    letterKey: KEYS.H,
-    toggle: true,
-  },
-  selection: {
-    icon: SelectionIcon,
-    letterKey: KEYS.V,
-    numericKey: KEYS["1"],
-    fillable: true,
-  },
-  rectangle: {
-    icon: RectangleIcon,
-    letterKey: KEYS.R,
-    numericKey: KEYS["2"],
-    fillable: true,
-  },
-  diamond: {
-    icon: DiamondIcon,
-    letterKey: KEYS.D,
-    numericKey: KEYS["3"],
-    fillable: true,
-  },
-  ellipse: {
-    icon: EllipseIcon,
-    letterKey: KEYS.O,
-    numericKey: KEYS["4"],
-    fillable: true,
-  },
-  arrow: {
-    icon: ArrowIcon,
-    letterKey: KEYS.A,
-    numericKey: KEYS["5"],
-    fillable: true,
-  },
-  line: {
-    icon: LineIcon,
-    letterKey: KEYS.L,
-    numericKey: KEYS["6"],
-    fillable: true,
-  },
-  freedraw: {
-    icon: FreedrawIcon,
-    letterKey: [KEYS.P, KEYS.X],
-    numericKey: KEYS["7"],
-  },
-  text: {
-    icon: TextIcon,
-    letterKey: KEYS.T,
-    numericKey: KEYS["8"],
-  },
-  stickynote: {
-    icon: stickyNoteToolIcon,
-    letterKey: KEYS.N,
-  },
-  image: {
-    icon: ImageIcon,
-    numericKey: KEYS["9"],
-  },
-  eraser: {
-    icon: EraserIcon,
-    letterKey: KEYS.E,
-    numericKey: KEYS["0"],
-    toggle: true,
-  },
-  frame: {
-    icon: frameToolIcon,
-    letterKey: KEYS.F,
-  },
-  autoshape: {
-    icon: drawShapeToolIcon,
-    letterKey: KEYS.X,
-    shiftKey: true,
-    fillable: false,
-  },
-  embeddable: {
-    icon: EmbedIcon,
-  },
-  laser: {
-    icon: laserPointerToolIcon,
-    letterKey: KEYS.K,
-  },
-  bucketfill: {
-    icon: bucketFillIcon,
-    letterKey: KEYS.B,
-  },
-  lasso: {
-    icon: LassoIcon,
-    fillable: false,
-  },
+  hand: { ...TOOL_CONFIG.hand, icon: handIcon },
+  selection: { ...TOOL_CONFIG.selection, icon: SelectionIcon },
+  rectangle: { ...TOOL_CONFIG.rectangle, icon: RectangleIcon },
+  diamond: { ...TOOL_CONFIG.diamond, icon: DiamondIcon },
+  ellipse: { ...TOOL_CONFIG.ellipse, icon: EllipseIcon },
+  arrow: { ...TOOL_CONFIG.arrow, icon: ArrowIcon },
+  line: { ...TOOL_CONFIG.line, icon: LineIcon },
+  freedraw: { ...TOOL_CONFIG.freedraw, icon: FreedrawIcon },
+  text: { ...TOOL_CONFIG.text, icon: TextIcon },
+  stickynote: { ...TOOL_CONFIG.stickynote, icon: stickyNoteToolIcon },
+  image: { ...TOOL_CONFIG.image, icon: ImageIcon },
+  eraser: { ...TOOL_CONFIG.eraser, icon: EraserIcon },
+  frame: { ...TOOL_CONFIG.frame, icon: frameToolIcon },
+  autoshape: { ...TOOL_CONFIG.autoshape, icon: drawShapeToolIcon },
+  embeddable: { ...TOOL_CONFIG.embeddable, icon: EmbedIcon },
+  laser: { ...TOOL_CONFIG.laser, icon: laserPointerToolIcon },
+  bucketfill: { ...TOOL_CONFIG.bucketfill, icon: bucketFillIcon },
+  lasso: { ...TOOL_CONFIG.lasso, icon: LassoIcon },
 });
 
 export type ToolbarToolType = keyof typeof TOOLS;
@@ -193,34 +122,7 @@ export const findShapeByKey = (
   key: string,
   app: AppClassProperties,
   shiftKey: boolean = false,
-) => {
-  // CapsLock-insensitive: the caller excludes every modifier but shift, and
-  // shift is matched explicitly below, so a capital letter on its own means
-  // CapsLock
-  const lowerKey = key.toLowerCase();
-
-  for (const type of Object.keys(TOOLS) as ToolbarToolType[]) {
-    const { letterKey, numericKey, shiftKey: requiresShift } = TOOLS[type];
-    // shift-bound tools require shift; plain-bound ones require its absence
-    if (shiftKey !== Boolean(requiresShift)) {
-      continue;
-    }
-    if (
-      (numericKey != null && key === numericKey) ||
-      (letterKey &&
-        (typeof letterKey === "string"
-          ? letterKey === lowerKey
-          : letterKey.includes(lowerKey)))
-    ) {
-      // the selection shortcut activates whichever selection tool the user
-      // prefers (selection or lasso)
-      return type === "selection"
-        ? app.state.preferredSelectionTool.type
-        : type;
-    }
-  }
-  return null;
-};
+) => findToolByKey(key, app.state.preferredSelectionTool.type, shiftKey);
 
 /**
  * Whether a toolbar entry activating the given tool renders disabled — true
