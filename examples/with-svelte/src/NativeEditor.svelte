@@ -12,7 +12,7 @@
   import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -103,6 +103,7 @@
   import {
     canEditElbowEndpoints,
     canEditLinearPoints,
+    canEditLinearInDocument,
     convertArrowToElbow,
     deleteLinearMidpoint,
     elbowEndpointLocations,
@@ -1131,11 +1132,11 @@
       if (name === "toggleShortcuts") return true;
       if (name === "changeBucketFillBackgroundColor") return state.activeTool.type === "bucketfill" && !ids.length;
       if (name === "copyElementLink") return !linear?.isEditing && !!getLinkIdAndTypeFromSelection(roots, state);
-      if (name === "toggleLinearEditor") return roots.length === 1 && ids.length === 1 && canEditLinearPoints(roots[0]) && !linear?.isEditing;
-      if (name === "finalize") return !!linear?.isEditing && roots.length === 1 && canEditLinearPoints(roots[0]);
+      if (name === "toggleLinearEditor") return roots.length === 1 && ids.length === 1 && canEditLinearInDocument(document, roots[0]) && !linear?.isEditing;
+      if (name === "finalize") return !!linear?.isEditing && roots.length === 1 && canEditLinearInDocument(document, roots[0]);
       if (linear?.isEditing && (name === "duplicateSelection" || name === "deleteSelectedElements")) {
         const el = roots[0]; const points = linear.selectedPointsIndices;
-        if (roots.length !== 1 || !el || !canEditLinearPoints(el) || !points?.length || !points.every(i => Number.isInteger(i) && i >= 0 && i < el.points.length)) return false;
+        if (roots.length !== 1 || !el || !canEditLinearInDocument(document, el) || !points?.length || !canEditCoreLinearIndices(el, points)) return false;
         const polygon = el.type === "line" && el.polygon;
         const selected = new Set(points.map(i => polygon && i === el.points.length - 1 ? 0 : i));
         if (name === "duplicateSelection") return el.points.length + selected.size <= 128;
@@ -1229,7 +1230,7 @@
       if (patch.selectedLinearElement) {
         const linear = patch.selectedLinearElement;
         const el = elements.find(candidate => candidate.id === linear.elementId);
-        if (!linear.isEditing || !el || !canEditLinearPoints(el) || name === "finalize") patch.selectedLinearElement = null;
+        if (!linear.isEditing || !el || !canEditLinearInDocument({ elements: [...elements] }, el) || name === "finalize") patch.selectedLinearElement = null;
       }
       if ((patch.zoom && (!Number.isFinite(patch.zoom.value) || patch.zoom.value <= 0)) ||
           (patch.scrollX !== undefined && !Number.isFinite(patch.scrollX)) ||
@@ -1812,7 +1813,7 @@
       }
       return;
     }
-    if (canEditLinearPoints(hit) && (hit.type === "line" || event.ctrlKey || event.metaKey)) {
+    if (canEditLinearInDocument(scene, hit) && (hit.type === "line" || event.ctrlKey || event.metaKey)) {
       setSelectedIds([hit.id]);
       actions.execute("toggleLinearEditor");
       return;
@@ -2047,7 +2048,7 @@
         const elbow = elbowEndpointLocations(element);
         const complexElbow = nativeComplexElbowEndpoints(scene, element.id);
         const connected = linked ?? orbit ?? complexElbow;
-        const points = nativeMultiLinkedPoints(scene, element) ?? (connected
+        const points = (appState.selectedLinearElement?.isEditing ? linearPointLocations(element, scene) : null) ?? nativeMultiLinkedPoints(scene, element) ?? (connected
           ? [connected.start, connected.end]
           : elbow
             ? [elbow.start, elbow.end]
@@ -2082,14 +2083,15 @@
           }
           ctx.restore();
         }
-        if (!linked && !orbit && !elbow) {
-          const midpoints = linearSegmentMidpoints(element);
+        if ((!linked && !orbit && !elbow) || appState.selectedLinearElement?.isEditing) {
+          const midpoints = linearSegmentMidpoints(element, scene, appState);
           if (midpoints) {
             ctx.save();
             ctx.fillStyle = theme === "dark" ? "#b9b6fc" : "#6965db";
             ctx.strokeStyle = theme === "dark" ? "#282637" : "#fff";
             ctx.lineWidth = 1 / zoom;
             for (const p of midpoints) {
+              if (!p) continue;
               ctx.beginPath();
               ctx.arc(p.x, p.y, 3.5 / zoom, 0, Math.PI * 2);
               ctx.fill();
@@ -2316,10 +2318,11 @@
     const lineEditor = appState.selectedLinearElement;
     if (tool === "selection" && event.button === 0 && lineEditor?.isEditing) {
       const el = scene.elements.find(item => item.id === lineEditor.elementId);
-      if (el && canEditLinearPoints(el)) {
-        const index = pickLinearPoint(el, start, 9 / zoom);
+      if (el && canEditLinearInDocument(scene, el)) {
+        const index = pickLinearPoint(el, start, 9 / zoom, scene);
         if (index !== null && !event.altKey) {
-          const indices = lineEditor.selectedPointsIndices ?? [];
+          if (!canEditCoreLinearIndices(el, [index])) { event.preventDefault(); return; }
+          const indices = (lineEditor.selectedPointsIndices ?? []).filter(i => canEditCoreLinearIndices(el, [i]));
           const next = event.shiftKey
             ? (indices.includes(index) ? indices.filter(i => i !== index) : [...indices, index].sort((a,b) => a-b))
             : indices.includes(index) ? [...indices] : [index];
@@ -2335,10 +2338,10 @@
           };
           return;
         } else if (index === null && !event.altKey) {
-          const segment = pickLinearSegmentMidpoint(el, start, 9 / zoom);
+          const segment = pickLinearSegmentMidpoint(el, start, 9 / zoom, scene, appState);
           if (segment !== null) {
             event.preventDefault();
-            const next = insertLinearMidpoint(scene, el.id, segment);
+            const next = insertLinearMidpoint(scene, el.id, segment, editorSession);
             if (next !== scene) {
               // A midpoint insertion and its drag are one undoable operation.
               viewport.setPointerCapture(event.pointerId);
@@ -2392,12 +2395,12 @@
           return;
         }
       }
-      if (selected && canEditLinearPoints(selected)) {
-        const vertex = pickLinearPoint(selected, start, 9 / zoom);
+      if (selected && canEditLinearInDocument(scene, selected)) {
+        const vertex = pickLinearPoint(selected, start, 9 / zoom, scene);
         if (vertex !== null) {
           event.preventDefault();
           if (vertex > 0 && vertex < selected.points.length - 1) {
-            const next = deleteLinearMidpoint(scene, selectedId, vertex);
+            const next = deleteLinearMidpoint(scene, selectedId, vertex, editorSession);
             if (next !== scene) {
               commit(scene, next);
               if (lineEditor?.isEditing) coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: null } });
@@ -2405,10 +2408,10 @@
           }
           return;
         }
-        const segment = pickLinearSegmentMidpoint(selected, start, 9 / zoom);
+        const segment = pickLinearSegmentMidpoint(selected, start, 9 / zoom, scene, appState);
         if (segment !== null) {
           event.preventDefault();
-          const next = insertLinearMidpoint(scene, selectedId, segment);
+          const next = insertLinearMidpoint(scene, selectedId, segment, editorSession);
           if (next !== scene) {
             commit(scene, next);
             if (lineEditor?.isEditing) coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: [segment + 1] } });
@@ -2724,7 +2727,7 @@
             !g.pointIndices && g.pointIndex === element.points.length - 1 ? "end" : null)
           : null;
         const next = g.pointIndices
-          ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, g.pointIndex!, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event))
+          ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, g.pointIndex!, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event), editorSession)
           : ordinaryEnd
           ? reconnectNativeEndpoint(g.original, g.id, ordinaryEnd, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
@@ -2743,13 +2746,13 @@
     } else if (g.action === "point-select") {
       const prior = g.priorLinearSelection;
       const element = g.original.elements.find(el => el.id === g.id);
-      if (!prior || !element || !canEditLinearPoints(element)) return;
+      if (!prior || !element || !canEditLinearInDocument(g.original, element)) return;
       const drag = Math.hypot(dx, dy) > 4 / zoom;
       marquee = drag ? { start: g.start, end: point } : null;
       const map = g.recognitionMap ??= new Map(g.original.elements.filter(isNonDeletedElement).map(el => [el.id, el])) as ElementsMap;
       const bounds: [number, number, number, number] = [Math.min(g.start.x, point.x), Math.min(g.start.y, point.y), Math.max(g.start.x, point.x), Math.max(g.start.y, point.y)];
-      const points = drag ? LinearElementEditor.getPointsInSelection(element, map, bounds, prior.selectedPointsIndices, event.shiftKey)
-        : event.shiftKey ? prior.selectedPointsIndices ?? [] : [];
+      const points = (drag ? LinearElementEditor.getPointsInSelection(element, map, bounds, prior.selectedPointsIndices, event.shiftKey)
+        : event.shiftKey ? prior.selectedPointsIndices ?? [] : []).filter(i => canEditCoreLinearIndices(element, [i]));
       const current = coreController.getAppState().selectedLinearElement;
       if (current?.elementId === element.id) coreController.setAppState({ selectedLinearElement: { ...current, selectedPointsIndices: points.length ? points : null } });
     } else if (g.action === "select") {
@@ -3067,9 +3070,9 @@
     if (appState.selectedLinearElement?.isEditing && cmd && event.key.toLowerCase() === "a") {
       const editor = appState.selectedLinearElement;
       const element = durableScene.elements.find(el => el.id === editor.elementId);
-      if (element && canEditLinearPoints(element)) {
+      if (element && canEditLinearInDocument(durableScene, element)) {
         event.preventDefault();
-        coreController.setAppState({ selectedLinearElement: { ...editor, selectedPointsIndices: element.points.map((_, i) => i) } });
+        coreController.setAppState({ selectedLinearElement: { ...editor, selectedPointsIndices: element.points.map((_, i) => i).filter(i => canEditCoreLinearIndices(element, [i])) } });
       }
       return;
     }
@@ -3080,7 +3083,7 @@
       if (!appState.viewModeEnabled && !cmd && !event.altKey && delta && editor.selectedPointsIndices?.length) {
         event.preventDefault();
         const step = event.shiftKey ? 10 : effectiveGrid(event) ?? 1;
-        const next = translateLinearPoints(scene, editor.elementId, editor.selectedPointsIndices, { x: delta[0] * step, y: delta[1] * step });
+        const next = translateLinearPoints(scene, editor.elementId, editor.selectedPointsIndices, { x: delta[0] * step, y: delta[1] * step }, editorSession);
         if (next !== scene) commit(scene, next);
       }
       return;
@@ -3704,7 +3707,7 @@
     {#if linkSelection}
       <button onclick={() => actions.execute("copyElementLink")} disabled={!!gesture || !!multiDraft || !!textEditor}>{t("buttons.copyLink")}</button>
     {/if}
-    {#if selectedId && scene.elements.some((element) => element.id === selectedId && canEditLinearPoints(element))}
+    {#if selectedId && scene.elements.some((element) => element.id === selectedId && canEditLinearInDocument(scene, element))}
       {#if appState.selectedLinearElement?.isEditing}
         <button onclick={() => actions.execute("finalize")}>{t("buttons.done")}</button>
         <button onclick={() => actions.execute("deleteSelectedElements")} disabled={!appState.selectedLinearElement.selectedPointsIndices?.length}>{t("labels.delete")}</button>
