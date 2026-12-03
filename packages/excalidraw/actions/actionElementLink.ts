@@ -12,12 +12,11 @@ import { t } from "../i18n";
 import { getSelectedElements } from "../scene";
 
 import { register } from "./register";
+import { actionCopyElementLinkMetadata } from "./hostActionMetadata";
 
 export const actionCopyElementLink = register({
-  name: "copyElementLink",
-  label: "labels.copyElementLink",
+  ...actionCopyElementLinkMetadata,
   icon: copyIcon,
-  trackEvent: { category: "element" },
   perform: async (elements, appState, _, app) => {
     const selectedElements = getSelectedElements(elements, appState);
 
