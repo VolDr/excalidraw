@@ -180,8 +180,10 @@ const multiPoints = (scene: SceneFile, el: ExcalidrawArrowElement) =>
 
 export function nativeMultiLinkedPoints(scene: SceneFile, el: ExcalidrawElement): Point[] | null {
   if (!isNativeMultiLinkedArrow(scene, el)) return null;
-  const points = multiPoints(scene, el);
-  return points.every(p => p.every(Number.isFinite)) ? points.map(([x, y]) => ({ x, y })) : null;
+  try {
+    const points = multiPoints(scene, el);
+    return points.every(p => p.every(Number.isFinite)) ? points.map(([x, y]) => ({ x, y })) : null;
+  } catch { return null; }
 }
 
 function preservesMultiVertices(before: SceneFile, after: SceneFile, id: string, moving: ReadonlySet<number>): boolean {
@@ -707,6 +709,10 @@ const findTarget = (scene: SceneFile, at: Point, allowMulti = false): Box | null
   for (let i = scene.elements.length - 1; i >= 0; i--) {
     const element = scene.elements[i];
     if (isSafeBoundBox(scene, element, allowMulti) && hitTest(element, at, 10, elementsMap)) {
+      // Do not turn a previously editable simple-arrow component into a
+      // mixed graph outside its established transform scope.
+      if (allowMulti && element.boundElements?.some(ref => ref.type === "arrow" &&
+        !scene.elements.some(other => other.id === ref.id && isMultiArrowCandidate(other)))) continue;
       return element;
     }
   }
@@ -748,7 +754,9 @@ export function appendNativeArrow(
       const moving = new Set<number>();
       if (startBox) moving.add(0);
       if (endTarget) moving.add(element.points.length - 1);
+      const affected = new Set([element.id, startBox?.id, endTarget?.id]);
       return result && isNativeMultiLinkedArrow(next, result) &&
+        next.elements.every((item, index) => affected.has(item.id) || item === created.elements[index]) &&
         preservesMultiVertices(created, next, element.id, moving) &&
         result.startBinding?.elementId === startBox?.id &&
         result.endBinding?.elementId === endTarget?.id ? next : created;
