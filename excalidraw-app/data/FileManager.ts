@@ -157,6 +157,7 @@ export class FileManager {
       const { loadedFiles, erroredFiles } = await this._getFiles(ids);
 
       for (const file of loadedFiles) {
+        this.erroredFiles_fetch.delete(file.id);
         this.savedFiles.set(file.id, this.getFileVersion(file));
       }
       for (const [fileId] of erroredFiles) {
@@ -207,6 +208,11 @@ export class FileManager {
       element.status === "pending"
     );
   };
+
+  /** Re-enable a failed download without discarding successful file tracking. */
+  clearFetchErrors() {
+    this.erroredFiles_fetch.clear();
+  }
 
   reset() {
     if (this._onFileStatusChange && this.fetchingFiles.size) {
