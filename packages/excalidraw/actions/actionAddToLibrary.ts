@@ -6,10 +6,10 @@ import { CaptureUpdateAction } from "@excalidraw/element";
 import { t } from "../i18n";
 
 import { register } from "./register";
+import { actionAddToLibraryMetadata } from "./hostActionMetadata";
 
 export const actionAddToLibrary = register({
-  name: "addToLibrary",
-  trackEvent: { category: "element" },
+  ...actionAddToLibraryMetadata,
   perform: (elements, appState, _, app) => {
     const selectedElements = app.scene.getSelectedElements({
       selectedElementIds: appState.selectedElementIds,
@@ -61,5 +61,4 @@ export const actionAddToLibrary = register({
         };
       });
   },
-  label: "labels.addToLibrary",
 });

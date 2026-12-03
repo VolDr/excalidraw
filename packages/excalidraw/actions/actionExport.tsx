@@ -23,6 +23,7 @@ import { t } from "../i18n";
 import "../components/ToolIcon.scss";
 
 import { register } from "./register";
+import { actionSaveFileToDiskMetadata, actionLoadSceneMetadata } from "./hostActionMetadata";
 
 import type { JSONExportData } from "../data/json";
 
@@ -326,11 +327,8 @@ export const actionSaveToActiveFile = register({
 });
 
 export const actionSaveFileToDisk = register({
-  name: "saveFileToDisk",
-  label: "exportDialog.disk_title",
+  ...actionSaveFileToDiskMetadata,
   icon: ExportIcon,
-  viewMode: true,
-  trackEvent: { category: "export" },
   perform: async (elements, appState, value, app) => {
     if (onExportInProgress) {
       return false;
@@ -372,10 +370,7 @@ export const actionSaveFileToDisk = register({
       onExportInProgress = false;
     }
   },
-  keyTest: (event) =>
-    event.key.toLowerCase() === KEYS.S &&
-    event.shiftKey &&
-    event[KEYS.CTRL_OR_CMD],
+
   PanelComponent: ({ updateData }) => (
     <IconButton
       type="button"
@@ -391,9 +386,7 @@ export const actionSaveFileToDisk = register({
 });
 
 export const actionLoadScene = register({
-  name: "loadScene",
-  label: "buttons.load",
-  trackEvent: { category: "export" },
+  ...actionLoadSceneMetadata,
   predicate: (elements, appState, props, app) => {
     return (
       !!app.props.UIOptions.canvasActions.loadScene && !appState.viewModeEnabled
@@ -425,7 +418,7 @@ export const actionLoadScene = register({
       };
     }
   },
-  keyTest: (event) => event[KEYS.CTRL_OR_CMD] && event.key === KEYS.O,
+
 });
 
 export const actionExportWithDarkMode = register<

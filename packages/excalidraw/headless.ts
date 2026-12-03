@@ -63,3 +63,5 @@ export { actionToggleArrowBindingCore } from "./actions/actionToggleArrowBinding
 export { actionToggleMidpointSnappingCore } from "./actions/actionToggleMidpointSnappingCore";
 export { actionToggleObjectsSnapModeCore } from "./actions/actionToggleObjectsSnapModeCore";
 export { actionDeselectCore } from "./actions/deselectCore";
+
+export * from "./actions/hostActionMetadata";

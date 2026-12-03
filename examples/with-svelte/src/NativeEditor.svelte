@@ -141,13 +141,15 @@
     collaborative?: boolean;
     onChange: (scene: SceneFile) => void;
     onCommit?: (scene: SceneFile) => void;
+    onSaveDocument?: () => void;
+    onOpenDocument?: () => void;
     library?: LibraryItems;
     onLibraryChange?: (items: LibraryItems) => void;
     roomCursors?: readonly RoomCursor[];
     onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
+  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, library = [], onLibraryChange, roomCursors = [], onRoomCursor }: Props = $props();
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let libraryError = $state("");
@@ -465,11 +467,25 @@
     getInterface: currentEditorInterface,
     canInteract: () => !gesture && !textEditor,
     history: direction => direction === "undo" ? undo() : redo(),
+    hostCommand: (name, value) => {
+      switch (name) {
+        case "copy": if (value instanceof ClipboardEvent) copySelected(value); break;
+        case "cut": if (value instanceof ClipboardEvent) cutSelected(value); break;
+        case "paste": if (value instanceof ClipboardEvent) pasteSelected(value); break;
+        case "saveFileToDisk": onSaveDocument?.(); break;
+        case "loadScene": onOpenDocument?.(); break;
+        case "addToLibrary": saveSelectionToLibrary(); break;
+      }
+    },
     afterDuplicate: ids => advanceDuplicateMarkers(ids),
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       if (name === "deselect") return true;
+      if (name === "loadScene") return !collaborative && !!onOpenDocument;
+      if (name === "saveFileToDisk") return !!onSaveDocument;
+      if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
+      if (name === "paste") return true;
       if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked;
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
@@ -560,6 +576,8 @@
         finishCropMode();
         preview = null;
         if (patch.viewModeEnabled === true) { setSelectedIds([]); setTool("hand"); }
+      } else if (patch.viewModeEnabled === false) {
+        setTool("selection");
       }
       if (patch.selectedElementIds) {
         const crop = coreController.getAppState().croppingElementId;
@@ -1521,6 +1539,7 @@
     }
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
+    if (appState.viewModeEnabled && tool !== "hand") return;
     if (tool === "selection" && event.button === 0 && appState.croppingElementId) {
       const crop = cropHandleAt(start, event.pointerType);
       if (crop) {
@@ -2603,7 +2622,7 @@
         bind:this={libraryInput} onchange={importLibrary} aria-label="Импорт библиотеки" />
       <button onclick={() => libraryInput.click()}>Импорт библиотеки</button>
       <button disabled={!library.length} onclick={exportLibrary}>Экспорт библиотеки</button>
-      <button disabled={!selectedIds.length} onclick={saveSelectionToLibrary}>{t("labels.addToLibrary")}</button>
+      <button disabled={!selectedIds.length} onclick={() => actions.execute("addToLibrary")}>{t("labels.addToLibrary")}</button>
       {#each library as item, index (item.id)}
         <div role="group" aria-label={item.name || "Элемент " + (index + 1)}>
           <button onclick={() => insertLibraryItem(item)}>{item.name || "Элемент " + (index + 1)} ({item.elements.length})</button>
@@ -2628,9 +2647,9 @@
     onlostpointercapture={(event) => { if (gesture?.pointerId === event.pointerId) pointerCancel(event); }}
     ondblclick={doubleClick}
     onkeydown={handleKeys}
-    oncopy={copySelected}
-    oncut={cutSelected}
-    onpaste={pasteSelected}
+    oncopy={(event) => actions.execute("copy", event)}
+    oncut={(event) => actions.execute("cut", event)}
+    onpaste={(event) => actions.execute("paste", event)}
     ondragover={dragOver}
     ondrop={dropFile}
   >

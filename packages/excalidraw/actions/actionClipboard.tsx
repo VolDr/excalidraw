@@ -19,12 +19,11 @@ import { t } from "../i18n";
 
 import { actionDeleteSelected } from "./actionDeleteSelected";
 import { register } from "./register";
+import { actionCopyMetadata, actionCutMetadata, actionPasteMetadata } from "./hostActionMetadata";
 
 export const actionCopy = register<ClipboardEvent | null>({
-  name: "copy",
-  label: "labels.copy",
+  ...actionCopyMetadata,
   icon: DuplicateIcon,
-  trackEvent: { category: "element" },
   perform: async (elements, appState, event, app) => {
     const elementsToCopy = app.scene.getSelectedElements({
       selectedElementIds: appState.selectedElementIds,
@@ -49,13 +48,11 @@ export const actionCopy = register<ClipboardEvent | null>({
     };
   },
   // don't supply a shortcut since we handle this conditionally via onCopy event
-  keyTest: undefined,
+
 });
 
 export const actionPaste = register({
-  name: "paste",
-  label: "labels.paste",
-  trackEvent: { category: "element" },
+  ...actionPasteMetadata,
   perform: async (elements, appState, data, app) => {
     let types;
     try {
@@ -106,14 +103,12 @@ export const actionPaste = register({
     };
   },
   // don't supply a shortcut since we handle this conditionally via onCopy event
-  keyTest: undefined,
+
 });
 
 export const actionCut = register<ClipboardEvent | null>({
-  name: "cut",
-  label: "labels.cut",
+  ...actionCutMetadata,
   icon: cutIcon,
-  trackEvent: { category: "element" },
   perform: (elements, appState, event, app) => {
     actionCopy.perform(elements, appState, event, app);
     // the cut frame's children are on the clipboard with it, so go with it
@@ -124,7 +119,7 @@ export const actionCut = register<ClipboardEvent | null>({
       app,
     );
   },
-  keyTest: (event) => event[KEYS.CTRL_OR_CMD] && event.key === KEYS.X,
+
 });
 
 export const actionCopyAsSvg = register({

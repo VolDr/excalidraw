@@ -1,5 +1,6 @@
 import {
   ActionManagerCore, DocumentActionTransaction, gridModeActionCore,
+  actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
@@ -45,6 +46,7 @@ type Options = {
   onError: (message: string) => void;
   history: (direction: "undo" | "redo") => void;
   afterDuplicate: (ids: readonly string[]) => void;
+  hostCommand: (name: ActionName, value: unknown) => void;
 };
 
 /**
@@ -103,6 +105,22 @@ export function createNativeActionRuntime(options: Options) {
 
   manager.registerAction({ ...undoActionMetadata, perform: () => { options.history("undo"); return false; } });
   manager.registerAction({ ...redoActionMetadata, perform: () => { options.history("redo"); return false; } });
+
+  // Browser actions delegate to real native host capabilities. No async
+  // document transaction is retained across a file picker or clipboard read.
+  for (const metadata of [
+    actionCopyMetadata, actionCutMetadata, actionPasteMetadata,
+    actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
+  ]) {
+    manager.registerAction({
+      ...metadata,
+      // Native browser cut/paste events already supply the data transfer.
+      keyTest: metadata.name === "cut" ? undefined :
+        metadata.name === "saveFileToDisk" ? (event) => (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" :
+        ("keyTest" in metadata ? metadata.keyTest : undefined),
+      perform: (_elements, _state, value) => { options.hostCommand(metadata.name, value); return false; },
+    });
+  }
 
   function dispatch<T>(run: () => T, fallback: T): T {
     if (context || !options.canInteract()) return fallback;

@@ -450,6 +450,8 @@
         collaborative={!!roomLink}
         onChange={sceneChanged}
         onCommit={sceneCommitted}
+        onSaveDocument={() => { if (ready && (!roomLink || roomReady) && !roomBusy) saveFile(); }}
+        onOpenDocument={() => { if (ready && !roomLink && !roomBusy) input.click(); }}
         {library}
         onLibraryChange={libraryChanged}
         {roomCursors}
