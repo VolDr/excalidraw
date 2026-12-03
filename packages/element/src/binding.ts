@@ -250,6 +250,10 @@ const bindOrUnbindBindingElementEdge = (
     // null means break the binding
     unbindBindingElement(arrow, startOrEnd, scene);
   } else if (mode !== undefined) {
+    const previous = arrow[startOrEnd === "start" ? "startBinding" : "endBinding"];
+    if (previous && previous.elementId !== element.id) {
+      unbindBindingElement(arrow, startOrEnd, scene);
+    }
     bindBindingElement(
       arrow,
       element,
