@@ -23,6 +23,7 @@ import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 import { nativeElementsMap, updateNativeElement } from "./coreAdapter";
 import { nativeImageSource } from "./images";
 import { nativeLabelBox } from "./boundText";
+import { nativeEmbedDraft } from "./embeds";
 
 /**
  * A serializable scene boundary shared by the native Svelte editor and
@@ -52,6 +53,7 @@ export type NativeTool =
   | "freedraw"
   | "eraser"
   | "frame"
+  | "embeddable"
   | "hand";
 
 export type NativeShape = Exclude<
@@ -71,6 +73,7 @@ const SUPPORTED_TYPES = new Set<string>([
   "freedraw",
   "image",
   "frame",
+  "embeddable",
 ]);
 
 export const blankScene = (): SceneFile => ({
@@ -220,6 +223,7 @@ export function createShape(
           polygon: false,
         });
   }
+  if (tool === "embeddable") return nativeEmbedDraft(start, end);
   return newElement({ ...style, type: tool });
 }
 
