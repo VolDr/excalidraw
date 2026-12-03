@@ -1,5 +1,6 @@
 import {
   ActionManagerCore, DocumentActionTransaction, gridModeActionCore,
+  actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
   actionSelectAllCore, actionGroupCore, actionUngroupCore,
@@ -22,6 +23,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
   actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore,
   gridModeActionCore, actionSelectAllCore, actionGroupCore, actionUngroupCore,
@@ -70,7 +72,7 @@ export function createNativeActionRuntime(options: Options) {
   };
   const canExecute = (action: Action<any, SceneActionHost>) => {
     const { source, tx } = current();
-    return options.canExecute(action.name, source, tx.state) &&
+    return (!tx.state.viewModeEnabled || action.viewMode === true && action.name !== "cropEditor") && options.canExecute(action.name, source, tx.state) &&
       (!action.predicate || action.predicate(tx.scene.getElementsIncludingDeleted(), tx.state, host.props, host));
   };
   const manager = new ActionManagerCore<SceneActionHost>(
@@ -129,7 +131,7 @@ export function createNativeActionRuntime(options: Options) {
     handleKeyDown(event: KeyboardEvent) {
       // Unmodified tool hotkeys are not in this registered action set.
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
-          event.key !== "Backspace" && event.key !== "Delete") return false;
+          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape") return false;
       return dispatch(() => manager.handleKeyDown(event), false);
     },
   };

@@ -221,6 +221,7 @@
     }
   }
   function setTool(nextTool: NativeTool) {
+    if (appState.viewModeEnabled && nextTool !== "hand") return;
     if (nextTool !== "selection") finishCropMode();
     coreController.setActiveTool({
       type: nextTool === "elbow" ? "arrow" : nextTool,
@@ -340,7 +341,7 @@
 
   let editorAlive = true;
   async function insertRasterFile(file: File, at?: Point) {
-    if (gesture || textEditor) return;
+    if (appState.viewModeEnabled || gesture || textEditor) return;
     const epoch = documentEpoch;
     imageError = "";
     if (!NATIVE_IMAGE_TYPES.some((type) => type === file.type) ||
@@ -361,7 +362,7 @@
         image.onerror = () => reject(new Error("Не удалось открыть изображение."));
         image.src = dataURL;
       });
-      if (!editorAlive || epoch !== documentEpoch || gesture || textEditor) return;
+      if (!editorAlive || epoch !== documentEpoch || appState.viewModeEnabled || gesture || textEditor) return;
       const center = at ?? {
         x: (viewSize.x / 2 - pan.x) / zoom,
         y: (viewSize.y / 2 - pan.y) / zoom,
@@ -468,6 +469,7 @@
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
+      if (name === "deselect") return true;
       if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked;
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
@@ -554,6 +556,11 @@
         }
       }
       coreController.setAppState(patch);
+      if (patch.viewModeEnabled === true || name === "deselect") {
+        finishCropMode();
+        preview = null;
+        if (patch.viewModeEnabled === true) { setSelectedIds([]); setTool("hand"); }
+      }
       if (patch.selectedElementIds) {
         const crop = coreController.getAppState().croppingElementId;
         if (crop && !patch.selectedElementIds[crop]) finishCropMode();
@@ -601,7 +608,7 @@
   }
 
   function cutSelected(event: ClipboardEvent) {
-    if (gesture || textEditor || !event.clipboardData) {
+    if (appState.viewModeEnabled || gesture || textEditor || !event.clipboardData) {
       return;
     }
     const result = cutNativeSelection(scene, selectedIds, editorSession);
@@ -617,7 +624,7 @@
   }
 
   function pasteSelected(event: ClipboardEvent) {
-    if (gesture || textEditor || !event.clipboardData) {
+    if (appState.viewModeEnabled || gesture || textEditor || !event.clipboardData) {
       return;
     }
     const files = Array.from(event.clipboardData.files);
@@ -735,7 +742,7 @@
   }
 
   function insertLibraryItem(item: LibraryItem) {
-    if (gesture || textEditor) return;
+    if (appState.viewModeEnabled || gesture || textEditor) return;
     const result = pasteNativeSelection(scene, JSON.stringify({
       type: "excalidraw/clipboard", elements: item.elements, files: {},
     }), 0);
@@ -1030,7 +1037,7 @@
   }
 
   function doubleClick(event: MouseEvent) {
-    if (tool !== "selection") {
+    if (appState.viewModeEnabled || tool !== "selection") {
       return;
     }
     if (appState.croppingElementId) {
@@ -2054,6 +2061,7 @@
       return;
     }
     if (actions.handleKeyDown(event) || event.defaultPrevented) return;
+    if (appState.viewModeEnabled) return;
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
       duplicate();
@@ -2175,6 +2183,12 @@
 
 <div class="native-shell">
   <div class="native-toolbar" inert={!!gesture} aria-label="Инструменты Svelte">
+    {#if appState.viewModeEnabled || appState.zenModeEnabled}
+      <button onclick={() => actions.execute(appState.viewModeEnabled ? "viewMode" : "zenMode")}>{appState.viewModeEnabled ? "Выйти из просмотра" : "Выйти из Zen"}</button>
+      <button onclick={() => actions.execute("zoomOut")}>−</button>
+      <button onclick={() => actions.execute("zoomIn")}>+</button>
+      <button onclick={() => actions.execute("zoomToFit")}>По содержимому</button>
+    {:else}
     {#each [
       ["selection", t("toolBar.selection")],
       ["lasso", t("toolBar.lasso")],
@@ -2208,6 +2222,9 @@
     {/if}
     <span class="separator"></span>
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
+    <button aria-pressed={appState.viewModeEnabled} onclick={() => actions.execute("viewMode")}>{t("labels.viewMode")}</button>
+    <button aria-pressed={appState.zenModeEnabled} onclick={() => actions.execute("zenMode")}>{t("buttons.zenMode")}</button>
+    <button aria-pressed={appState.frameRendering.enabled} onclick={() => actions.execute("updateFrameRendering")}>{t("labels.updateFrameRendering")}</button>
     {#if selectedIds.length}
       <button onclick={() => actions.execute("toggleElementLock")}>{t("labels.elementLock.lock")}</button>
     {:else if scene.elements.some((el) => !el.isDeleted && el.locked)}
@@ -2567,6 +2584,7 @@
     <button onclick={() => fitView("all")} title="Показать все объекты (Shift+1)">По содержимому</button>
     <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Приблизить выделение (Shift+2)">К выделению</button>
     <button onclick={() => actions.execute("resetZoom")} title="Сбросить масштаб">100%</button>
+    {/if}
   </div>
 
   {#if imageError}
@@ -2579,7 +2597,7 @@
     </div>
   {/if}
 
-  {#if libraryOpen}
+  {#if libraryOpen && !appState.viewModeEnabled && !appState.zenModeEnabled}
     <section class="native-toolbar" aria-label="Библиотека элементов">
       <input class="file-input" type="file" accept=".excalidrawlib"
         bind:this={libraryInput} onchange={importLibrary} aria-label="Импорт библиотеки" />

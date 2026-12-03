@@ -54,3 +54,12 @@ export * from "./actions/textAutoResizeCore";
 export * from "./actions/styleClipboardCore";
 export * from "./actions/cropActionCore";
 export * from "./actions/polygonActionCore";
+
+export { actionToggleViewModeCore } from "./actions/actionToggleViewModeCore";
+export { actionToggleZenModeCore } from "./actions/actionToggleZenModeCore";
+export { actionToggleShowHintsCore } from "./actions/actionToggleShowHintsCore";
+export { actionToggleStatsCore } from "./actions/actionToggleStatsCore";
+export { actionToggleArrowBindingCore } from "./actions/actionToggleArrowBindingCore";
+export { actionToggleMidpointSnappingCore } from "./actions/actionToggleMidpointSnappingCore";
+export { actionToggleObjectsSnapModeCore } from "./actions/actionToggleObjectsSnapModeCore";
+export { actionDeselectCore } from "./actions/deselectCore";

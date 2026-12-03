@@ -1,23 +1,3 @@
-import { CaptureUpdateAction } from "@excalidraw/element";
-
 import { register } from "./register";
-
-export const actionToggleMidpointSnapping = register({
-  name: "midpointSnapping",
-  label: "labels.midpointSnapping",
-  viewMode: false,
-  trackEvent: {
-    category: "canvas",
-    predicate: (appState) => !appState.isMidpointSnappingEnabled,
-  },
-  perform(elements, appState) {
-    return {
-      appState: {
-        ...appState,
-        isMidpointSnappingEnabled: !this.checked!(appState),
-      },
-      captureUpdate: CaptureUpdateAction.NEVER,
-    };
-  },
-  checked: (appState) => appState.isMidpointSnappingEnabled,
-});
+import { actionToggleMidpointSnappingCore } from "./actionToggleMidpointSnappingCore";
+export const actionToggleMidpointSnapping = register({ ...actionToggleMidpointSnappingCore });
