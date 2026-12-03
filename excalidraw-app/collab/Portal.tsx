@@ -1,6 +1,6 @@
 import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import { trackEvent } from "@excalidraw/excalidraw/analytics";
-import { encryptData } from "@excalidraw/excalidraw/data/encryption";
+import { encodeCollaborationMessage } from "@excalidraw/excalidraw/data/collaboration";
 import { newElementWith } from "@excalidraw/element";
 import throttle from "lodash.throttle";
 
@@ -88,9 +88,7 @@ class Portal {
     roomId?: string,
   ) {
     if (this.isOpen()) {
-      const json = JSON.stringify(data);
-      const encoded = new TextEncoder().encode(json);
-      const { encryptedBuffer, iv } = await encryptData(this.roomKey!, encoded);
+      const { encryptedBuffer, iv } = await encodeCollaborationMessage(data, this.roomKey!);
 
       this.socket?.emit(
         volatile ? WS_EVENTS.SERVER_VOLATILE : WS_EVENTS.SERVER,
