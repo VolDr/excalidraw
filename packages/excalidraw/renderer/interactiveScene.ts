@@ -1854,6 +1854,7 @@ const _renderInteractiveScene = ({
       selectedElements.length === 1 && isLinearElement(selectedElements[0]);
     // render selected linear element points
     if (
+      renderConfig.renderLocalTransformHandles !== false &&
       isSingleLinearElementSelected &&
       appState.selectedLinearElement?.elementId === selectedElements[0].id &&
       !selectedElements[0].locked

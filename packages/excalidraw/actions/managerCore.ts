@@ -180,7 +180,7 @@ export class ActionManagerCore<THost extends ActionDispatchHost = AppClassProper
     this.updater(action.perform(elements, appState, value, this.app));
   }
 
-  isActionEnabled = (action: Action) => {
+  isActionEnabled = (action: Action<any, THost>) => {
     const elements = this.getElementsIncludingDeleted();
     const appState = this.getAppState();
 

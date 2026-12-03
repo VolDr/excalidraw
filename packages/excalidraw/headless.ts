@@ -36,3 +36,6 @@ export { distributeHorizontallyCore, distributeVerticallyCore } from "./actions/
 export { actionGroupCore, actionUngroupCore } from "./actions/groupCore";
 export { actionSelectAllCore } from "./actions/selectAllCore";
 export { actionToggleElementLockCore, actionUnlockAllElementsCore } from "./actions/elementLockCore";
+
+export { DocumentActionTransaction } from "./actions/documentActionCore";
+export type { Action, ActionName, ActionResult, ActionSource } from "./actions/types";

@@ -355,11 +355,7 @@ export function editableSelection(
 
 
 /** Group two or more roots, including each bound label as an atomic member. */
-export function groupSelection(
-  scene: SceneFile,
-  ids: readonly string[],
-  session?: CoreEditorSession<SceneFile>,
-): { scene: SceneFile; ids: string[]; groupId: string | null } {
+const nativeGroupPlan = (scene: SceneFile, ids: readonly string[]) => {
   const selected = new Set(ids);
   const roots = scene.elements.filter((element) => selected.has(element.id));
   const allowed = new Set(editableSelection(scene, ids));
@@ -401,9 +397,22 @@ export function groupSelection(
       return !isSupportedRoot(scene, element) && !closedLinks;
     })
   ) {
-    return { scene, ids: [], groupId: null };
+    return null;
   }
   const allIds = new Set(candidates.map((element) => element.id));
+  return { roots, allIds };
+};
+
+export const canGroupNativeSelection = (scene: SceneFile, ids: readonly string[]) => !!nativeGroupPlan(scene, ids);
+
+export function groupSelection(
+  scene: SceneFile,
+  ids: readonly string[],
+  session?: CoreEditorSession<SceneFile>,
+): { scene: SceneFile; ids: string[]; groupId: string | null } {
+  const plan = nativeGroupPlan(scene, ids);
+  if (!plan) return { scene, ids: [], groupId: null };
+  const { roots, allIds } = plan;
   const groupId = crypto.randomUUID();
   const operation = { kind: "add" as const, groupIds: [groupId] };
   const grouped = session

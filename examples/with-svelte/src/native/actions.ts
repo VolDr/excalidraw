@@ -1,0 +1,118 @@
+import {
+  ActionManagerCore, DocumentActionTransaction, gridModeActionCore,
+  actionSelectAllCore, actionGroupCore, actionUngroupCore,
+  actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore,
+  actionAlignTopCore, actionAlignBottomCore, actionAlignLeftCore, actionAlignRightCore,
+  actionAlignVerticallyCenteredCore, actionAlignHorizontallyCenteredCore,
+  distributeHorizontallyCore, distributeVerticallyCore,
+  actionToggleElementLockCore, actionUnlockAllElementsCore,
+} from "@excalidraw/excalidraw/headless";
+import type { Action, ActionName, ActionResult, ActionSource, SceneActionHost } from "@excalidraw/excalidraw/headless";
+import type { AppState } from "@excalidraw/excalidraw/types";
+import type { EditorInterface } from "@excalidraw/common";
+import type { SceneFile } from "./scene";
+import type { ExcalidrawElement } from "@excalidraw/element/types";
+
+type NativeAction = Action<any, SceneActionHost> & {
+  perform: (...args: Parameters<Action<any, SceneActionHost>["perform"]>) => ActionResult;
+};
+
+/** The actual shared definitions, not a second registry of implementations. */
+export const nativeActions = [
+  gridModeActionCore, actionSelectAllCore, actionGroupCore, actionUngroupCore,
+  actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore,
+  actionAlignTopCore, actionAlignBottomCore, actionAlignLeftCore, actionAlignRightCore,
+  actionAlignVerticallyCenteredCore, actionAlignHorizontallyCenteredCore,
+  distributeHorizontallyCore, distributeVerticallyCore,
+  actionToggleElementLockCore, actionUnlockAllElementsCore,
+] satisfies readonly NativeAction[];
+
+type Options = {
+  getDocument: () => SceneFile;
+  getState: () => AppState;
+  getInterface: () => EditorInterface;
+  canInteract: () => boolean;
+  canExecute: (name: ActionName, doc: SceneFile, state: AppState) => boolean;
+  apply: (name: ActionName, previous: SceneFile, elements: readonly ExcalidrawElement[], result: Exclude<ActionResult, false>, before: AppState) => void;
+  onError: (message: string) => void;
+};
+
+/**
+ * The original manager executes synchronous scene actions against one draft
+ * per dispatch. Nothing is adopted before the action and graph validation
+ * succeed. Do not register asynchronous App/DOM-specific commands here:
+ * they require a separate explicit host capability and lifetime handling.
+ */
+export function createNativeActionRuntime(options: Options) {
+  let context: { source: SceneFile; tx: DocumentActionTransaction; name?: ActionName } | null = null;
+  const current = () => {
+    if (!context) throw new Error("Action outside its document transaction");
+    return context;
+  };
+  const host: SceneActionHost = {
+    get state() { return current().tx.state; },
+    get scene() { return current().tx.scene; },
+    get editorInterface() { return options.getInterface(); },
+    props: { UIOptions: { canvasActions: {} } },
+    // The native host currently has no animated locked viewport transitions.
+    viewport: { isLockedTransitionPending: false },
+    isInteractionEnabled: options.canInteract,
+    isNavigationEnabled: options.canInteract,
+  };
+  const canExecute = (action: Action<any, SceneActionHost>) => {
+    const { source, tx } = current();
+    return options.canExecute(action.name, source, tx.state) &&
+      (!action.predicate || action.predicate(tx.scene.getElementsIncludingDeleted(), tx.state, host.props, host));
+  };
+  const manager = new ActionManagerCore<SceneActionHost>(
+    (result) => {
+      if (!result) return;
+      const { source, tx, name } = current();
+      if (!name || source !== options.getDocument()) throw new Error("Stale action result");
+      if (result.files || result.replaceFiles) throw new Error("File actions require the native file host");
+      options.apply(name, source, tx.adopt(name, result), result, tx.state);
+    },
+    () => current().tx.state,
+    () => current().tx.scene.getElementsIncludingDeleted(),
+    host,
+    canExecute,
+  );
+  for (const action of nativeActions) {
+    // The dispatcher handles metadata, keyboard priority and telemetry.
+    // The wrapper only identifies the running transaction for its updater.
+    manager.registerAction({
+      ...action,
+      perform: (elements, state, value, app) => {
+        current().name = action.name;
+        return (action as NativeAction).perform(elements, state, value, app);
+      },
+    });
+  }
+
+  function dispatch<T>(run: () => T, fallback: T): T {
+    if (context || !options.canInteract()) return fallback;
+    try {
+      const source = options.getDocument();
+      context = { source, tx: new DocumentActionTransaction(source.elements, options.getState()) };
+      return run();
+    } catch (error) {
+      options.onError(error instanceof Error ? error.message : String(error));
+      return fallback;
+    } finally {
+      context?.tx.destroy();
+      context = null;
+    }
+  }
+
+  return {
+    execute(name: ActionName, value?: unknown, source: ActionSource = "ui") {
+      return dispatch(() => {
+        const action = manager.actions[name];
+        if (!action || !canExecute(action)) return false;
+        manager.executeAction(action, source, value);
+        return true;
+      }, false);
+    },
+    handleKeyDown(event: KeyboardEvent) { return dispatch(() => manager.handleKeyDown(event), false); },
+  };
+}

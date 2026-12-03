@@ -30,6 +30,7 @@ export const actionSendBackwardCore = {
   keyTest: (event) =>
     event[KEYS.CTRL_OR_CMD] &&
     !event.shiftKey &&
+    !event.altKey &&
     event.code === CODES.BRACKET_LEFT,
 } satisfies Action<any, SceneActionHost>;
 
@@ -49,6 +50,7 @@ export const actionBringForwardCore = {
   keyTest: (event) =>
     event[KEYS.CTRL_OR_CMD] &&
     !event.shiftKey &&
+    !event.altKey &&
     event.code === CODES.BRACKET_RIGHT,
 } satisfies Action<any, SceneActionHost>;
 

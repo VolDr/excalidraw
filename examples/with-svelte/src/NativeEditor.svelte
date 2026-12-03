@@ -5,13 +5,15 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
-  import { t, Fonts, gridModeActionCore, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
-  import type { LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
+  import { CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
+  import { t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import type { AppState, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
+  import { createNativeActionRuntime } from "./native/actions";
+  import type { ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
@@ -122,9 +124,9 @@
   import { copyNativeSelection, cutNativeSelection, pasteNativeSelection } from "./native/clipboard";
   import {
     editableSelection,
-    groupSelection,
+    canGroupNativeSelection,
+    safeGroupMembers,
     selectionUnit,
-    ungroupSelection,
   } from "./native/groups";
 
   import {
@@ -207,17 +209,7 @@
     const [x, y] = getGridPoint(point.x, point.y, effectiveGrid(event));
     return { x, y };
   }
-  function toggleGrid() {
-    if (gesture || textEditor) return;
-    const { appState: next } = gridModeActionCore.perform([], coreController.getAppState());
-    coreController.setAppState({ gridModeEnabled: next.gridModeEnabled, objectsSnapModeEnabled: next.objectsSnapModeEnabled });
-    if (!collaborative) {
-      const updated = { ...scene, appState: { ...scene.appState, gridModeEnabled: next.gridModeEnabled } };
-      editorSession.replaceDocument(updated);
-      onChange(updated);
-      onCommit?.(updated);
-    }
-  }
+  function toggleGrid() { actions.execute("gridMode"); }
 
   function finishCropMode() {
     if (coreController.getAppState().croppingElementId) {
@@ -304,6 +296,7 @@
   let undoAvailable = $state(false);
   let redoAvailable = $state(false);
   let imageError = $state("");
+  let actionError = $state("");
   let unsupported = $derived(unsupportedCount(durableScene));
   let recoverableLinks = $derived(missingNativeImportedBindings(durableScene).length + missingNativeImportedOrbitBindings(durableScene).length);
   let textEditor = $state<{
@@ -451,6 +444,74 @@
     undoAvailable = editorSession.canUndo;
     redoAvailable = editorSession.canRedo;
   }
+
+  const actions = createNativeActionRuntime({
+    getDocument: () => durableScene,
+    getState: () => coreController.getAppState(),
+    getInterface: currentEditorInterface,
+    canInteract: () => !gesture && !textEditor,
+    canExecute: (name, document, state) => {
+      const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
+      const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
+      if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
+      if (name === "ungroup") return !state.editingGroupId && roots.length > 0 &&
+        roots.every((el) => !el.locked && el.groupIds.length && safeGroupMembers(document, el.groupIds.at(-1)!).length > 0);
+      if (["sendBackward", "bringForward", "sendToBack", "bringToFront"].includes(name)) return canMoveNativeLayer(document, ids);
+      if (name.startsWith("align")) return canLayoutNativeSelection(document, ids);
+      if (name.startsWith("distribute")) return nativeLayoutUnitCount(document, ids) >= 3;
+      if (name === "toggleElementLock") {
+        // Room wire messages do not currently synchronize temporary lock
+        // group metadata. Keep locking there to a single independent root.
+        return roots.length > 0 && !state.editingGroupId &&
+          (!collaborative || (roots.length === 1 && !roots[0].groupIds.length && roots[0].type !== "frame")) &&
+          roots.every((el) => !el.locked && editableSelection(document, ids).includes(el.id));
+      }
+      if (name === "unlockAllElements") return !ids.length && document.elements.some((el) => !el.isDeleted && el.locked);
+      return true;
+    },
+    apply: (name, previous, elements, result, before) => {
+      const patch: Partial<AppState> = {};
+      // Actions generally return the entire AppState. Adopt only changed
+      // fields, never overwrite unrelated state with a stale snapshot.
+      for (const key of Object.keys(result.appState ?? {}) as (keyof AppState)[]) {
+        if (!Object.is(result.appState![key], before[key])) {
+          Object.assign(patch, { [key]: result.appState![key] });
+        }
+      }
+      // Native point gestures still have their own guarded selection UI.
+      delete patch.selectedLinearElement;
+      if (patch.selectedElementIds) {
+        const allowed = new Set(elements.filter((el) => !el.isDeleted && !isBoundToContainer(el)).map((el) => el.id));
+        patch.selectedElementIds = Object.fromEntries(Object.entries(patch.selectedElementIds).filter(([id, selected]) => selected && allowed.has(id)));
+      }
+      const metadata: Record<string, unknown> = {};
+      if (!collaborative && patch.gridModeEnabled !== undefined) metadata.gridModeEnabled = patch.gridModeEnabled;
+      if (patch.lockedMultiSelections !== undefined) metadata.lockedMultiSelections = patch.lockedMultiSelections;
+      const metadataChanged = Object.keys(metadata).some((key) => previous.appState[key] !== metadata[key]);
+      const next = elements === previous.elements && !metadataChanged ? previous : {
+        ...previous, elements: elements === previous.elements ? previous.elements : [...elements],
+        appState: metadataChanged ? { ...previous.appState, ...metadata } : previous.appState,
+      };
+      // Original immediate document actions produce one undo entry. Grid
+      // and other editor-only preferences never create a scene history step.
+      if (next !== previous) {
+        if (result.captureUpdate === CaptureUpdateAction.IMMEDIATELY) {
+          commit(previous, next);
+        } else {
+          editorSession.replaceDocument(next);
+          onChange(next);
+          onCommit?.(next);
+        }
+      }
+      coreController.setAppState(patch);
+      if (patch.selectedElementIds) {
+        const crop = coreController.getAppState().croppingElementId;
+        if (crop && !patch.selectedElementIds[crop]) finishCropMode();
+      }
+      actionError = "";
+    },
+    onError: (message) => { actionError = message; },
+  });
 
   function commit(previous: SceneFile, next: SceneFile) {
     if (previous === next) {
@@ -644,23 +705,16 @@
   }
 
   function layoutSelection(action: NativeLayoutAction) {
-    if (!layoutAvailable || gesture || textEditor) {
-      return;
-    }
-    const next = editorSession.previewLayoutDocument(scene, selectedIds, action);
-    if (next !== scene) {
-      commit(scene, next);
-    }
+    const name: ActionName = action.kind === "distribute"
+      ? action.distribution.axis === "x" ? "distributeHorizontally" : "distributeVertically"
+      : action.alignment.axis === "x"
+        ? action.alignment.position === "start" ? "alignLeft" : action.alignment.position === "end" ? "alignRight" : "alignHorizontallyCentered"
+        : action.alignment.position === "start" ? "alignTop" : action.alignment.position === "end" ? "alignBottom" : "alignVerticallyCentered";
+    actions.execute(name);
   }
 
   function moveLayer(direction: NativeLayerMove) {
-    if (!layerAvailable || gesture || textEditor) {
-      return;
-    }
-    const next = editorSession.previewReorderDocument(scene, selectedIds, direction);
-    if (next !== scene) {
-      commit(scene, next);
-    }
+    actions.execute(({ back: "sendBackward", forward: "bringForward", bottom: "sendToBack", top: "bringToFront" } as const)[direction]);
   }
 
   function fitView(mode: NativeViewportFit) {
@@ -771,27 +825,8 @@
     }
   }
 
-  function groupSelected() {
-    if (gesture || textEditor || editingGroupId) {
-      return;
-    }
-    const result = groupSelection(scene, selectedIds, editorSession);
-    if (result.groupId) {
-      commit(scene, result.scene);
-      setSelectedIds(result.ids);
-    }
-  }
-
-  function ungroupSelected() {
-    if (gesture || textEditor || editingGroupId) {
-      return;
-    }
-    const result = ungroupSelection(scene, selectedIds, editorSession);
-    if (result.ids.length) {
-      commit(scene, result.scene);
-      setSelectedIds(result.ids);
-    }
-  }
+  function groupSelected() { actions.execute("group"); }
+  function ungroupSelected() { actions.execute("ungroup"); }
 
   // Grid is an editor preference, not an element-history operation.
   function preserveGridPreferences(document: SceneFile): SceneFile {
@@ -1947,11 +1982,12 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
-    if (gridModeActionCore.keyTest(event)) {
+    if ((event.key === "Escape" || event.key === "Enter") && appState.croppingElementId) {
       event.preventDefault();
-      toggleGrid();
+      finishCropMode();
       return;
     }
+    if (actions.handleKeyDown(event)) return;
     if (!cmd && event.shiftKey && event.key === "!") {
       event.preventDefault();
       fitView("all");
@@ -1972,32 +2008,9 @@
       redo();
       return;
     }
-    if (cmd && event.key.toLowerCase() === "g") {
-      event.preventDefault();
-      if (event.shiftKey) {
-        ungroupSelected();
-      } else {
-        groupSelected();
-      }
-      return;
-    }
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
       duplicate();
-      return;
-    }
-    if (cmd && (event.code === "BracketLeft" || event.code === "BracketRight")) {
-      event.preventDefault();
-      moveLayer(
-        event.code === "BracketLeft"
-          ? event.shiftKey ? "bottom" : "back"
-          : event.shiftKey ? "top" : "forward",
-      );
-      return;
-    }
-    if (cmd && event.key.toLowerCase() === "a") {
-      event.preventDefault();
-      coreController.selectAll();
       return;
     }
     if ((event.key === "Delete" || event.key === "Backspace") && selectedIds.length) {
@@ -2149,6 +2162,12 @@
     {/if}
     <span class="separator"></span>
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
+    {#if selectedIds.length}
+      <button onclick={() => actions.execute("toggleElementLock")}>{t("labels.elementLock.lock")}</button>
+    {:else if scene.elements.some((el) => !el.isDeleted && el.locked)}
+      <button onclick={() => actions.execute("unlockAllElements")}>{t("labels.elementLock.unlockAll")}</button>
+    {/if}
+    {#if actionError}<span role="alert" class="zoom">{actionError}</span>{/if}
     <input
       class="file-input"
       type="file"

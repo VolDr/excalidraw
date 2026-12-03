@@ -29,6 +29,8 @@ export const actionSelectAllCore = {
     }
 
     const selectedElementIds = getSelectAllElementIds(elements);
+    const selected = Object.keys(selectedElementIds).length === 1
+      ? elements.find((element) => selectedElementIds[element.id]) : undefined;
 
     return {
       appState: {
@@ -44,10 +46,9 @@ export const actionSelectAllCore = {
         ),
         selectedLinearElement:
           // single linear element selected
-          Object.keys(selectedElementIds).length === 1 &&
-          isLinearElement(elements[0])
+          selected && isLinearElement(selected)
             ? new LinearElementEditor(
-                elements[0] as NonDeleted<ExcalidrawLinearElement>,
+                selected as NonDeleted<ExcalidrawLinearElement>,
                 arrayToMap(elements),
               )
             : null,
