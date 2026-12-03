@@ -57,7 +57,6 @@
   } from "./native/images";
   import {
     appendNativeArrow,
-    reconnectNativeOrbitEndpoint,
   } from "./native/bindings";
   import {
     createShape,
@@ -2883,9 +2882,9 @@
         // insert a normal arrow if the route was rejected.
         const next = tool === "elbow"
           ? routed !== plain && bindingEnabled(event)
-            ? reconnectNativeOrbitEndpoint(
-                reconnectNativeOrbitEndpoint(routed, preview.id, "start", g.start, true, bindingSnapping(event)),
-                preview.id, "end", getPoint(event), true, bindingSnapping(event))
+            ? editorSession.previewLinearDocument(
+                editorSession.previewLinearDocument(routed, preview.id, { kind: "elbow-endpoint", end: "start", pointer: g.start, bindingEnabled: true, midpoint: bindingSnapping(event).midpoint }),
+                preview.id, { kind: "elbow-endpoint", end: "end", pointer: getPoint(event), bindingEnabled: true, midpoint: bindingSnapping(event).midpoint })
             : routed
           : preview.type === "arrow"
             ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event), bindingEnabled(event), bindingSnapping(event))
