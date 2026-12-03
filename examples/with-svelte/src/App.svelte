@@ -2,6 +2,8 @@
   import { onMount } from "svelte";
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
+  import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor } from "./native/room";
+  import { generateCollaborationLinkData, getCollaborationLinkData } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
   import type { ExportSceneData } from "@excalidraw/excalidraw";
@@ -28,6 +30,17 @@
   // Import the React code only on demand, when the user opens full Excalidraw.
   let FullEditor = $state<any>(null);
 
+  let room: NativeRoom | null = null;
+  let privateScene: SceneFile | null = null;
+  let roomLink = $state("");
+  let joinLink = $state("");
+  let username = $state("Участник");
+  let roomState = $state<RoomState>("disconnected");
+  let roomReady = $state(false);
+  let roomBusy = $state(false);
+  let roomCursors = $state.raw<RoomCursor[]>([]);
+  let shareOpen = $state(false);
+
   onMount(() => {
     let alive = true;
     const restore = async () => {
@@ -50,11 +63,23 @@
       }
     };
     void restore();
-    return () => { alive = false; };
+    if (location.hash.startsWith("#room=")) {
+      joinLink = location.href;
+      shareOpen = true;
+    }
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (room?.hasUnsavedChanges) { event.preventDefault(); event.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      alive = false;
+      window.removeEventListener("beforeunload", beforeUnload);
+      room?.close();
+    };
   });
 
   function persistWorkspace() {
-    if (!ready || !storage) return;
+    if (!ready || !storage || room) return;
     void storage.save({ scene: committedScene, theme, library }).then(() => {
       storageStatus = "";
     }, (error) => {
@@ -67,6 +92,11 @@
   }
 
   function sceneCommitted(next: SceneFile) {
+    if (room) {
+      scene = committedScene = prepareRoomCommit(committedScene, next);
+      room.changed();
+      return;
+    }
     scene = committedScene = next;
     persistWorkspace();
   }
@@ -86,6 +116,7 @@
   }
 
   async function switchMode(next: "native" | "full") {
+    if (room || roomBusy) return;
     if (next === "native") {
       mode = next;
       return;
@@ -103,6 +134,80 @@
         mode = "native";
       }
     }
+  }
+
+  async function startRoom(creating: boolean) {
+    if (!ready || room || roomBusy || mode !== "native") return;
+    roomBusy = true;
+    status = "";
+    try {
+      const link = creating
+        ? await generateCollaborationLinkData()
+        : getCollaborationLinkData(new URL(joinLink, location.href).href);
+      if (!link) throw new Error("Введите действительную ссылку на комнату Excalidraw.");
+      privateScene = committedScene;
+      scene = committedScene = creating ? createRoomScene(privateScene) : blankScene();
+      documentEpoch++;
+      roomReady = false;
+      roomState = "connecting";
+      const client = new NativeRoom({
+        link, creating, username: username.trim() || "Участник",
+        getScene: () => committedScene,
+        onScene: (next, resetHistory) => {
+          if (room !== client) return;
+          const previewActive = scene !== committedScene;
+          scene = committedScene = next;
+          if (resetHistory || previewActive) documentEpoch++;
+        },
+        onState: (next) => {
+          if (room !== client) return;
+          roomState = next;
+          if (next === "active") roomReady = true;
+        },
+        onError: (message) => { if (room === client) status = message; },
+        onCursors: (cursors) => { if (room === client) roomCursors = cursors; },
+      });
+      room = client;
+      roomLink = client.link;
+      client.start();
+      history.replaceState(null, "", roomLink);
+    } catch (error) {
+      room?.close();
+      room = null;
+      if (privateScene) scene = committedScene = privateScene;
+      privateScene = null;
+      roomLink = "";
+      roomReady = false;
+      documentEpoch++;
+      status = error instanceof Error ? error.message : "Не удалось открыть комнату.";
+    } finally { roomBusy = false; }
+  }
+
+  async function leaveRoom(force = false) {
+    if (!room || roomBusy) return;
+    if (force && !confirm("Выйти без сохранения изменений комнаты? Локальный файл можно скачать перед выходом.")) return;
+    roomBusy = true;
+    try {
+      if (!force) await room.flush();
+      room.close();
+      room = null;
+      roomLink = "";
+      roomReady = false;
+      roomCursors = [];
+      if (privateScene) scene = committedScene = privateScene;
+      privateScene = null;
+      documentEpoch++;
+      history.replaceState(null, "", location.pathname + location.search);
+      persistWorkspace();
+      status = "Личная рабочая область восстановлена.";
+    } catch (error) {
+      status = error instanceof Error ? error.message : "Не удалось завершить сеанс.";
+    } finally { roomBusy = false; }
+  }
+
+  async function copyRoomLink() {
+    try { await navigator.clipboard.writeText(roomLink); status = "Ссылка комнаты скопирована."; }
+    catch { status = "Скопируйте ссылку комнаты из поля вручную."; }
   }
 
   function downloadBlob(blob: Blob, filename: string) {
@@ -186,6 +291,7 @@
 
   async function importFile(event: Event) {
     const element = event.currentTarget as HTMLInputElement;
+    if (room || roomBusy) { element.value = ""; return; }
     const file = element.files?.[0];
     if (!file) {
       return;
@@ -229,7 +335,7 @@
         onchange={importFile}
         aria-label="Импортировать .excalidraw"
       />
-      <button disabled={!ready} onclick={() => input.click()}>Открыть</button>
+      <button disabled={!ready || !!roomLink || roomBusy} onclick={() => input.click()}>Открыть</button>
       <button disabled={!ready} onclick={saveFile}>Сохранить</button>
       <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
         PNG
@@ -240,6 +346,7 @@
       <button onclick={toggleTheme}>
         {theme === "light" ? "Тёмная тема" : "Светлая тема"}
       </button>
+      <button disabled={!ready || mode !== "native"} onclick={() => shareOpen = !shareOpen}>Совместная работа</button>
       <div class="mode-buttons" role="group" aria-label="Выбор редактора">
         <button
           class:chosen={mode === "native"}
@@ -249,6 +356,7 @@
           Svelte
         </button>
         <button
+          disabled={!!roomLink || roomBusy}
           class:chosen={mode === "full"}
           aria-pressed={mode === "full"}
           onclick={() => switchMode("full")}
@@ -259,9 +367,29 @@
     </div>
   </header>
 
+  {#if shareOpen}
+    <section class="share-panel" aria-label="Совместное редактирование">
+      {#if roomLink}
+        <p>Комната: {roomState === "active" ? "подключена" : roomState === "connecting" ? "подключение" : "нет соединения"} · участников с курсорами: {roomCursors.length + 1}</p>
+        <label>Ссылка с ключом <input readonly value={roomLink} /></label>
+        <button onclick={copyRoomLink}>Копировать ссылку</button>
+        <button disabled={roomBusy} onclick={() => void leaveRoom()}>Выйти и сохранить комнату</button>
+        {#if roomState !== "active"}<button disabled={roomBusy} onclick={() => void leaveRoom(true)}>Выйти без сохранения</button>{/if}
+      {:else}
+        <p>Новая комната передаёт текущий рисунок приглашённым участникам. При входе личная рабочая область остаётся отдельно.</p>
+        <label>Имя <input bind:value={username} maxlength="64" /></label>
+        <button disabled={roomBusy || !ready} onclick={() => void startRoom(true)}>Создать комнату</button>
+        <label>Ссылка на комнату <input bind:value={joinLink} placeholder="https://…/#room=…" /></label>
+        <button disabled={roomBusy || !ready || !joinLink.trim()} onclick={() => void startRoom(false)}>Войти</button>
+      {/if}
+    </section>
+  {/if}
+
   <main class="canvas-container">
     {#if !ready}
       <p class="loading">Восстановление рабочей области…</p>
+    {:else if roomLink && !roomReady}
+      <p class="loading">Загрузка зашифрованной комнаты…</p>
     {:else if mode === "native"}
       <NativeEditor
         {scene}
@@ -271,6 +399,8 @@
         onCommit={sceneCommitted}
         {library}
         onLibraryChange={libraryChanged}
+        {roomCursors}
+        onRoomCursor={(pointer, button, selected) => room?.cursor(pointer, button, selected)}
       />
     {:else if FullEditor}
       {#key documentEpoch}
