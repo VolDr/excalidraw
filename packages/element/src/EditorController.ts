@@ -546,6 +546,7 @@ export class CoreEditorController {
     pointer: { x: number; y: number },
     center: { x: number; y: number },
     shouldMaintainAspectRatio = selectedIds.size > 1,
+    options: { shouldRotateWithDiscreteAngle?: boolean; shouldResizeFromCenter?: boolean } = {},
   ): CoreEditorTransactionResult {
     if (
       ![pointer.x, pointer.y, center.x, center.y]
@@ -570,8 +571,8 @@ export class CoreEditorController {
         handle,
         selected,
         scene,
-        false,
-        false,
+        options.shouldRotateWithDiscreteAngle ?? false,
+        options.shouldResizeFromCenter ?? false,
         shouldMaintainAspectRatio,
         pointer.x, pointer.y,
         center.x, center.y,
