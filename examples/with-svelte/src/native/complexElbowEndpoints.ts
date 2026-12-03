@@ -10,10 +10,9 @@ import type {
   ExcalidrawElement,
   NonDeleted,
 } from "@excalidraw/element/types";
-import type { AppState } from "@excalidraw/excalidraw/types";
 
 import { nativeEditableComplexElbow } from "./complexElbow";
-import { nativeElementsMap, withNativeCoreScene } from "./coreAdapter";
+import { nativeElementsMap, withNativeCoreScene, DEFAULT_NATIVE_BINDING_SNAPPING, type NativeBindingSnapping } from "./coreAdapter";
 import { hitTest } from "./scene";
 import type { Point, SceneFile } from "./scene";
 
@@ -108,6 +107,7 @@ export const reconnectNativeComplexElbowEndpoint = (
   end: End,
   at: Point,
   bindingEnabled = true,
+  snapping: NativeBindingSnapping = DEFAULT_NATIVE_BINDING_SNAPPING,
 ): SceneFile => {
   const arrow = nativeEditableComplexElbow(scene, id);
   if (!arrow || !finite(at)) return scene;
@@ -151,7 +151,7 @@ export const reconnectNativeComplexElbowEndpoint = (
           current,
           nextTarget as NonDeleted<ExcalidrawBindableElement>,
           "orbit", end, core,
-          { value: 1 } as AppState["zoom"],
+          snapping.zoom, undefined, true, snapping.midpoint,
         );
       }
       core.mutateElement(
