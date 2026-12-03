@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
-  import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor } from "./native/room";
+  import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor, type RoomPresence } from "./native/room";
   import { generateCollaborationLinkData, getCollaborationLinkData, t } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
@@ -40,6 +40,7 @@
   let roomReady = $state(false);
   let roomBusy = $state(false);
   let roomCursors = $state.raw<RoomCursor[]>([]);
+  let roomPresence = $state.raw<RoomPresence[]>([]);
   let shareOpen = $state(false);
   let snapshotLink = $state("");
   let snapshotInput = $state("");
@@ -173,6 +174,7 @@
         },
         onError: (message) => { if (room === client) status = message; },
         onCursors: (cursors) => { if (room === client) roomCursors = cursors; },
+        onPresence: (members) => { if (room === client) roomPresence = members; },
       });
       room = client;
       roomLink = client.link;
@@ -185,6 +187,8 @@
       privateScene = null;
       roomLink = "";
       roomReady = false;
+      roomCursors = [];
+      roomPresence = [];
       documentEpoch++;
       status = error instanceof Error ? error.message : "Не удалось открыть комнату.";
     } finally { roomBusy = false; }
@@ -202,6 +206,7 @@
       roomLink = "";
       roomReady = false;
       roomCursors = [];
+      roomPresence = [];
       if (privateScene) scene = committedScene = privateScene;
       privateScene = null;
       documentEpoch++;
@@ -413,7 +418,14 @@
   {#if shareOpen}
     <section class="share-panel" aria-label="Совместное редактирование">
       {#if roomLink}
-        <p>Комната: {roomState === "active" ? "подключена" : roomState === "connecting" ? "подключение" : "нет соединения"} · участников с курсорами: {roomCursors.length + 1}</p>
+        <p>Комната: {roomState === "active" ? "подключена" : roomState === "connecting" ? "подключение" : "нет соединения"} · участников: {roomPresence.length + 1}</p>
+        {#if roomPresence.length}
+          <ul aria-label="Участники комнаты">
+            {#each roomPresence as member (member.socketId)}
+              <li>{member.username || "Участник"} — {member.userState === "active" ? "активен" : member.userState === "idle" ? "неактивен" : member.userState === "away" ? "отошёл" : "статус неизвестен"}</li>
+            {/each}
+          </ul>
+        {/if}
         <label>Ссылка с ключом <input readonly value={roomLink} /></label>
         <button onclick={copyRoomLink}>{t("buttons.copyLink")}</button>
         <button disabled={roomBusy} onclick={() => void leaveRoom()}>Выйти и сохранить комнату</button>
