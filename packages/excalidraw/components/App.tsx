@@ -418,7 +418,8 @@ import { CursorHint, CursorHints } from "./CursorHint";
 import { MagicIcon, copyIcon, fullscreenIcon } from "./icons";
 import { AppStateObserver, type OnStateChange } from "./AppStateObserver";
 
-import { findShapeByKey, TOGGLE_TOOLS } from "./Tools";
+import { findShapeByKey } from "./Tools";
+import { resolveToolActivation } from "./toolShortcuts";
 
 import UnlockPopup from "./UnlockPopup";
 
@@ -5793,26 +5794,7 @@ class App extends React.Component<AppProps, AppState> {
       this.actionManager.executeAction(actionFinalize);
     }
 
-    const isToggleTool = TOGGLE_TOOLS.includes(tool.type);
-    const toggle = opts.toggle === true && isToggleTool;
-
-    const nextActiveTool =
-      toggle && this.state.activeTool.type === tool.type
-        ? // toggle back to the tool that was active before this one
-          updateActiveTool(this.state, {
-            ...(this.state.activeTool.lastActiveTool || {
-              type: this.state.preferredSelectionTool.type,
-            }),
-            lastActiveTool: null,
-          })
-        : isToggleTool && this.state.activeTool.type !== tool.type
-        ? // activating a toggle tool records the currently active tool so
-          // ESC and the next `toggle` activation can switch back to it
-          updateActiveTool(this.state, {
-            ...tool,
-            lastActiveTool: this.state.activeTool,
-          })
-        : updateActiveTool(this.state, tool);
+    const nextActiveTool = resolveToolActivation(this.state, tool, opts.toggle);
     if (nextActiveTool.type === "hand") {
       this.cursor.set(CURSOR_TYPE.GRAB);
     } else if (!this.pan.isSpaceHeld()) {
