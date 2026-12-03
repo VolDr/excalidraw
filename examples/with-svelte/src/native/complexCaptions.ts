@@ -1,15 +1,13 @@
 import {
+  CoreEditorSession,
   getBoundTextMaxHeight,
   getBoundTextMaxWidth,
   normalizeText,
-  redrawTextBoundingBox,
-  updateBoundElements,
 } from "@excalidraw/element";
 
 import type { ExcalidrawTextElement, ExcalidrawTextElementWithContainer } from "@excalidraw/element/types";
 
 import { nativeReciprocalCaption } from "./boundText";
-import { withNativeCoreScene } from "./coreAdapter";
 import { safeGroupMembers } from "./groups";
 
 import type { SceneFile } from "./scene";
@@ -61,6 +59,7 @@ export const updateNativeCompositeCaption = (
   scene: SceneFile,
   boxId: string,
   value: string,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile => {
   const label = nativeCompositeCaptionTarget(scene, boxId);
   const originalText = normalizeText(value.trimEnd());
@@ -71,18 +70,13 @@ export const updateNativeCompositeCaption = (
   const groupId = box.groupIds[box.groupIds.length - 1];
   const members = new Set(safeGroupMembers(scene, groupId).map((item) => item.id));
 
-  const next = withNativeCoreScene(scene, (core) => {
-    const coreLabel = core.getNonDeletedElement(label.id);
-    const coreBox = core.getNonDeletedElement(boxId);
-    if (!coreLabel || coreLabel.type !== "text" || !coreBox) return;
-    const oldWidth = coreBox.width;
-    const oldHeight = coreBox.height;
-    core.mutateElement(coreLabel, { originalText, text: originalText });
-    redrawTextBoundingBox(coreLabel, coreBox, core);
-    if (coreBox.width !== oldWidth || coreBox.height !== oldHeight) {
-      updateBoundElements(coreBox, core);
-    }
-  });
+  const core = session ?? new CoreEditorSession(scene);
+  let next: SceneFile;
+  try {
+    next = core.previewCaptionDocument(scene, label.id, boxId, originalText);
+  } finally {
+    if (!session) core.destroy();
+  }
   if (next === scene || !safeGroupMembers(next, groupId).length) {
     return scene;
   }
