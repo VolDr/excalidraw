@@ -11,7 +11,7 @@
   import { FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, newElementWith, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -59,6 +59,7 @@
   import { canMoveNativeLayer, type NativeLayerMove } from "./native/zOrder";
   import { type NativeViewportFit } from "./native/viewport";
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
+  import { editNativeStickyLabel, nativeStickyLabel } from "./native/stickyNotes";
   import { nativeStyleTarget, nativeStyleTargets, type NativeStyleChange } from "./native/styles";
   import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
@@ -326,7 +327,7 @@
       coreController.setAppState({ croppingElementId: null, isCropping: false });
     }
   }
-  const drawingTools = new Set(["rectangle", "diamond", "ellipse", "line", "arrow", "freedraw", "text", "embeddable"]);
+  const drawingTools = new Set(["rectangle", "diamond", "ellipse", "line", "arrow", "freedraw", "text", "embeddable", "stickynote"]);
   function chooseTool(nextTool: NativeTool) {
     if (nextTool === "selection" || nextTool === "lasso") {
       coreController.setAppState({ preferredSelectionTool: { type: nextTool, initialized: true } });
@@ -844,7 +845,7 @@
     const source = durableScene.elements.find(el => el.id === pending.id);
     if (pending.epoch !== documentEpoch || pending.interaction !== interactionEpoch || !source || source.isDeleted || source.locked ||
         source.version !== pending.version || source.versionNonce !== pending.nonce ||
-        Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]).join("") !== pending.id) { closeLinkPicker(); return; }
+        (Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]).length !== 1 || !state.selectedElementIds[pending.id])) { closeLinkPicker(); return; }
     if (!isCurrentDocumentLink(link)) { actionError = t("elementLink.notFound"); return; }
     const targetId = parseElementLinkFromURL(link);
     if (!targetId || targetId === source.id || source.groupIds.includes(targetId) || !durableScene.elements.some(el => !el.isDeleted && (el.id === targetId || el.groupIds.includes(targetId)))) {
@@ -1003,7 +1004,7 @@
   function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
   function clearSnapping() { snapSession = null; showSnapLines([]); }
   function drawingPoint(point: Point, event: PointerEvent) {
-    if (!["rectangle", "ellipse", "diamond", "frame"].includes(tool)) return tool === "elbow" ? point : snapPoint(point, event);
+    if (!["rectangle", "ellipse", "diamond", "frame", "stickynote"].includes(tool)) return tool === "elbow" ? point : snapPoint(point, event);
     if (effectiveGrid(event)) { showSnapLines([]); return snapPoint(point, event); }
     if (!appState.objectsSnapModeEnabled && !event.ctrlKey && !event.metaKey) { showSnapLines([]); return point; }
     const result = (snapSession ??= new NativeSnapSession(gesture?.original ?? scene, [])).pointer(appState, event, point);
@@ -1156,8 +1157,8 @@
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
       if (name === "bindText") return !state.editingGroupId && roots.length === 2 && roots.every(el => !el.locked && !el.groupIds.length && !el.frameId && !el.boundElements?.length) &&
-        roots.some(el => el.type === "text" && !el.containerId) && roots.some(el => ["rectangle","diamond","ellipse"].includes(el.type));
-      if (name === "unbindText") return roots.length === 1 && !!nativeEditableLabel(document, roots[0]) && !roots[0].locked && !roots[0].groupIds.length && !roots[0].frameId;
+        roots.some(el => el.type === "text" && !el.containerId) && roots.some(el => ["rectangle","diamond","ellipse","stickynote"].includes(el.type));
+      if (name === "unbindText") return roots.length === 1 && !!(roots[0].type === "stickynote" ? nativeStickyLabel(document, roots[0]) : nativeEditableLabel(document, roots[0])) && !roots[0].locked && !roots[0].groupIds.length && !roots[0].frameId;
       if (name === "wrapTextInContainer") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "text" && !el.containerId);
       if (name === "autoResize") return roots.length === 1 && roots[0].type === "text" && !roots[0].autoResize && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
       if (name === "togglePolygon") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "line");
@@ -1173,7 +1174,7 @@
         (nativeStyleTargets(document, ids).length === ids.length || editableSelection(document, ids).length === ids.length ||
           (roots.length === 1 && roots[0].type === "frame" && !roots[0].locked));
       if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
-        roots.every(el => !el.locked && (el.type === "frame" || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+        roots.every(el => !el.locked && (el.type === "frame" || (el.type === "stickynote" && !!nativeStyleTarget(document, el.id, state.editingGroupId)) || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
@@ -1697,7 +1698,9 @@
       const container = scene.elements.find((item) => item.id === editor.boxId);
       const next = container?.type === "arrow"
         ? editNativeComplexElbowLabel(scene, editor.boxId, value, editorSession)
-        : nativeCompositeCaptionTarget(scene, editor.boxId)
+        : container?.type === "stickynote"
+          ? editNativeStickyLabel(scene, editor.boxId, value, coreController.getAppState())
+          : nativeCompositeCaptionTarget(scene, editor.boxId)
           ? updateNativeCompositeCaption(scene, editor.boxId, value, editorSession)
           : updateNativeBoxLabel(scene, editor.boxId, value);
       if (next !== scene) {
@@ -1804,6 +1807,11 @@
       hit.angle === 0
     ) {
       void beginText({ x: hit.x, y: hit.y }, hit);
+      return;
+    }
+    if (hit.type === "stickynote" && hit.angle === 0) {
+      const label = nativeStickyLabel(scene, hit);
+      if (label !== undefined) void beginText(label ? { x: label.x, y: label.y } : { x: hit.x + 16, y: hit.y + 16 }, label ?? undefined, hit.id);
       return;
     }
     if (
@@ -2743,7 +2751,12 @@
     } else if (g.action === "draw" && tool === "frame") {
       preview = nativeFrameFromDrag(g.start, drawingPoint(point, event));
     } else if (g.action === "draw" && g.draft) {
-      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, drawingPoint(point, event), appState);
+      let end = drawingPoint(point, event);
+      if (tool === "stickynote" && !shouldMaintainAspectRatio(event)) {
+        const size = Math.max(Math.abs(end.x - g.start.x), Math.abs(end.y - g.start.y));
+        end = { x: g.start.x + (end.x < g.start.x ? -size : size), y: g.start.y + (end.y < g.start.y ? -size : size) };
+      }
+      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, end, appState);
       preview = {
         ...shape,
         id: g.draft.id,
@@ -2823,6 +2836,17 @@
         setSelectedIds([created.frame.id]);
         finishDrawing();
       }
+    } else if (g.action === "draw" && preview?.type === "stickynote") {
+      const note = newElementWith(preview, getStickyNoteCreationGeometry(preview, {
+        origin: g.start, originInGrid: g.start, zoom, gridSize: effectiveGrid(event),
+        freeAspect: shouldMaintainAspectRatio(event), fontSize: appState.currentItemFontSize,
+        fontFamily: appState.currentItemFontFamily,
+      }));
+      const locked = appState.activeTool.locked;
+      commit(g.original, { ...g.original, elements: [...g.original.elements, note] });
+      setSelectedIds([note.id]);
+      finishDrawing();
+      if (!locked) void beginText({ x: note.x + 16, y: note.y + 16 }, undefined, note.id);
     } else if (g.action === "draw" && preview?.type === "embeddable") {
       openEmbedEditor(preview, false, g.original);
       setTool("selection");
@@ -3024,7 +3048,7 @@
     if (event.key.toLowerCase() === "q" && !event.shiftKey) { event.preventDefault(); if (!event.repeat) toggleToolLock(); return; }
     const nextTool = event.shiftKey && event.key.toLowerCase() === "a" ? "elbow" : findToolByKey(event.key, appState.preferredSelectionTool.type, event.shiftKey);
     if (nextTool === "image") { event.preventDefault(); imageInput?.click(); return; }
-    if (!nextTool || ["stickynote", "bucketfill", "autoshape"].includes(nextTool)) return;
+    if (!nextTool || ["bucketfill", "autoshape"].includes(nextTool)) return;
     if (editingGroupId && (nextTool === "eraser" || nextTool === "frame")) return;
     event.preventDefault();
     if (event.repeat) return;
@@ -3124,6 +3148,7 @@
       ["eraser", t("toolBar.eraser")],
       ["frame", t("toolBar.frame")],
       ["text", t("toolBar.text")],
+      ["stickynote", t("toolBar.stickynote")],
       ["embeddable", t("toolBar.embeddable")],
       ["hand", t("toolBar.hand")],
     ] as item}
@@ -3169,10 +3194,10 @@
     {#if !appState.viewModeEnabled && !appState.zenModeEnabled}
     {#if !selectedIds.length && drawingTools.has(appState.activeTool.type)}
       <div class="native-action-strip" role="group" aria-label={t("headings.selectedShapeActions")}>
-        <label>{t("labels.stroke")} <input type="color" value={colorForInput(appState.currentItemStrokeColor)} onchange={(event) => changeStyle({ key: "strokeColor", value: event.currentTarget.value })} /></label>
-        {#if ["rectangle", "diamond", "ellipse", "line"].includes(tool)}
-          <label>{t("labels.background")} <input type="color" value={fillForInput(appState.currentItemBackgroundColor)} onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value })} /></label>
-          <button onclick={() => changeStyle({ key: "backgroundColor", value: "transparent" })}>Без заливки</button>
+        <label>{t("labels.stroke")} <input type="color" value={colorForInput(tool === "stickynote" ? appState.currentItemStickynoteStrokeColor : appState.currentItemStrokeColor)} onchange={(event) => changeStyle({ key: "strokeColor", value: event.currentTarget.value })} /></label>
+        {#if ["rectangle", "diamond", "ellipse", "line", "stickynote"].includes(tool)}
+          <label>{t("labels.background")} <input type="color" value={fillForInput(tool === "stickynote" ? appState.currentItemStickynoteBackgroundColor : appState.currentItemBackgroundColor)} onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value })} /></label>
+          {#if tool !== "stickynote"}<button onclick={() => changeStyle({ key: "backgroundColor", value: "transparent" })}>Без заливки</button>{/if}
         {/if}
         {#if tool !== "text"}
           <label>{t("labels.strokeWidth")} <select value={appState.currentItemStrokeWidthKey} onchange={(event) => actions.execute("changeStrokeWidth", event.currentTarget.value)}><option value="thin">1</option><option value="medium">2</option><option value="bold">4</option></select></label>
@@ -3332,7 +3357,7 @@
       {#if selectedIds.length === 2}
         <button onclick={() => actions.execute("bindText")}>{t("labels.bindText")}</button>
       {/if}
-      {#if selectedId && scene.elements.some(el => el.id === selectedId && !!nativeEditableLabel(scene, el))}
+      {#if selectedId && scene.elements.some(el => el.id === selectedId && !!(el.type === "stickynote" ? nativeStickyLabel(scene, el) : nativeEditableLabel(scene, el)))}
         <button onclick={() => actions.execute("unbindText")}>{t("labels.unbindText")}</button>
       {/if}
       {#if styleTargets.length && styleTargets.every(el => el.type === "text")}
@@ -3388,7 +3413,7 @@
             />
           </label>
         {/if}
-        {#if styleTargets.every(el => ["rectangle", "ellipse", "diamond", "line"].includes(el.type))}
+        {#if styleTargets.every(el => ["rectangle", "ellipse", "diamond", "line", "stickynote"].includes(el.type))}
           <label>
             Заливка
             <select
@@ -3396,7 +3421,7 @@
               value={commonValue(styleTargets, el => el.backgroundColor === "transparent" ? "none" : "color") ?? ""}
               onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value === "none" ? "transparent" : fillForInput(styleTarget.backgroundColor) })}
             >
-              <option value="none">Без заливки</option>
+              {#if !styleTargets.some(el => el.type === "stickynote")}<option value="none">Без заливки</option>{/if}
               <option value="color">Цвет</option>
             </select>
             {#if styleTargets.some(el => el.backgroundColor !== "transparent")}
@@ -3461,7 +3486,7 @@
             </select>
           </label>
         {/if}
-        {#if styleTargets.every(el => ["rectangle", "diamond", "line", "image"].includes(el.type))}
+        {#if styleTargets.every(el => ["rectangle", "diamond", "line", "image", "stickynote"].includes(el.type))}
           <label>
             Углы
             <select
@@ -3629,7 +3654,7 @@
       <div class="native-palette">
         <strong>{t("helpDialog.shortcuts")}</strong>
         <dl class="native-shortcuts">
-          {#each ["selection", "rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "image", "eraser", "frame", "laser", "hand"] as name}
+          {#each ["selection", "rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "stickynote", "image", "eraser", "frame", "laser", "hand"] as name}
             <dt>{t(`toolBar.${name}` as Parameters<typeof t>[0])}</dt><dd>{toolShortcut(name)}</dd>
           {/each}
           <dt>{t("labels.arrowtype_elbowed")}</dt><dd>{toolShortcut("elbow")}</dd>
