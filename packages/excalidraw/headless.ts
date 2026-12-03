@@ -3,6 +3,8 @@
  * importing the React editor entry point or mounting an editor component.
  */
 export { renderStaticScene, cancelStaticSceneThrottle } from "./renderer/staticScene";
+export { renderSelectionBorder } from "./renderer/interactiveScene";
+export { renderRemoteCursors, getClientColor } from "./clients";
 export { zoomToFitBounds, DEFAULT_OVERSCROLL, getViewportForZoomWithScrollConstraints } from "./viewport";
 export { exportScene } from "./scene/export";
 export { parseFileContents, loadLibraryFromBlob } from "./data/blob";
