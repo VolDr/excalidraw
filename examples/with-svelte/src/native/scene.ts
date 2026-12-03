@@ -58,11 +58,12 @@ export type NativeTool =
   | "frame"
   | "embeddable"
   | "stickynote"
+  | "bucketfill"
   | "hand";
 
 export type NativeShape = Exclude<
   NativeTool,
-  "selection" | "lasso" | "laser" | "hand" | "text" | "freedraw" | "eraser" | "frame" | "elbow"
+  "selection" | "lasso" | "laser" | "hand" | "text" | "freedraw" | "eraser" | "frame" | "elbow" | "bucketfill"
 >;
 export type Point = { x: number; y: number };
 
