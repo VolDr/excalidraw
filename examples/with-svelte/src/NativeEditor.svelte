@@ -5,10 +5,10 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString } from "@excalidraw/common";
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
-  import { t, Fonts, renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, getElementAbsoluteCoords, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
+  import { t, Fonts, renderStaticScene, renderSelectionBorder, renderRemoteCursors, getClientColor, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
-  import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
+  import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
@@ -153,6 +153,7 @@
   let libraryInput: HTMLInputElement;
 
   let canvas: HTMLCanvasElement;
+  let overlayCanvas: HTMLCanvasElement;
   let viewport: HTMLDivElement;
   let textInput = $state<HTMLTextAreaElement>();
   let imageInput: HTMLInputElement;
@@ -279,7 +280,7 @@
 
   // Imported and newly inserted files are decoded lazily and cached by fileId.
   $effect(() => {
-    imageCache.sync(scene, redraw);
+    imageCache.sync(scene, invalidateStatic);
   });
 
   async function importImage(event: Event) {
@@ -948,18 +949,38 @@
         ShapeCache.delete(element);
         elementWithCanvasCache.delete(element);
       }
-      redraw();
+      invalidateStatic();
     }).catch(() => undefined);
   });
 
+  let frameRequest: number | null = null;
+  let staticInvalidation = 0;
+  let staticKey: readonly unknown[] | null = null;
+  let roughCanvas: ReturnType<typeof rough.canvas> | null = null;
+  let mapElements: readonly ExcalidrawElement[] | null = null;
+  let mapPreview: ExcalidrawElement | null = null;
+  let visibleElements: StaticSceneRenderConfig["visibleElements"] = [];
+  let allElementsMap = new Map() as StaticSceneRenderConfig["allElementsMap"];
+
+  function invalidateStatic() {
+    staticInvalidation++;
+    redraw();
+  }
   function redraw() {
-    if (!canvas || viewSize.x <= 0 || viewSize.y <= 0) {
+    if (!editorAlive || frameRequest !== null) return;
+    frameRequest = requestAnimationFrame(() => {
+      frameRequest = null;
+      if (editorAlive) paint();
+    });
+  }
+  function paint() {
+    if (!canvas || !overlayCanvas || viewSize.x <= 0 || viewSize.y <= 0) {
       return;
     }
     const dpr = window.devicePixelRatio || 1;
     const w = viewSize.x;
     const h = viewSize.y;
-    const ctx = canvas.getContext("2d");
+    const ctx = overlayCanvas.getContext("2d");
     if (!ctx) {
       return;
     }
@@ -969,75 +990,114 @@
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
+      staticKey = null;
     }
-    const visibleElements = [
-      ...scene.elements,
-      ...(preview ? [preview] : []),
-    ].filter(isNonDeletedElement);
-    const allElementsMap = new Map(visibleElements.map((element) => [element.id, element]));
-    const renderImages: StaticSceneRenderConfig["renderConfig"]["imageCache"] = new Map();
-    for (const element of visibleElements) {
-      if (element.type !== "image" || !element.fileId) continue;
-      const file = nativeImageSource(scene, element);
-      const decoded = file ? imageCache.get(file.id) : null;
-      // Original canvas bitmaps are cached by element identity. Image decoding
-      // changes pixels without changing the document or its element revisions.
-      if (renderedImageSources.get(element) !== decoded) {
-        elementWithCanvasCache.delete(element);
-        renderedImageSources.set(element, decoded);
-      }
-      if (decoded && file) {
-        renderImages.set(element.fileId, { image: decoded, mimeType: file.mimeType });
-      }
+    if (overlayCanvas.width !== pixelWidth || overlayCanvas.height !== pixelHeight) {
+      overlayCanvas.width = pixelWidth;
+      overlayCanvas.height = pixelHeight;
     }
+    if (mapElements !== scene.elements || mapPreview !== preview) {
+      mapElements = scene.elements;
+      mapPreview = preview;
+      visibleElements = [
+        ...scene.elements,
+        ...(preview ? [preview] : []),
+      ].filter(isNonDeletedElement);
+      allElementsMap = new Map(visibleElements.map((element) => [element.id, element])) as StaticSceneRenderConfig["allElementsMap"];
+    }
+    const nextKey = [scene.elements, scene.files, preview, appState, theme, pixelWidth, pixelHeight, dpr, staticInvalidation];
+    if (!staticKey || nextKey.some((value, index) => value !== staticKey![index])) {
+      const renderImages: StaticSceneRenderConfig["renderConfig"]["imageCache"] = new Map();
+      for (const element of visibleElements) {
+        if (element.type !== "image" || !element.fileId) continue;
+        const file = nativeImageSource(scene, element);
+        const decoded = file ? imageCache.get(file.id) : null;
+        // Original canvas bitmaps are cached by element identity. Image decoding
+        // changes pixels without changing the document or its element revisions.
+        if (renderedImageSources.get(element) !== decoded) {
+          elementWithCanvasCache.delete(element);
+          renderedImageSources.set(element, decoded);
+        }
+        if (decoded && file) {
+          renderImages.set(element.fileId, { image: decoded, mimeType: file.mimeType });
+        }
+      }
 
-    // The original static renderer owns backgrounds, grids, shape caches,
-    // frame clipping/opacity, bound text order, arrow-label holes and images.
-    // Svelte draws only its interaction overlays afterwards.
-    renderStaticScene({
-      canvas,
-      rc: rough.canvas(canvas),
-      elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
-      allElementsMap: allElementsMap as StaticSceneRenderConfig["allElementsMap"],
-      visibleElements,
-      scale: dpr,
-      appState,
-      renderConfig: {
-        canvasBackgroundColor: appState.viewBackgroundColor,
+      // The original static renderer owns backgrounds, grids, shape caches,
+      // frame clipping/opacity, bound text order, arrow-label holes and images.
+      // Svelte draws only its interaction overlays afterwards.
+      renderStaticScene({
+        canvas,
+        rc: roughCanvas ??= rough.canvas(canvas),
+        elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
+        allElementsMap: allElementsMap as StaticSceneRenderConfig["allElementsMap"],
+        visibleElements,
         scale: dpr,
-        imageCache: renderImages,
-        renderGrid: appState.gridModeEnabled,
-        isExporting: false,
-        embedsValidationStatus: new Map(),
-        elementsPendingErasure: new Set(),
-        pendingFlowchartNodes: null,
-        theme,
-      },
-    });
+        appState,
+        renderConfig: {
+          canvasBackgroundColor: appState.viewBackgroundColor,
+          scale: dpr,
+          imageCache: renderImages,
+          renderGrid: appState.gridModeEnabled,
+          isExporting: false,
+          embedsValidationStatus: new Map(),
+          elementsPendingErasure: new Set(),
+          pendingFlowchartNodes: null,
+          theme,
+        },
+      });
+      staticKey = nextKey;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y);
-
+    const overlayState = { ...appState, scrollX: 0, scrollY: 0 };
+    const remoteConfig: InteractiveCanvasRenderConfig = {
+      remoteSelectedElementIds: new Map(),
+      remotePointerViewportCoords: new Map(),
+      remotePointerUserStates: new Map(),
+      remotePointerUsernames: new Map(),
+      remotePointerButton: new Map(),
+      selectionColor: "#6965db",
+      lastViewportPosition: { x: 0, y: 0 },
+    };
+    for (const cursor of roomCursors) {
+      if (!Number.isFinite(cursor.pointer?.x) || !Number.isFinite(cursor.pointer?.y)) continue;
+      remoteConfig.remotePointerViewportCoords.set(cursor.socketId, {
+        x: cursor.pointer.x * zoom + pan.x + appState.offsetLeft,
+        y: cursor.pointer.y * zoom + pan.y + appState.offsetTop,
+      });
+      remoteConfig.remotePointerUsernames.set(cursor.socketId, cursor.username?.slice(0, 64) ?? "");
+      remoteConfig.remotePointerButton.set(cursor.socketId, cursor.button);
+      for (const [id, selected] of Object.entries(cursor.selectedElementIds ?? {})) {
+        if (!selected) continue;
+        const clients = remoteConfig.remoteSelectedElementIds.get(id) ?? [];
+        clients.push(cursor.socketId);
+        remoteConfig.remoteSelectedElementIds.set(id, clients);
+      }
+    }
+    for (const [id, clients] of remoteConfig.remoteSelectedElementIds) {
+      const element = allElementsMap.get(id);
+      if (!element) continue;
+      const [x1, y1, x2, y2, cx, cy] = getElementAbsoluteCoords(element, allElementsMap, true);
+      renderSelectionBorder(ctx, overlayState, {
+        x1, y1, x2, y2, cx, cy, angle: element.angle,
+        selectionColors: clients.map((id) => getClientColor(id, appState.collaborators.get(id))),
+        dashed: true, activeEmbeddable: false,
+      });
+    }
+    const selectionSet = new Set(selectedIds);
     for (const element of scene.elements) {
-      if (!selectedIds.includes(element.id) || element.isDeleted || !isNativeShape(element)) {
+      if (!selectionSet.has(element.id) || element.isDeleted || !isNativeShape(element)) {
         continue;
       }
       const { x, y, width, height } = elementBounds(element);
-      const padding = 5 / zoom;
-      ctx.save();
-      if (element.angle) {
-        const cx = x + width / 2;
-        const cy = y + height / 2;
-        ctx.translate(cx, cy);
-        ctx.rotate(element.angle);
-        ctx.translate(-cx, -cy);
-      }
-      ctx.setLineDash([5 / zoom, 3 / zoom]);
-      ctx.strokeStyle = "#6965db";
-      ctx.lineWidth = 1.5 / zoom;
-      ctx.strokeRect(
-        x - padding, y - padding,
-        width + padding * 2, height + padding * 2,
-      );
-      ctx.restore();
+      renderSelectionBorder(ctx, overlayState, {
+        x1: x, y1: y, x2: x + width, y2: y + height,
+        cx: x + width / 2, cy: y + height / 2, angle: element.angle,
+        selectionColors: [remoteConfig.selectionColor],
+        dashed: true, activeEmbeddable: false,
+      });
 
       if (selectedId === element.id) {
         const handles = coreAvailableHandles(element, scene, zoom);
@@ -1203,6 +1263,8 @@
       ctx.strokeRect(x, y, width, height);
       ctx.restore();
     }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderRemoteCursors({ context: ctx, renderConfig: remoteConfig, appState, normalizedWidth: w, normalizedHeight: h });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
@@ -1210,6 +1272,8 @@
     // Re-render only when native document/view state changes.
     scene;
     theme;
+    appState;
+    roomCursors;
     preview;
     selectedIds;
     marquee;
@@ -1929,6 +1993,9 @@
       laserClearTimer = null;
       laserStroke = null;
       editorAlive = false;
+      if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+      frameRequest = null;
+      imageCache.clear();
       touchPoints.clear();
       unsubscribeCore();
       editorSession.destroy();
@@ -2346,13 +2413,7 @@
     ondrop={dropFile}
   >
     <canvas bind:this={canvas}></canvas>
-    {#each roomCursors as cursor (cursor.socketId)}
-      {#if Number.isFinite(cursor.pointer?.x) && Number.isFinite(cursor.pointer?.y)}
-        <div class="room-cursor" aria-hidden="true" style:left={(cursor.pointer.x * zoom + pan.x) + "px"} style:top={(cursor.pointer.y * zoom + pan.y) + "px"}>
-          <span class="room-cursor-arrow">◆</span><span class="room-cursor-name">{cursor.username || "Участник"}</span>
-        </div>
-      {/if}
-    {/each}
+    <canvas class="interactive-canvas" bind:this={overlayCanvas} aria-hidden="true"></canvas>
     {#if textEditor}
       <textarea
         class="text-input"
@@ -2429,9 +2490,7 @@
   .native-viewport.hand { cursor: grab; }
   .native-viewport.text-tool { cursor: text; }
   .native-viewport canvas { display: block; width: 100%; height: 100%; }
-  .room-cursor { position: absolute; pointer-events: none; display: flex; align-items: flex-start; gap: 3px; z-index: 3; color: #6758c9; }
-  .room-cursor-arrow { font-size: 15px; line-height: 1; }
-  .room-cursor-name { color: white; background: #6758c9; font-size: 11px; padding: 2px 6px; border-radius: 4px; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .interactive-canvas { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
   .text-input {
     position: absolute; z-index: 2; min-width: 180px; min-height: 68px;
     padding: 4px; border: 1px solid #6965db; border-radius: 3px;
