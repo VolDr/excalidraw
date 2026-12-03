@@ -710,6 +710,7 @@ export function reconnectNativeOrbitElbowWithCore(
   endpoint: "start" | "end",
   pointer: { x: number; y: number },
   targetId: string | null,
+  snapping: NativeBindingSnapping = DEFAULT_NATIVE_BINDING_SNAPPING,
 ): SceneFile {
   const arrow = scene.elements.find((item) => item.id === arrowId);
   const target = targetId
@@ -789,7 +790,10 @@ export function reconnectNativeOrbitElbowWithCore(
           "orbit",
           endpoint,
           core,
-          { value: 1 } as Parameters<typeof bindBindingElement>[5],
+          snapping.zoom,
+          undefined,
+          true,
+          snapping.midpoint,
         );
       }
 
