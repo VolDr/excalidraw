@@ -1,6 +1,4 @@
 import {
-  KEYS,
-  matchKey,
   arrayToMap,
   MOBILE_ACTION_BUTTON_BG,
 } from "@excalidraw/common";
@@ -22,6 +20,7 @@ import { useStylesPanelMode } from "../components/App";
 import type { History } from "../history";
 import type { AppClassProperties, AppState } from "../types";
 import type { Action, ActionResult } from "./types";
+import { undoActionMetadata, redoActionMetadata } from "./historyActionCore";
 
 const executeHistoryAction = (
   app: AppClassProperties,
@@ -67,17 +66,12 @@ const executeHistoryAction = (
 type ActionCreator = (history: History) => Action;
 
 export const createUndoAction: ActionCreator = (history) => ({
-  name: "undo",
-  label: "buttons.undo",
+  ...undoActionMetadata,
   icon: UndoIcon,
-  trackEvent: { category: "history" },
-  viewMode: false,
   perform: (elements, appState, value, app) =>
     executeHistoryAction(app, appState, () =>
       history.undo(arrayToMap(elements) as SceneElementsMap, appState),
     ),
-  keyTest: (event) =>
-    event[KEYS.CTRL_OR_CMD] && matchKey(event, KEYS.Z) && !event.shiftKey,
   PanelComponent: ({ appState, updateData, data, app }) => {
     const { isUndoStackEmpty } = useEmitter<HistoryChangedEvent>(
       history.onHistoryChangedEmitter,
@@ -106,18 +100,12 @@ export const createUndoAction: ActionCreator = (history) => ({
 });
 
 export const createRedoAction: ActionCreator = (history) => ({
-  name: "redo",
-  label: "buttons.redo",
+  ...redoActionMetadata,
   icon: RedoIcon,
-  trackEvent: { category: "history" },
-  viewMode: false,
   perform: (elements, appState, __, app) =>
     executeHistoryAction(app, appState, () =>
       history.redo(arrayToMap(elements) as SceneElementsMap, appState),
     ),
-  keyTest: (event) =>
-    (event[KEYS.CTRL_OR_CMD] && event.shiftKey && matchKey(event, KEYS.Z)) ||
-    (event[KEYS.CTRL_OR_CMD] && !event.shiftKey && matchKey(event, KEYS.Y)),
   PanelComponent: ({ appState, updateData, data, app }) => {
     const { isRedoStackEmpty } = useEmitter(
       history.onHistoryChangedEmitter,

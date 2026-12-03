@@ -1,5 +1,6 @@
 import {
   ActionManagerCore, DocumentActionTransaction, gridModeActionCore,
+  actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
   actionSelectAllCore, actionGroupCore, actionUngroupCore,
   actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore,
   actionAlignTopCore, actionAlignBottomCore, actionAlignLeftCore, actionAlignRightCore,
@@ -20,6 +21,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore,
   gridModeActionCore, actionSelectAllCore, actionGroupCore, actionUngroupCore,
   actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore,
   actionAlignTopCore, actionAlignBottomCore, actionAlignLeftCore, actionAlignRightCore,
@@ -37,6 +39,8 @@ type Options = {
   canExecute: (name: ActionName, doc: SceneFile, state: AppState) => boolean;
   apply: (name: ActionName, previous: SceneFile, elements: readonly ExcalidrawElement[], result: Exclude<ActionResult, false>, before: AppState) => void;
   onError: (message: string) => void;
+  history: (direction: "undo" | "redo") => void;
+  afterDuplicate: (ids: readonly string[]) => void;
 };
 
 /**
@@ -46,7 +50,7 @@ type Options = {
  * they require a separate explicit host capability and lifetime handling.
  */
 export function createNativeActionRuntime(options: Options) {
-  let context: { source: SceneFile; tx: DocumentActionTransaction; name?: ActionName } | null = null;
+  let context: { source: SceneFile; tx: DocumentActionTransaction; name?: ActionName; duplicatedIds?: string[] } | null = null;
   const current = () => {
     if (!context) throw new Error("Action outside its document transaction");
     return context;
@@ -57,7 +61,8 @@ export function createNativeActionRuntime(options: Options) {
     get editorInterface() { return options.getInterface(); },
     props: { UIOptions: { canvasActions: {} } },
     // The native host currently has no animated locked viewport transitions.
-    viewport: { isLockedTransitionPending: false },
+    viewport: { isLockedTransitionPending: false, getOffsets: () => ({ top: 24, bottom: 24, left: 24, right: 24 }) },
+    duplicate: { advanceListMarkers: elements => { current().duplicatedIds = elements.map(el => el.id); } },
     isInteractionEnabled: options.canInteract,
     isNavigationEnabled: options.canInteract,
   };
@@ -73,6 +78,7 @@ export function createNativeActionRuntime(options: Options) {
       if (!name || source !== options.getDocument()) throw new Error("Stale action result");
       if (result.files || result.replaceFiles) throw new Error("File actions require the native file host");
       options.apply(name, source, tx.adopt(name, result), result, tx.state);
+      if (name === "duplicateSelection" && current().duplicatedIds?.length) options.afterDuplicate(current().duplicatedIds!);
     },
     () => current().tx.state,
     () => current().tx.scene.getElementsIncludingDeleted(),
@@ -90,6 +96,9 @@ export function createNativeActionRuntime(options: Options) {
       },
     });
   }
+
+  manager.registerAction({ ...undoActionMetadata, perform: () => { options.history("undo"); return false; } });
+  manager.registerAction({ ...redoActionMetadata, perform: () => { options.history("redo"); return false; } });
 
   function dispatch<T>(run: () => T, fallback: T): T {
     if (context || !options.canInteract()) return fallback;

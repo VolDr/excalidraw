@@ -41,3 +41,9 @@ export { DocumentActionTransaction } from "./actions/documentActionCore";
 export type { Action, ActionName, ActionResult, ActionSource } from "./actions/types";
 
 export { actionChangeStrokeColorCore, actionChangeBackgroundColorCore, actionChangeBucketFillBackgroundColorCore, actionChangeFillStyleCore, actionChangeStrokeWidthCore, actionChangeSloppinessCore, actionChangeFreedrawModeCore, actionChangeStrokeStyleCore, actionChangeOpacityCore, actionChangeFontSizeCore, actionDecreaseFontSizeCore, actionIncreaseFontSizeCore, actionChangeFontFamilyCore, actionChangeTextAlignCore, actionChangeVerticalAlignCore, actionChangeRoundnessCore, actionChangeArrowheadCore, actionChangeArrowTypeCore } from "./actions/propertyActionsCore";
+
+export { actionFlipHorizontalCore, actionFlipVerticalCore } from "./actions/flipCore";
+export { actionDuplicateSelectionCore } from "./actions/duplicateSelectionCore";
+export { actionDeleteSelectedCore } from "./actions/deleteSelectedCore";
+export { actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore } from "./actions/navigationCore";
+export { undoActionMetadata, redoActionMetadata } from "./actions/historyActionCore";

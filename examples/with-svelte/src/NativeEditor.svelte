@@ -5,8 +5,8 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
-  import { t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { advanceDuplicatedListMarkers, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth } from "@excalidraw/element";
+  import { DocumentActionTransaction, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { AppState, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -51,7 +51,7 @@
     repairNativeImportedOrbitBindings,
   } from "./native/importedOrbitRepair";
   import { canMoveNativeLayer, type NativeLayerMove } from "./native/zOrder";
-  import { fitNativeViewportWithCore, type NativeViewportFit } from "./native/viewport";
+  import { type NativeViewportFit } from "./native/viewport";
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
   import { nativeStyleTarget, nativeStyleTargets, type NativeStyleChange } from "./native/styles";
   import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
@@ -95,7 +95,6 @@
   } from "./native/scene";
   import {
     deleteSelection,
-    flipNativeImage,
     coreAvailableHandles,
     pickCoreAvailableHandle,
     isBoxTransformable,
@@ -466,9 +465,18 @@
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
     canInteract: () => !gesture && !textEditor,
+    history: direction => direction === "undo" ? undo() : redo(),
+    afterDuplicate: ids => advanceDuplicateMarkers(ids),
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
+      if (name === "undo") return undoAvailable;
+      if (name === "redo") return redoAvailable;
+      if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) return viewSize.x > 0 && viewSize.y > 0;
+      if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && nativeStyleTargets(document, ids).length === ids.length;
+      if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
+        roots.every(el => !el.locked && (editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+      if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
         roots.every((el) => !el.locked && el.groupIds.length && safeGroupMembers(document, el.groupIds.at(-1)!).length > 0);
@@ -496,6 +504,7 @@
       return true;
     },
     apply: (name, previous, elements, result, before) => {
+      lastActionCommit = null;
       const patch: Partial<AppState> = {};
       // Actions generally return the entire AppState. Adopt only changed
       // fields, never overwrite unrelated state with a stale snapshot.
@@ -522,7 +531,7 @@
       // and other editor-only preferences never create a scene history step.
       if (next !== previous) {
         if (result.captureUpdate === CaptureUpdateAction.IMMEDIATELY) {
-          commit(previous, next);
+          lastActionCommit = commit(previous, next) ?? null;
         } else {
           editorSession.replaceDocument(next);
           onChange(next);
@@ -539,6 +548,18 @@
     onError: (message) => { actionError = message; },
   });
 
+  let lastActionCommit: SceneFile | null = null;
+  function advanceDuplicateMarkers(ids: readonly string[]) {
+    const previous = lastActionCommit;
+    if (!previous) return;
+    const tx = new DocumentActionTransaction(previous.elements, coreController.getAppState());
+    try {
+      const duplicates = tx.scene.getElementsIncludingDeleted().filter(el => ids.includes(el.id));
+      if (!advanceDuplicatedListMarkers(duplicates, tx.scene).length) return;
+      const elements = tx.adopt("duplicateSelection", { elements: tx.scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+      if (elements !== previous.elements) commit(previous, { ...previous, elements: [...elements] });
+    } finally { tx.destroy(); }
+  }
   function commit(previous: SceneFile, next: SceneFile) {
     if (previous === next) {
       return;
@@ -547,6 +568,7 @@
     onChange(committed);
     onCommit?.(committed);
     refreshHistory();
+    return committed;
   }
 
   function copySelected(event: ClipboardEvent) {
@@ -723,6 +745,7 @@
     if (!selectedIds.length || textEditor || gesture) {
       return;
     }
+    if (actions.execute("duplicateSelection")) return;
     const result = duplicateSelection(scene, selectedIds, 24, editorSession);
     if (result.ids.length) {
       commit(scene, result.scene);
@@ -747,12 +770,7 @@
     if (gesture || textEditor) {
       return;
     }
-    const fitted = fitNativeViewportWithCore(
-      scene, selectedIds, mode, viewSize, zoom, pan,
-    );
-    if (fitted) {
-      coreController.setViewport(fitted.zoom, fitted.pan);
-    }
+    actions.execute(mode === "all" ? "zoomToFit" : "zoomToFitSelectionInViewport");
   }
 
   let typographyRequest = 0;
@@ -840,10 +858,7 @@
     if (!selectedId || !selectedRaster || gesture || textEditor) {
       return;
     }
-    const next = flipNativeImage(scene, selectedId, axis);
-    if (next !== scene) {
-      commit(scene, next);
-    }
+    actions.execute(axis === "horizontal" ? "flipHorizontal" : "flipVertical");
   }
 
   function repairImportedBindings() {
@@ -2035,26 +2050,6 @@
       return;
     }
     if (actions.handleKeyDown(event)) return;
-    if (!cmd && event.shiftKey && event.key === "!") {
-      event.preventDefault();
-      fitView("all");
-      return;
-    }
-    if (!cmd && event.shiftKey && event.key === "@") {
-      event.preventDefault();
-      fitView("selection");
-      return;
-    }
-    if (cmd && event.key.toLowerCase() === "z") {
-      event.preventDefault();
-      if (event.shiftKey) redo(); else undo();
-      return;
-    }
-    if (cmd && event.key.toLowerCase() === "y") {
-      event.preventDefault();
-      redo();
-      return;
-    }
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
       duplicate();
@@ -2270,17 +2265,14 @@
       <button
         onclick={() => {
           if (selectedId) {
-            const updated = convertArrowToElbow(scene, selectedId);
-            if (updated !== scene) {
-              commit(scene, updated);
-            }
+            actions.execute("changeArrowType", "elbow");
           }
         }}
         title="Преобразовать обычную стрелку в маршрутизируемую через ядро Excalidraw"
       >↳ Угловая стрелка</button>
     {/if}
-    <button disabled={!undoAvailable} onclick={undo} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
-    <button disabled={!redoAvailable} onclick={redo} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
+    <button disabled={!undoAvailable} onclick={() => actions.execute("undo")} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
+    <button disabled={!redoAvailable} onclick={() => actions.execute("redo")} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
     <button disabled={!selectedIds.length} onclick={duplicate} title="Дублировать (Ctrl+D)">{t("labels.duplicateSelection")}</button>
     <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title="Группировать (Ctrl+G)">{t("labels.group")}</button>
     <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title="Разгруппировать (Ctrl+Shift+G)">{t("labels.ungroup")}</button>
@@ -2549,7 +2541,7 @@
     {/if}
     <button onclick={() => fitView("all")} title="Показать все объекты (Shift+1)">По содержимому</button>
     <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Приблизить выделение (Shift+2)">К выделению</button>
-    <button onclick={() => coreController.setViewport(1, { x: 0, y: 0 })} title="Сбросить масштаб">100%</button>
+    <button onclick={() => actions.execute("resetZoom")} title="Сбросить масштаб">100%</button>
   </div>
 
   {#if imageError}
