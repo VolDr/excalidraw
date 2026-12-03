@@ -796,8 +796,9 @@
       refreshHistory();
     });
   });
+  let wrapDocumentEpoch = -1;
   $effect(() => {
-    documentEpoch;
+    const epoch = documentEpoch;
     interactionEpoch;
     untrack(() => {
       lastPastedText = null;
@@ -811,7 +812,9 @@
       searchIndex = -1;
       searchPending = false;
       coreController.setAppState({ searchMatches: null });
-      actions.resetWrap();
+      if (epoch !== wrapDocumentEpoch || !collaborative) actions.resetWrap();
+      else actions.retainWrapAfterRemoteUpdate(durableScene.elements, coreController.getAppState());
+      wrapDocumentEpoch = epoch;
       coreController.setAppState({ selectedLinearElement: null });
       closeLinkEditor();
       gesture = null;
@@ -879,7 +882,7 @@
       }
       if (linear?.isEditing && !["deselect", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport", "commandPalette"].includes(name)) return false;
       if (name === "deselect") return true;
-      if (name === "toggleWrap") return !collaborative && !state.editingGroupId && roots.length > 0 && roots.length === ids.length && roots.every(el => !el.locked && !el.groupIds.length && isNativeShape(el) && !document.elements.some(child => !child.isDeleted && child.locked && (child.frameId === el.id || el.boundElements?.some(ref => ref.id === child.id))));
+      if (name === "toggleWrap") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length && roots.every(el => !el.locked && !el.groupIds.length && isNativeShape(el) && !document.elements.some(child => !child.isDeleted && child.locked && (child.frameId === el.id || el.boundElements?.some(ref => ref.id === child.id))));
       if (name === "clearCanvas") return !collaborative && document.elements.some(el => !el.isDeleted);
       if (name === "toggleTheme") return !!onThemeChange;
       if (name === "changeViewBackgroundColor") return !collaborative;
@@ -2938,7 +2941,7 @@
       </div>
     {/if}
     {#if selectedIds.length}
-      {#if !collaborative}<button onclick={() => actions.execute("toggleWrap")} title="W">{t("labels.toggleWrap")}</button>{/if}
+      <button onclick={() => actions.execute("toggleWrap")} title="W">{t("labels.toggleWrap")}</button>
       <button onclick={() => actions.execute("copyStyles")} disabled={selectedIds.length !== 1}>{t("labels.copyStyles")}</button>
       <button onclick={() => actions.execute("pasteStyles")} disabled={!styleTargets.length}>{t("labels.pasteStyles")}</button>
       {#if selectedIds.length === 2}
