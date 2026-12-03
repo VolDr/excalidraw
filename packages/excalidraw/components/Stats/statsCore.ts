@@ -4,12 +4,13 @@ import {
   isElbowArrow, isFrameLikeElement, isImageElement, isInGroup, isTextElement,
   getBoundTextElement, getBaseFontSize, getFlipAdjustedCropPosition,
   getUncroppedWidthAndHeight, frameAndChildrenSelectedTogether, getRenderEnvironment,
+  getElementsInResizingFrame, replaceAllElementsInFrame, isBoundToContainer,
 } from "@excalidraw/element";
 import type { ElementsMap, ExcalidrawElement, NonDeletedSceneElementsMap } from "@excalidraw/element/types";
 import type { AppState } from "../../types";
 import { DocumentActionTransaction } from "../../actions/documentActionCore";
 import { getNormalizedGridStep } from "../../scene/normalize";
-import { getAtomicUnits, getElementsInAtomicUnit, isPropertyEditable } from "./utils";
+import { getAtomicUnits, getElementsInAtomicUnit, getStepSizedValue, isPropertyEditable } from "./utils";
 import type { StatsInputProperty } from "./utils";
 import { handlePositionChange } from "./positionCore";
 import { handleDimensionChange } from "./dimensionCore";
@@ -33,7 +34,7 @@ const position = (element: ExcalidrawElement) => pointRotateRads(
 );
 
 const roots = (elements: readonly ExcalidrawElement[], state: AppState) =>
-  getSelectedElements(elements.filter(isNonDeletedElement), state, { includeBoundTextElement: false });
+  getSelectedElements(elements.filter(isNonDeletedElement), state, { includeBoundTextElement: false }).filter(el => !isBoundToContainer(el));
 
 export function getNumericStatsFields(elements: readonly ExcalidrawElement[], state: AppState): NumericStatsField[] {
   const selected = roots(elements, state);
@@ -88,14 +89,18 @@ export function applyNumericStats(
   elements: readonly ExcalidrawElement[],
   state: AppState,
   property: NumericStatsProperty,
-  value: number,
+  change: number | { delta: number; step: boolean; finalize: boolean },
 ): { elements: readonly ExcalidrawElement[]; gridStep?: number } {
+  const relative = typeof change !== "number";
+  const value = Number((relative ? change.delta : change).toFixed(2));
   if (!Number.isFinite(value)) throw new Error("Invalid statistics value");
   const field = getNumericStatsFields(elements, state).find(item => item.property === property);
   if (!field?.editable) return { elements };
-  value = round(value, 2);
-  if (field.value !== "Mixed" && Math.abs(field.value - value) < 0.01) return { elements };
-  if (property === "gridStep") return { elements, gridStep: getNormalizedGridStep(value) };
+  if (relative ? Math.abs(value) < 0.01 : field.value !== "Mixed" && Math.abs(field.value - value) < 0.01) return { elements };
+  if (property === "gridStep") {
+    const next = relative ? state.gridStep + value : value;
+    return { elements, gridStep: getNormalizedGridStep(relative && change.step ? getStepSizedValue(next, 5) : next) };
+  }
 
   const tx = new DocumentActionTransaction(elements, state);
   try {
@@ -104,9 +109,11 @@ export function applyNumericStats(
     const selected = roots(scene.getElementsIncludingDeleted(), state);
     const originalElements = selected.map(el => structuredClone(el));
     const commonArgs = {
-      accumulatedChange: 0, instantChange: 0, originalElements, originalElementsMap,
-      shouldKeepAspectRatio: false, shouldChangeByStepSize: false, scene,
-      nextValue: value, originalAppState: state, setInputValue: (_value: number) => {},
+      // Each preview starts from the immutable gesture baseline, so even
+      // incremental crop handlers receive the entire delta exactly once.
+      accumulatedChange: relative ? value : 0, instantChange: relative ? value : 0, originalElements, originalElementsMap,
+      shouldKeepAspectRatio: false, shouldChangeByStepSize: relative && change.step, scene,
+      nextValue: relative ? undefined : value, originalAppState: state, setInputValue: (_value: number) => {},
       app: { state, renderEnvironment: getRenderEnvironment() },
       setAppState: (_patch: Partial<AppState>) => {},
     };
@@ -128,6 +135,16 @@ export function applyNumericStats(
         const args = { ...commonArgs, property: "fontSize" as const, originalElements: text.map(el => structuredClone(el)) };
         (single ? handleFontSizeChange : handleMultiFontSizeChange)(args);
         break;
+      }
+    }
+    if (relative && change.finalize && (property === "width" || property === "height")) {
+      // Match the original resize drag-finished lifecycle: preview geometry
+      // alone never changes frame membership. Adopt membership only on release.
+      for (const original of selected) {
+        const latest = scene.getNonDeletedElement(original.id);
+        if (!latest || !isFrameLikeElement(latest) || (latest.width === original.width && latest.height === original.height)) continue;
+        const children = getElementsInResizingFrame(scene.getElementsIncludingDeleted(), latest, state, scene.getNonDeletedElementsMap());
+        scene.replaceAllElements(replaceAllElementsInFrame(scene.getElementsIncludingDeleted(), children, latest));
       }
     }
     return { elements: tx.adopt("stats", { elements: scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY }) };
