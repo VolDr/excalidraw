@@ -1,6 +1,8 @@
 import {
   getTextAnchorRatios,
   hitElementItself,
+  isUsingAdaptiveRadius,
+  newEmbeddableElement,
   measureText,
   newArrowElement,
   newElement,
@@ -10,7 +12,7 @@ import {
   normalizeText,
   wrapText,
 } from "@excalidraw/element";
-import { DEFAULT_STROKE_STREAMLINE, DEFAULT_STROKE_STREAMLINE_PRECISE, getFontString } from "@excalidraw/common";
+import { DEFAULT_STROKE_STREAMLINE, DEFAULT_STROKE_STREAMLINE_PRECISE, getFontString, getStrokeWidthByKey, ROUNDNESS } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 
 import type {
@@ -19,11 +21,11 @@ import type {
   ExcalidrawTextElement,
 } from "@excalidraw/element/types";
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
+import type { AppState } from "@excalidraw/excalidraw/types";
 
 import { nativeElementsMap, updateNativeElement } from "./coreAdapter";
 import { nativeImageSource } from "./images";
 import { nativeLabelBox } from "./boundText";
-import { nativeEmbedDraft } from "./embeds";
 
 /**
  * A serializable scene boundary shared by the native Svelte editor and
@@ -182,10 +184,23 @@ export const unsupportedCount = (scene: SceneFile): number =>
  * Excalidraw's original constructors own the element schema, metadata,
  * defaults and seeds. Svelte only supplies pointer geometry and chosen style.
  */
+function creationStyle(type: ExcalidrawElement["type"], state?: AppState) {
+  return state ? {
+    strokeColor: state.currentItemStrokeColor,
+    backgroundColor: state.currentItemBackgroundColor,
+    fillStyle: state.currentItemFillStyle,
+    strokeWidth: getStrokeWidthByKey(type, state.currentItemStrokeWidthKey),
+    strokeStyle: state.currentItemStrokeStyle,
+    roughness: state.currentItemRoughness,
+    opacity: state.currentItemOpacity,
+  } : {};
+}
+
 export function createShape(
   tool: NativeShape,
   start: Point,
   end: Point,
+  state?: AppState,
 ): ExcalidrawElement {
   const x = Math.min(start.x, end.x);
   const y = Math.min(start.y, end.y);
@@ -202,37 +217,49 @@ export function createShape(
     strokeWidth: 2,
     strokeStyle: "solid" as const,
     roughness: 1,
+    ...creationStyle(tool, state),
   };
   if (tool === "line" || tool === "arrow") {
     const points = [
-      pointFrom<LocalPoint>(start.x - x, start.y - y),
-      pointFrom<LocalPoint>(end.x - x, end.y - y),
+      pointFrom<LocalPoint>(0, 0),
+      pointFrom<LocalPoint>(end.x - start.x, end.y - start.y),
     ];
     return tool === "arrow"
       ? newArrowElement({
           ...style,
+          x: start.x, y: start.y,
           type: "arrow",
           points,
-          endArrowhead: "arrow",
+          roundness: state?.currentItemArrowType === "round" ? { type: ROUNDNESS.PROPORTIONAL_RADIUS } : null,
+          startArrowhead: state?.currentItemStartArrowhead ?? null,
+          endArrowhead: state ? state.currentItemEndArrowhead : "arrow",
           elbowed: false,
         })
       : newLinearElement({
           ...style,
+          x: start.x, y: start.y,
           type: "line",
           points,
+          roundness: state?.currentItemRoundness === "round" ? { type: ROUNDNESS.PROPORTIONAL_RADIUS } : null,
           polygon: false,
         });
   }
-  if (tool === "embeddable") return nativeEmbedDraft(start, end);
-  return newElement({ ...style, type: tool });
+  const roundness = state?.currentItemRoundness === "round"
+    ? { type: isUsingAdaptiveRadius(tool) ? ROUNDNESS.ADAPTIVE_RADIUS : ROUNDNESS.PROPORTIONAL_RADIUS }
+    : null;
+  if (tool === "embeddable") return newEmbeddableElement({ ...style, type: tool, roundness });
+  return newElement({ ...style, type: tool, roundness });
 }
 
 /** Create canonical Excalidraw text with the element package's own metrics. */
 export const createText = (
   point: Point,
   value: string,
+  state?: AppState,
 ): ExcalidrawTextElement =>
-  newTextElement({ x: point.x, y: point.y, text: value, fontSize: 20 });
+  newTextElement({ ...creationStyle("text", state), x: point.x, y: point.y, text: value,
+    fontSize: state?.currentItemFontSize ?? 20, fontFamily: state?.currentItemFontFamily,
+    textAlign: state?.currentItemTextAlign });
 
 /**
  * Preserve the original id, container metadata, index and custom fields.
@@ -282,6 +309,7 @@ export function createFreeDraw(
   points: readonly Point[],
   pressures: readonly number[],
   input?: { simulatePressure: boolean; pointerType: string },
+  state?: AppState,
 ) {
   if (!points.length) {
     throw new Error("Freehand drawing needs at least one point.");
@@ -293,15 +321,16 @@ export function createFreeDraw(
     maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
   }
   return newFreeDrawElement({
+    ...creationStyle("freedraw", state),
     type: "freedraw",
-    x,
-    y,
+    x: points[0].x,
+    y: points[0].y,
     width: maxX - x,
     height: maxY - y,
-    points: points.map((p) => pointFrom<LocalPoint>(p.x - x, p.y - y)),
+    points: points.map((p) => pointFrom<LocalPoint>(p.x - points[0].x, p.y - points[0].y)),
     pressures: input?.simulatePressure ? [] : [...pressures],
     simulatePressure: input?.simulatePressure ?? false,
-    ...(input ? { strokeOptions: { variability: "variable" as const, streamline: input.pointerType === "mouse" ? DEFAULT_STROKE_STREAMLINE : DEFAULT_STROKE_STREAMLINE_PRECISE } } : {}),
+    ...(input ? { strokeOptions: { variability: state?.currentItemStrokeVariability ?? "variable", streamline: input.pointerType === "mouse" ? DEFAULT_STROKE_STREAMLINE : DEFAULT_STROKE_STREAMLINE_PRECISE } } : {}),
   });
 }
 
