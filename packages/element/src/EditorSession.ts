@@ -1,3 +1,6 @@
+import { FONT_FAMILY, getLineHeight, ROUNDNESS } from "@excalidraw/common";
+import { getTextAnchorRatios } from "./newElement";
+import { redrawTextBoundingBox } from "./textElement";
 import { CoreEditorController, type CoreEditorTransactionResult } from "./EditorController";
 import { getCommonBounds } from "./bounds";
 import { getCoreGraphDefects, isCoreGraphTransitionValid } from "./EditorGraph";
@@ -5,7 +8,7 @@ import { newElementWith } from "./mutateElement";
 import { syncInvalidIndicesImmutable, syncMovedIndices, validateFractionalIndices } from "./fractionalIndex";
 import type { Alignment } from "./align";
 import type { Distribution } from "./distribute";
-import type { ExcalidrawElement } from "./types";
+import type { Arrowhead, ExcalidrawElement, ExcalidrawTextElement, FillStyle, FontFamilyValues, StrokeStyle } from "./types";
 import { duplicateElements } from "./duplicate";
 import type { AppState } from "../../excalidraw/types";
 import {
@@ -133,6 +136,170 @@ export const indexCoreInsertedElements = <TDoc extends CoreEditorDocumentLike>(
   }
 };
 
+export type CoreEditorStyleChange =
+  | { key: "strokeColor"; value: string }
+  | { key: "backgroundColor"; value: string }
+  | { key: "strokeWidth"; value: 1 | 2 | 4 }
+  | { key: "strokeStyle"; value: StrokeStyle }
+  | { key: "fillStyle"; value: FillStyle }
+  | { key: "roughness"; value: 0 | 1 | 2 }
+  | { key: "roundness"; value: "round" | "sharp" }
+  | { key: "opacity"; value: number }
+  | { key: "startArrowhead" | "endArrowhead"; value: Arrowhead | null };
+
+export type CoreEditorTypographyChange =
+  | { key: "fontFamily"; value: FontFamilyValues }
+  | { key: "fontSize"; value: number }
+  | { key: "textAlign"; value: ExcalidrawTextElement["textAlign"] };
+
+const isHexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
+
+/** Apply an existing Excalidraw property update without framework state. */
+const updateCoreStyle = (
+  element: ExcalidrawElement,
+  change: CoreEditorStyleChange,
+): ExcalidrawElement => {
+  switch (change.key) {
+    case "strokeColor":
+      if (!isHexColor(change.value) || element.type === "image") {
+        return element;
+      }
+      break;
+    case "backgroundColor":
+      if (
+        element.type !== "rectangle" &&
+        element.type !== "ellipse" &&
+        element.type !== "diamond" &&
+        element.type !== "line"
+      ) {
+        return element;
+      }
+      if (change.value !== "transparent" && !isHexColor(change.value)) {
+        return element;
+      }
+      break;
+    case "strokeWidth":
+      if (
+        ![1, 2, 4].includes(change.value) ||
+        element.type === "image" ||
+        element.type === "text"
+      ) {
+        return element;
+      }
+      break;
+    case "strokeStyle":
+      if (
+        !["solid", "dashed", "dotted"].includes(change.value) ||
+        element.type === "image" ||
+        element.type === "text"
+      ) {
+        return element;
+      }
+      break;
+    case "fillStyle":
+      if (
+        !["hachure", "cross-hatch", "solid", "zigzag"].includes(change.value) ||
+        !["rectangle", "ellipse", "diamond", "line"].includes(element.type)
+      ) {
+        return element;
+      }
+      break;
+    case "roughness":
+      if (
+        ![0, 1, 2].includes(change.value) ||
+        element.type === "image" ||
+        element.type === "text"
+      ) {
+        return element;
+      }
+      break;
+    case "roundness":
+      if (
+        !["rectangle", "diamond", "line", "image"].includes(element.type) ||
+        (change.value !== "round" && change.value !== "sharp")
+      ) {
+        return element;
+      }
+      break;
+    case "opacity":
+      if (
+        !Number.isFinite(change.value) ||
+        change.value < 0 ||
+        change.value > 100 ||
+        !Number.isInteger(change.value)
+      ) {
+        return element;
+      }
+      break;
+    case "startArrowhead":
+    case "endArrowhead":
+      if (
+        element.type !== "arrow" ||
+        element.elbowed ||
+        element.startBinding ||
+        element.endBinding ||
+        ![null, "arrow", "triangle", "bar", "circle", "diamond"].includes(
+          change.value,
+        )
+      ) {
+        return element;
+      }
+      break;
+  }
+
+  // Narrow discriminated keys for TypeScript and keep updates structurally
+  // typed against Excalidraw element variants (arrowheads are arrow-only).
+  let updated: ExcalidrawElement;
+  switch (change.key) {
+    case "strokeColor":
+      updated = newElementWith(element, { strokeColor: change.value });
+      break;
+    case "backgroundColor":
+      updated = newElementWith(element, { backgroundColor: change.value });
+      break;
+    case "strokeWidth":
+      updated = newElementWith(element, { strokeWidth: change.value });
+      break;
+    case "strokeStyle":
+      updated = newElementWith(element, { strokeStyle: change.value });
+      break;
+    case "fillStyle":
+      updated = newElementWith(element, { fillStyle: change.value });
+      break;
+    case "roughness":
+      updated = newElementWith(element, { roughness: change.value });
+      break;
+    case "roundness": {
+      if (!!element.roundness === (change.value === "round")) {
+        return element;
+      }
+      const type = element.type === "diamond" || element.type === "line"
+        ? ROUNDNESS.PROPORTIONAL_RADIUS
+        : ROUNDNESS.ADAPTIVE_RADIUS;
+      updated = newElementWith(element, {
+        roundness: change.value === "sharp" ? null : { type },
+      });
+      break;
+    }
+    case "opacity":
+      updated = newElementWith(element, { opacity: change.value });
+      break;
+    case "startArrowhead":
+      if (element.type !== "arrow") {
+        return element;
+      }
+      updated = newElementWith(element, { startArrowhead: change.value });
+      break;
+    case "endArrowhead":
+      if (element.type !== "arrow") {
+        return element;
+      }
+      updated = newElementWith(element, { endArrowhead: change.value });
+      break;
+  }
+  return updated;
+};
+
 /**
  * One framework-independent lifetime for Scene, full typed AppState and
  * Excalidraw's ElementsDelta-based document history.
@@ -253,6 +420,75 @@ export class CoreEditorSession<
       return next !== original &&
         isCoreGraphTransitionValid(original.elements, next.elements)
         ? next : original;
+    } catch {
+      return original;
+    }
+  }
+
+  /** The host selects an eligible element; core owns style validation and revisions. */
+  previewStyleDocument(
+    original: TDoc,
+    id: string,
+    change: CoreEditorStyleChange,
+  ): TDoc {
+    this.assertOpen();
+    const element = original.elements.find((item) => item.id === id);
+    if (!element || element.isDeleted || element.locked) return original;
+    const updated = updateCoreStyle(element, change);
+    if (updated === element) return original;
+    const elements = original.elements.map((item) =>
+      item.id === id ? updated : item,
+    );
+    return isCoreGraphTransitionValid(original.elements, elements)
+      ? ({ ...original, elements } as TDoc) : original;
+  }
+
+  /** Original text layout, font metrics and anchor preservation in one core preview. */
+  previewTypographyDocument(
+    original: TDoc,
+    id: string,
+    change: CoreEditorTypographyChange,
+  ): TDoc {
+    this.assertOpen();
+    const initial = original.elements.find((item) => item.id === id);
+    if (!initial || initial.type !== "text" || initial.isDeleted ||
+        initial.locked || initial[change.key] === change.value) return original;
+    if (change.key === "fontSize" &&
+        (!Number.isFinite(change.value) || change.value <= 0)) return original;
+    if (change.key === "fontFamily" &&
+        !Object.values(FONT_FAMILY).includes(change.value)) return original;
+    if (change.key === "textAlign" &&
+        !["left", "center", "right"].includes(change.value)) return original;
+    try {
+      const tx = this.controller.previewTransaction(original.elements, (core) => {
+        const element = core.getNonDeletedElement(id);
+        if (!element || element.type !== "text") return;
+        const container = initial.containerId
+          ? core.getNonDeletedElement(initial.containerId) : null;
+        if (initial.containerId && (!container || container.locked ||
+            !container.boundElements?.some((ref) => ref.type === "text" && ref.id === id))) return;
+        if (change.key === "fontFamily") {
+          core.mutateElement(element, {
+            fontFamily: change.value,
+            lineHeight: getLineHeight(change.value),
+          });
+        } else if (change.key === "fontSize") {
+          core.mutateElement(element, { fontSize: change.value, baseFontSize: null });
+        } else {
+          core.mutateElement(element, { textAlign: change.value });
+        }
+        redrawTextBoundingBox(element, container ?? null, core);
+        const updated = core.getNonDeletedElement(id);
+        if (!container && updated?.type === "text" && change.key !== "textAlign") {
+          const anchor = getTextAnchorRatios(initial);
+          core.mutateElement(updated, {
+            x: initial.x + (initial.width - updated.width) * anchor.x,
+            y: initial.y + (initial.height - updated.height) * anchor.y,
+          });
+        }
+      });
+      const next = applyCoreDocumentTransaction(original, tx);
+      return isCoreGraphTransitionValid(original.elements, next.elements) ? next : original;
     } catch {
       return original;
     }
