@@ -104,3 +104,17 @@ export const searchMenuMetadata = {
   },
   keyTest: (event) => event[KEYS.CTRL_OR_CMD] && event.key === KEYS.F,
 } satisfies HostMetadata;
+
+export const actionShortcutsMetadata = {
+  name: "toggleShortcuts",
+  label: "welcomeScreen.defaults.helpHint",
+  viewMode: true,
+  trackEvent: { category: "menu", action: "toggleHelpDialog" },
+  keyTest: (event) => event.key === KEYS.QUESTION_MARK,
+} satisfies HostMetadata;
+
+export const actionCopyElementLinkMetadata = {
+  name: "copyElementLink",
+  label: "labels.copyElementLink",
+  trackEvent: { category: "element" },
+} satisfies HostMetadata;
