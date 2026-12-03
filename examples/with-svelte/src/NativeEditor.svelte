@@ -5,7 +5,7 @@
   import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop } from "@excalidraw/element";
   import { searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -114,6 +114,8 @@
     pickElbowEndpoint,
     updateLinearPoint,
     translateLinearPoints,
+    buildLinearDraft,
+    finalizeLinearDraft,
     type Endpoint,
   } from "./native/lines";
   import {
@@ -269,6 +271,7 @@
   }
   function setTool(nextTool: NativeTool) {
     if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
+    if (multiDraft && nextTool !== tool) finishMultiDraft(false);
     if (nextTool !== "selection") { finishCropMode(); coreController.setAppState({ selectedLinearElement: null }); }
     coreController.setActiveTool({
       type: nextTool === "elbow" ? "arrow" : nextTool,
@@ -351,6 +354,60 @@
     ),
   );
   let preview = $state.raw<ExcalidrawElement | null>(null);
+  type MultiDraft = { original: SceneFile; template: ExcalidrawElement; points: Point[]; binding: boolean };
+  let multiDraft = $state.raw<MultiDraft | null>(null);
+  let multiFinishedAt = -Infinity;
+
+  function cancelMultiDraft() {
+    if (!multiDraft) return;
+    multiDraft = null;
+    preview = null;
+  }
+
+  function finishMultiDraft(returnToSelection = true) {
+    const draft = multiDraft;
+    if (!draft) return;
+    multiDraft = null;
+    preview = null;
+    multiFinishedAt = performance.now();
+    if (draft.original === durableScene) {
+      const element = finalizeLinearDraft(draft.template, draft.points, appState.zoom.value);
+      if (element) {
+        const next = element.type === "arrow" && element.points.length === 2
+          ? appendNativeArrow(draft.original, element, draft.points[0], draft.points[1], draft.binding)
+          : { ...draft.original, elements: [...draft.original.elements, element] };
+        if (next !== draft.original) {
+          commit(draft.original, next);
+          setSelectedIds([element.id]);
+        }
+      }
+    }
+    if (returnToSelection) setTool("selection");
+  }
+
+  function previewMultiDraft(point?: Point) {
+    const draft = multiDraft;
+    if (!draft) return;
+    const points = point && draft.points.length < 128 ? [...draft.points, point] : draft.points;
+    preview = buildLinearDraft(draft.template, points);
+  }
+
+  function addMultiPoint(point: Point, binding: boolean) {
+    const draft = multiDraft;
+    if (!draft) return;
+    if (draft.original !== durableScene) { cancelMultiDraft(); return; }
+    const last = draft.points[draft.points.length - 1];
+    if (Math.hypot(point.x - last.x, point.y - last.y) < 3 / zoom) {
+      if (draft.points.length >= 2) finishMultiDraft();
+      return;
+    }
+    const points = [...draft.points, point];
+    multiDraft = { ...draft, points, binding: draft.binding && binding };
+    const candidate = buildLinearDraft(draft.template, points);
+    if ((candidate?.type === "line" && points.length >= 4 && isPathALoop(candidate.points, zoom)) || points.length >= 128) {
+      finishMultiDraft();
+    } else preview = candidate;
+  }
   let marquee = $state<{ start: Point; end: Point } | null>(null);
   let lassoPoints = $state<Point[]>([]);
   let lassoMode = $state<NativeLassoMode>("contain");
@@ -603,7 +660,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move";
+    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -685,6 +742,7 @@
       touchPoints.clear();
       multiTouch = false;
       pinch = null;
+      multiDraft = null;
       preview = null;
       textEditor = null;
       marquee = null;
@@ -707,7 +765,7 @@
     getDocument: () => durableScene,
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
-    canInteract: () => !gesture && !textEditor,
+    canInteract: () => !gesture && !textEditor && !multiDraft,
     history: direction => direction === "undo" ? undo() : redo(),
     hostCommand: (name, value) => {
       switch (name) {
@@ -1340,6 +1398,8 @@
   }
 
   function doubleClick(event: MouseEvent) {
+    if (multiDraft) { event.preventDefault(); finishMultiDraft(); return; }
+    if (performance.now() - multiFinishedAt < 400) return;
     if (appState.viewModeEnabled || tool !== "selection") {
       return;
     }
@@ -1784,6 +1844,7 @@
     if (touchPoints.size < 2 && !multiTouch) return false;
     event.preventDefault();
     if (!multiTouch) {
+      cancelMultiDraft();
       cancelActiveGesture();
       multiTouch = true;
     }
@@ -1833,6 +1894,16 @@
     let start = getPoint(event);
     if (paletteOpen || exportOpen || (appState.viewModeEnabled && tool !== "hand")) return;
     clearSnapping();
+    if (multiDraft && event.button === 0) {
+      if (multiDraft.original !== durableScene) { cancelMultiDraft(); return; }
+      viewport.setPointerCapture(event.pointerId);
+      gesture = {
+        pointerId: event.pointerId, action: "multi", start, original: scene, latest: scene,
+        initialPan: { ...pan }, id: null, ids: [], handle: null, endpoint: null, pointIndex: null,
+        initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
+      };
+      return;
+    }
     if (tool === "selection" && event.button === 0 && appState.croppingElementId) {
       const crop = cropHandleAt(start, event.pointerType);
       if (crop) {
@@ -2114,6 +2185,11 @@
     if (publish) publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
+      if (!g && multiDraft) previewMultiDraft(drawingPoint(getPoint(event), event));
+      return;
+    }
+    if (g.action === "multi") {
+      previewMultiDraft(drawingPoint(getPoint(event), event));
       return;
     }
     if (g.action === "pan") {
@@ -2286,6 +2362,12 @@
     if (viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
     }
+    if (g.action === "multi") {
+      gesture = null;
+      addMultiPoint(drawingPoint(getPoint(event), event), bindingEnabled(event));
+      clearSnapping();
+      return;
+    }
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (
       (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
@@ -2339,6 +2421,14 @@
         setTool("selection");
       }
     } else if (g.action === "draw" && preview) {
+      if ((tool === "line" || tool === "arrow") && g.draft &&
+          Math.max(preview.width, preview.height) < 3 / zoom) {
+        multiDraft = { original: g.original, template: g.draft, points: [g.start], binding: bindingEnabled(event) };
+        previewMultiDraft();
+        clearSnapping();
+        gesture = null;
+        return;
+      }
       if (Math.max(preview.width, preview.height) >= 3 / zoom) {
         const plain = { ...g.original, elements: [...g.original.elements, preview] };
         const routed = tool === "elbow"
@@ -2363,7 +2453,8 @@
       }
     }
     clearSnapping();
-    preview = null;
+    if (multiDraft) previewMultiDraft();
+    else preview = null;
     marquee = null;
     lassoPoints = [];
     gesture = null;
@@ -2376,6 +2467,7 @@
   }
 
   function cancelActiveGesture() {
+    cancelMultiDraft();
     clearSnapping();
     const g = gesture;
     if (!g) return;
@@ -2423,6 +2515,17 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
+    if (multiDraft) {
+      if (event.key === "Escape" || event.key === "Enter") {
+        event.preventDefault();
+        finishMultiDraft();
+      } else if (event.key === "Backspace" || (cmd && event.key.toLowerCase() === "z")) {
+        event.preventDefault();
+        if (multiDraft.points.length <= 1) { cancelMultiDraft(); setTool("selection"); }
+        else { multiDraft = { ...multiDraft, points: multiDraft.points.slice(0, -1) }; previewMultiDraft(); }
+      }
+      return;
+    }
     if (cmd && event.shiftKey && event.key.toLowerCase() === "e") { event.preventDefault(); openExport(); return; }
     if ((event.key === "Escape" || event.key === "Enter") && appState.croppingElementId) {
       event.preventDefault();
@@ -2557,6 +2660,10 @@
 
 <div class="native-shell">
   <div class="native-toolbar" inert={!!gesture} aria-label="Инструменты Svelte">
+    {#if multiDraft}
+      <button onclick={() => finishMultiDraft()} disabled={multiDraft.points.length < 2}>{t("buttons.done")}</button>
+      <button onclick={() => { cancelMultiDraft(); setTool("selection"); }}>{t("buttons.cancel")}</button>
+    {/if}
     {#if appState.viewModeEnabled || appState.zenModeEnabled}
       <button onclick={() => actions.execute(appState.viewModeEnabled ? "viewMode" : "zenMode")}>{appState.viewModeEnabled ? "Выйти из просмотра" : "Выйти из Zen"}</button>
       <button onclick={() => actions.execute("zoomOut")}>−</button>
