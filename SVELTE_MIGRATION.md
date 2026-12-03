@@ -1,5 +1,26 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — routed arrows and history follow-up (2026-12-04)
+
+Baseline: `9a2b072c514beb5ba0cf2c7fe93eac1669238c52`. This ledger is a
+source implementation report, not a runtime acceptance report.
+
+| Capability | Source status | Details / remaining limits |
+| --- | --- | --- |
+| Ordinary and elbow arrow editing | Consolidated | Native vertex and segment gestures use CoreEditorSession.previewLinearDocument. Original LinearElementEditor, binding APIs and orthogonal router compute geometry; specialized legacy adapters remain for compatibility callers. |
+| Complex elbows | Extended | Graph eligibility allows valid group/frame membership, captions and original bindable element types. Fixed-segment move/release and endpoint reconnection share the graph transaction; same-target elbow reconnection remains deliberately rejected. |
+| Selected arrow endpoints | Extended | Shift/rectangle/all-point selection can include both ends. Original binding strategy handles endpoint sets; interior vertices are checked against intended world geometry. Orbit endpoints are recalculated after interior edits. |
+| Binding replacement | Corrected | Shared binding edge finalization removes the old reciprocal reference before attaching to a different target. |
+| New elbow creation | Extended | Final endpoint bindings use the shared graph transaction; legacy ordinary arrow creation policy is not yet unified. |
+| History replay | Consolidated | HistoryDelta.applyElementChanges provides the original version/nonce policy to offline and collaborative paths. File history retains exact content/metadata snapshots for lossless fallback and fresh element revisions for live session restores. |
+| Observed state history | Extended | CoreEditorSession accepts before/after state at document action and gesture boundaries. Original AppStateDelta restores eligible selection; document is installed before restored state. Native undo/redo no longer unconditionally clears selection. |
+| Full history/storage parity | Partial | Offline metadata-aware snapshots and collaborative Store/History stacks remain separate, because element deltas alone do not preserve arbitrary file metadata and binary files. Exact selection state for all asynchronous creation paths and point-level history remain partial. |
+| Remaining UI and graph parity | Partial | Binding suggestion/z-order parity, all arbitrary imported graph combinations, legacy creation and other specialized adapters, mobile/collaboration edge cases still require work. |
+
+React production entry/fallback unchanged. Source review only: tests,
+build, typecheck and CI were not manually invoked. Runtime correctness of
+the new multi-endpoint, fixed-segment and history paths remains unverified.
+
 ## SVELTE-FINAL-PARITY — linear graph editing and action consolidation (2026-12-04)
 
 Baseline: `cba67ebc2cf79bd5cf76f35f33ccb99665a7c1a0`, including intervening
