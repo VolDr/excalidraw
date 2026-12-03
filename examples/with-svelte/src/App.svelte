@@ -40,6 +40,9 @@
   let roomBusy = $state(false);
   let roomCursors = $state.raw<RoomCursor[]>([]);
   let shareOpen = $state(false);
+  let snapshotLink = $state("");
+  let snapshotInput = $state("");
+  let snapshotBusy = $state(false);
 
   onMount(() => {
     let alive = true;
@@ -65,6 +68,9 @@
     void restore();
     if (location.hash.startsWith("#room=")) {
       joinLink = location.href;
+      shareOpen = true;
+    } else if (location.hash.startsWith("#json=")) {
+      snapshotInput = location.href;
       shareOpen = true;
     }
     const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -209,6 +215,37 @@
   async function copyRoomLink() {
     try { await navigator.clipboard.writeText(roomLink); status = "Ссылка комнаты скопирована."; }
     catch { status = "Скопируйте ссылку комнаты из поля вручную."; }
+  }
+
+  async function shareSnapshot() {
+    if (!ready || snapshotBusy || roomBusy || (roomLink && !roomReady)) return;
+    snapshotBusy = true;
+    try {
+      const { publishEncryptedSnapshot } = await import("./native/shareSnapshot");
+      snapshotLink = await publishEncryptedSnapshot(committedScene);
+      status = "Зашифрованная ссылка создана.";
+    } catch (error) {
+      status = error instanceof Error ? error.message : "Не удалось создать ссылку.";
+    } finally { snapshotBusy = false; }
+  }
+
+  async function importSnapshot() {
+    if (!ready || room || roomBusy || snapshotBusy) return;
+    if (committedScene.elements.some(isNonDeletedElement) && !confirm("Заменить текущий рисунок содержимым ссылки? Сначала сохраните файл, если он нужен.")) return;
+    snapshotBusy = true;
+    const before = committedScene;
+    try {
+      const { openEncryptedSnapshot } = await import("./native/shareSnapshot");
+      const next = await openEncryptedSnapshot(snapshotInput);
+      // Do not replace edits made while the network request was pending.
+      if (room || committedScene !== before) throw new Error("Рисунок изменился во время загрузки. Откройте ссылку повторно.");
+      scene = committedScene = next;
+      documentEpoch++;
+      persistWorkspace();
+      status = "Зашифрованный рисунок открыт.";
+    } catch (error) {
+      status = error instanceof Error ? error.message : "Не удалось открыть ссылку.";
+    } finally { snapshotBusy = false; }
   }
 
   function downloadBlob(blob: Blob, filename: string) {
@@ -382,6 +419,12 @@
         <button disabled={roomBusy || !ready} onclick={() => void startRoom(true)}>Создать комнату</button>
         <label>Ссылка на комнату <input bind:value={joinLink} placeholder="https://…/#room=…" /></label>
         <button disabled={roomBusy || !ready || !joinLink.trim()} onclick={() => void startRoom(false)}>Войти</button>
+      {/if}
+      <button disabled={snapshotBusy || !ready || (!!roomLink && !roomReady)} onclick={() => void shareSnapshot()}>Создать ссылку на снимок</button>
+      {#if snapshotLink}<label>Зашифрованная ссылка <input readonly value={snapshotLink} /></label>{/if}
+      {#if !roomLink}
+        <label>Открыть снимок <input bind:value={snapshotInput} placeholder="https://…/#json=…" /></label>
+        <button disabled={snapshotBusy || !snapshotInput.trim() || !ready} onclick={() => void importSnapshot()}>Открыть снимок</button>
       {/if}
     </section>
   {/if}
