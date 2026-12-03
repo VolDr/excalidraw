@@ -32,6 +32,7 @@ import type { Point, SceneFile } from "./scene";
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 export type Handle = Corner | "rotate";
+export type CoreHandle = Handle | "n" | "s" | "e" | "w";
 
 const MIN_SIZE = 8;
 const corners: Corner[] = ["nw", "ne", "sw", "se"];
@@ -144,7 +145,7 @@ export const coreAvailableHandles = (
   element: ExcalidrawElement,
   scene: SceneFile,
   zoom: number,
-): Partial<Record<Handle, Point>> => {
+): Partial<Record<CoreHandle, Point>> => {
   if (
     !Number.isFinite(zoom) || zoom <= 0 ||
     element.isDeleted || element.locked ||
@@ -159,8 +160,8 @@ export const coreAvailableHandles = (
       nativeElementsMap(scene),
       "mouse",
     );
-    const points: Partial<Record<Handle, Point>> = {};
-    for (const key of [...corners, "rotate"] as Handle[]) {
+    const points: Partial<Record<CoreHandle, Point>> = {};
+    for (const key of [...corners, "n", "s", "e", "w", "rotate"] as CoreHandle[]) {
       const rect = raw[key === "rotate" ? "rotation" : key];
       if (!rect || !rect.every(Number.isFinite)) continue;
       points[key] = {
@@ -180,9 +181,9 @@ export const pickCoreAvailableHandle = (
   at: Point,
   zoom: number,
   tolerance = 9,
-): Handle | null => {
+): CoreHandle | null => {
   const handles = coreAvailableHandles(element, scene, zoom);
-  for (const key of [...corners, "rotate"] as Handle[]) {
+  for (const key of [...corners, "n", "s", "e", "w", "rotate"] as CoreHandle[]) {
     const point = handles[key];
     if (point && Math.hypot(point.x - at.x, point.y - at.y) <= tolerance) {
       return key;
