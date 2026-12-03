@@ -3,6 +3,7 @@
   import StatsNumberInput from "./StatsNumberInput.svelte";
   import EmbedLinkDialog from "./EmbedLinkDialog.svelte";
   import NativeModal from "./NativeModal.svelte";
+  import NativeContextMenu from "./NativeContextMenu.svelte";
   import { canEditNativeEmbed, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
@@ -171,6 +172,48 @@
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let canvasActionsOpen = $state(false);
+  let contextMenu = $state.raw<{ x: number; y: number; source: SceneFile; selection: string; commands: { name: ActionName; label: string }[] } | null>(null);
+  function closeContextMenu(focus = true) {
+    contextMenu = null;
+    if (focus) viewport?.focus({ preventScroll: true });
+  }
+  function showContextMenu(x: number, y: number, at?: Point) {
+    if (gesture || textEditor || multiDraft || paletteOpen || exportOpen || embedDraft) return;
+    activeEmbed = null;
+    if (at && !appState.viewModeEnabled && !appState.selectedLinearElement?.isEditing) {
+      const hit = pickElement(durableScene.elements, at, 8 / zoom);
+      if (hit && !selectedIds.includes(hit.id)) setSelectedIds(coreController.getSelectionUnit(hit.id));
+      else if (!hit) setSelectedIds([]);
+    }
+    const names: ActionName[] = selectedIds.length ? [
+      "copyAsPng", "copyAsSvg", "copyText", "duplicateSelection", "deleteSelectedElements",
+      "copyStyles", "pasteStyles", "group", "ungroup", "toggleWrap", "bindText", "unbindText",
+      "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
+      "flipHorizontal", "flipVertical", "sendBackward", "bringForward", "sendToBack", "bringToFront",
+      "toggleElementLock", "hyperlink", "addToLibrary", "zoomToFitSelection",
+    ] : [
+      "undo", "redo", "selectAll", "zoomToFit", "resetZoom", "gridMode", "objectsSnapMode",
+      "arrowBinding", "midpointSnapping", "viewMode", "zenMode", "stats", "searchMenu", "toggleTheme", "clearCanvas",
+    ];
+    const available = new Map(actions.listCommands().map(command => [command.name, command]));
+    const commands = names.flatMap(name => {
+      const item = available.get(name);
+      return item ? [item] : [];
+    });
+    if (commands.length) contextMenu = { x, y, source: durableScene, selection: selectedIds.join("\\0"), commands };
+  }
+  function canvasContextMenu(event: MouseEvent) {
+    if (gesture || textEditor || multiDraft || embedDraft) return;
+    event.preventDefault();
+    showContextMenu(event.clientX, event.clientY, getPoint(event));
+  }
+  function runContextCommand(name: ActionName) {
+    const menu = contextMenu;
+    closeContextMenu();
+    if (menu?.source !== durableScene || menu.selection !== selectedIds.join("\\0")) return;
+    if (name === "hyperlink" && selectedEmbed?.type === "embeddable") openEmbedEditor(selectedEmbed, true);
+    else actions.execute(name, undefined, "contextMenu");
+  }
   let selectionPanelOpen = $state(true);
   let libraryError = $state("");
   let libraryInput: HTMLInputElement;
@@ -865,6 +908,7 @@
       clearSnapping();
       paletteOpen = false;
       exportOpen = false;
+      contextMenu = null;
       embedDraft = null;
       activeEmbed = null;
       searchOpen = false;
@@ -947,7 +991,7 @@
       if (name === "toggleTheme") return !!onThemeChange;
       if (name === "changeViewBackgroundColor") return !collaborative;
       if (name === "toggleShapeSwitch") return roots.length > 0 && roots.length === ids.length && roots.every(canConvertIndependentShape);
-      if (name === "hyperlink") return roots.length === 1 && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
+      if (name === "hyperlink") return roots.length === 1 && (roots[0].type === "embeddable" ? canEditNativeEmbed(document, roots[0]) : !!nativeStyleTarget(document, roots[0].id, state.editingGroupId));
       if (name === "loadScene") return !collaborative && !!onOpenDocument;
       if (name === "saveFileToDisk" || name === "saveToActiveFile") return !!onSaveDocument;
       if (name === "copy" || name === "cut" || name === "addToLibrary") return ids.length > 0;
@@ -1057,7 +1101,10 @@
       if (name !== "toggleWrap" && patch.selectedElementIds) actions.retainWrapSelection(patch.selectedElementIds);
       if (name === "hyperlink" && patch.showHyperlinkPopup === "editor") {
         const el = previous.elements.find(el => before.selectedElementIds[el.id] && !el.isDeleted);
-        if (el) {
+        if (el?.type === "embeddable") {
+          closeLinkEditor();
+          openEmbedEditor(el, true, previous);
+        } else if (el) {
           linkTarget = { id: el.id, version: el.version, epoch: documentEpoch };
           linkDraft = el.link ?? "";
           void tick().then(() => linkInput?.focus());
@@ -1230,6 +1277,10 @@
     }
     const items = (JSON.parse(payload) as { elements: ExcalidrawElement[] }).elements;
     // The original library file format has no embedded image file store.
+    if (items.some((element) => element.type === "embeddable" || element.type === "iframe")) {
+      libraryError = t(items.some(el => el.type === "embeddable") ? "errors.libraryElementTypeError.embeddable" : "errors.libraryElementTypeError.iframe");
+      return;
+    }
     if (items.some((element) => element.type === "image" || element.isDeleted)) {
       libraryError = "Библиотека не поддерживает встроенные изображения.";
       return;
@@ -2663,6 +2714,12 @@
     if (paletteOpen || exportOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      showContextMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return;
+    }
     if (activeEmbed && event.key === "Escape") { event.preventDefault(); closeActiveEmbed(); return; }
     if (followedId && event.key === "Escape") {
       event.preventDefault();
@@ -2834,7 +2891,7 @@
       <button onclick={() => actions.execute(appState.viewModeEnabled ? "viewMode" : "zenMode")}>{appState.viewModeEnabled ? "Выйти из просмотра" : "Выйти из Zen"}</button>
       <button onclick={() => actions.execute("zoomOut")}>−</button>
       <button onclick={() => actions.execute("zoomIn")}>+</button>
-      <button onclick={() => actions.execute("zoomToFit")}>{t("buttons.zoomToFit")}</button>
+      <button onclick={() => actions.execute("zoomToFit")}>{t("helpDialog.zoomToFit")}</button>
     {:else}
     {#each [
       ["selection", t("toolBar.selection")],
@@ -2884,9 +2941,9 @@
     {#if selectedIds.length || editingGroupId}
       <button aria-expanded={selectionPanelOpen} aria-controls="native-selection-actions" onclick={() => selectionPanelOpen = !selectionPanelOpen}>{t("headings.selectedShapeActions")} ({selectedIds.length})</button>
     {/if}
-    <button onclick={() => actions.execute("zoomOut")} aria-label="−">−</button>
+    <button onclick={() => actions.execute("zoomOut")} aria-label={t("buttons.zoomOut")}>−</button>
     <button onclick={() => actions.execute("resetZoom")} title={t("buttons.resetZoom")}>{Math.round(zoom * 100)}%</button>
-    <button onclick={() => actions.execute("zoomIn")} aria-label="+">+</button>
+    <button onclick={() => actions.execute("zoomIn")} aria-label={t("buttons.zoomIn")}>+</button>
     {/if}
     </div>
     {#if !appState.viewModeEnabled && !appState.zenModeEnabled}
@@ -2919,7 +2976,7 @@
         title="Явно восстановить недостающие обратные ссылки импортированных стрелок через оригинальное ядро; действие можно отменить"
       >Исправить связи ({recoverableLinks})</button>
     {/if}
-    <button onclick={() => fitView("all")} title="Shift+1">{t("buttons.zoomToFit")}</button>
+    <button onclick={() => fitView("all")} title="Shift+1">{t("helpDialog.zoomToFit")}</button>
     </div>
     {#if selectedIds.length || editingGroupId}
     <div id="native-selection-actions" class="native-action-strip native-selection-actions" hidden={!selectionPanelOpen} role="group" aria-label={t("headings.selectedShapeActions")}>
@@ -3295,7 +3352,7 @@
        !!nativeComplexElbowEndpoints(scene, element.id)))}
       <span class="zoom">Угловая стрелка: перетащите конец на фигуру для orbit-привязки</span>
     {/if}
-    <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Shift+2">{t("buttons.zoomToFitSelection")}</button>
+    <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Shift+2">{t("helpDialog.zoomToSelection")}</button>
     <button disabled={!selectedIds.length} onclick={() => actions.execute("deleteSelectedElements")}>{t("labels.delete")}</button>
     </div>
     {/if}
@@ -3429,6 +3486,7 @@
     onpointercancel={pointerCancel}
     onlostpointercapture={(event) => { if (gesture?.pointerId === event.pointerId) pointerCancel(event); }}
     ondblclick={doubleClick}
+    oncontextmenu={canvasContextMenu}
     onkeydown={handleKeys}
     oncopy={(event) => actions.execute("copy", event)}
     oncut={(event) => actions.execute("cut", event)}
@@ -3473,6 +3531,9 @@
       ></textarea>
     {/if}
   </div>
+  {#if contextMenu}
+    <NativeContextMenu commands={contextMenu.commands} x={contextMenu.x} y={contextMenu.y} onRun={runContextCommand} onClose={() => closeContextMenu()} />
+  {/if}
   {#if embedDraft}
     <EmbedLinkDialog initial={embedDraft.draft.link ?? ""} onSave={saveEmbedLink} onCancel={() => { embedDraft = null; setTool("selection"); }} />
   {/if}
@@ -3483,13 +3544,13 @@
   .native-embed iframe { display: block; width: 100%; height: 100%; border: 0; }
   .embed-close { position: absolute; right: 0; top: -34px; min-width: 32px; min-height: 32px; border: 1px solid #9995; border-radius: 6px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); cursor: pointer; }
   .native-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 85%; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #000a; color: white; font-size: 12px; text-align: center; }
-  .native-stats { position: absolute; right: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
+  .native-stats { position: absolute; right: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
   .native-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 13px; }
   .native-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
   .stats-fields { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid #9995; }
   .native-stats { max-height: 65%; overflow: auto; }
 
-  .native-search { position: absolute; z-index: 20; right: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
+  .native-search { position: absolute; z-index: 20; right: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
   .native-search input { font: inherit; padding: 8px; min-width: 0; }
   .search-nav { display: flex; align-items: center; gap: 6px; }
   .search-nav span { flex: 1; }
@@ -3516,13 +3577,13 @@
   }
   .native-toolbar {
     z-index: 1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
-    padding: 8px 12px; border-bottom: 1px solid #dedee4; background: #fff;
+    padding: 8px 12px; border-bottom: 1px solid var(--native-border, #dedee4); background: var(--native-surface, white); color: var(--native-text, #20232b);
   }
   .native-toolbar button {
-    padding: 5px 9px; border: 1px solid #dadae2; background: white;
+    padding: 5px 9px; border: 1px solid var(--native-border, #dadae2); background: var(--native-surface, white); color: inherit;
     border-radius: 7px; font-size: 12px; cursor: pointer;
   }
-  .native-toolbar button.active { background: #e8e7fa; border-color: #7771d0; }
+  .native-toolbar button.active, .native-toolbar button[aria-pressed="true"] { background: var(--native-selected, #e8e7fa); border-color: #7771d0; }
   .native-toolbar button:disabled { opacity: 0.45; cursor: default; }
   .native-layout-controls {
     display: flex; gap: 4px; align-items: center;
