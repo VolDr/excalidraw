@@ -21,6 +21,7 @@ export const elementsInNativeLasso = (
   path: readonly Point[],
   mode: NativeLassoMode = "contain",
   zoom = 1,
+  resolveSelection?: (id: string) => readonly string[],
 ): string[] => {
   if (
     path.length < 3 || path.length > 4096 ||
@@ -35,7 +36,7 @@ export const elementsInNativeLasso = (
   const candidates = scene.elements.filter((el) =>
     !el.isDeleted && !el.locked &&
     !(el.type === "text" && el.containerId !== null) &&
-    selectionUnit(scene, el.id).length > 0
+    (resolveSelection || selectionUnit(scene, el.id).length > 0)
   );
   if (!candidates.length) return [];
 
@@ -57,7 +58,7 @@ export const elementsInNativeLasso = (
     });
     const selected = new Set<string>();
     for (const id of selectedElementIds) {
-      for (const rootId of selectionUnit(scene, id)) {
+      for (const rootId of resolveSelection?.(id) ?? selectionUnit(scene, id)) {
         selected.add(rootId);
       }
     }
@@ -66,6 +67,9 @@ export const elementsInNativeLasso = (
       .map((el) => el.id);
     // Partial, locked, imported or incorrectly linked group members are
     // never surfaced as a native draggable selection.
+    // The production host uses the original core selection. Selection is not
+    // mutation authorization: the shared document guards still check edits.
+    if (resolveSelection) return ordered;
     const safe = editableSelection(scene, ordered);
     return safe.length === ordered.length ? safe : [];
   } catch {
