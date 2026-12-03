@@ -2321,9 +2321,10 @@
       if (el && canEditLinearInDocument(scene, el)) {
         const index = pickLinearPoint(el, start, 9 / zoom, scene);
         if (index !== null && !event.altKey) {
-          if (!canEditCoreLinearIndices(el, [index])) { event.preventDefault(); return; }
+          const endpoint = el.type === "arrow" && (index === 0 || index === el.points.length - 1);
+          if (!canEditCoreLinearIndices(el, [index]) && (!endpoint || event.shiftKey)) { event.preventDefault(); return; }
           const indices = (lineEditor.selectedPointsIndices ?? []).filter(i => canEditCoreLinearIndices(el, [i]));
-          const next = event.shiftKey
+          const next = endpoint && !event.shiftKey ? [index] : event.shiftKey
             ? (indices.includes(index) ? indices.filter(i => i !== index) : [...indices, index].sort((a,b) => a-b))
             : indices.includes(index) ? [...indices] : [index];
           coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: next.length ? next : null } });
@@ -2727,7 +2728,7 @@
             !g.pointIndices && g.pointIndex === element.points.length - 1 ? "end" : null)
           : null;
         const next = g.pointIndices
-          ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, g.pointIndex!, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event), editorSession)
+          ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, g.pointIndex!, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event), editorSession, { enabled: bindingEnabled(event), altKey: event.altKey })
           : ordinaryEnd
           ? reconnectNativeEndpoint(g.original, g.id, ordinaryEnd, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
