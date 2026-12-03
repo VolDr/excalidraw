@@ -1,5 +1,5 @@
 import { getCommonBounds } from "@excalidraw/element";
-import { zoomToFitBounds } from "@excalidraw/excalidraw";
+import { zoomToFitBounds } from "@excalidraw/excalidraw/headless";
 
 import type { AppState } from "@excalidraw/excalidraw/types";
 
