@@ -1,5 +1,5 @@
 import { DEFAULT_GRID_SIZE, KEYS, arrayToMap } from "@excalidraw/common";
-import { CaptureUpdateAction, getNonDeletedElements, LinearElementEditor, getSelectedElements, syncMovedIndices, duplicateElements } from "@excalidraw/element";
+import { CaptureUpdateAction, getNonDeletedElements, LinearElementEditor, handleBindTextResize, getSelectedElements, syncMovedIndices, duplicateElements } from "@excalidraw/element";
 import { getSelectionStateForElements } from "../components/App.selection";
 import type { Action } from "./types";
 import type { SceneActionHost } from "./sceneActionHost";
@@ -21,6 +21,8 @@ export const actionDuplicateSelectionCore = {
           appState,
           app.scene,
         );
+        const line = app.scene.getNonDeletedElement(appState.selectedLinearElement.elementId);
+        if (line?.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(line, app.scene, false);
 
         return {
           elements,
