@@ -12,7 +12,7 @@
   import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -1594,7 +1594,7 @@
       if (!element || !ids.includes(element.id) || !canEditLinearInDocument(next, element)) {
         coreController.setAppState({ selectedLinearElement: null });
       } else {
-        const points = (linear.selectedPointsIndices ?? []).filter(i => canEditCoreLinearIndices(element, [i]));
+        const points = (linear.selectedPointsIndices ?? []).filter(i => canDragCoreLinearIndices(element, [i]));
         coreController.setAppState({ selectedLinearElement: { ...linear, selectedPointsIndices: points.length ? points : null } });
       }
     }
@@ -2273,10 +2273,8 @@
       if (el && canEditLinearInDocument(scene, el)) {
         const index = pickLinearPoint(el, start, 9 / zoom, scene);
         if (index !== null && !event.altKey) {
-          const endpoint = el.type === "arrow" && (index === 0 || index === el.points.length - 1);
-          if (!canEditCoreLinearIndices(el, [index]) && (!endpoint || event.shiftKey)) { event.preventDefault(); return; }
-          const indices = (lineEditor.selectedPointsIndices ?? []).filter(i => canEditCoreLinearIndices(el, [i]));
-          const next = endpoint && !event.shiftKey ? [index] : event.shiftKey
+          const indices = (lineEditor.selectedPointsIndices ?? []).filter(i => canDragCoreLinearIndices(el, [i]));
+          const next = event.shiftKey
             ? (indices.includes(index) ? indices.filter(i => i !== index) : [...indices, index].sort((a,b) => a-b))
             : indices.includes(index) ? [...indices] : [index];
           coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: next.length ? next : null } });
@@ -2681,7 +2679,7 @@
       const map = g.recognitionMap ??= new Map(g.original.elements.filter(isNonDeletedElement).map(el => [el.id, el])) as ElementsMap;
       const bounds: [number, number, number, number] = [Math.min(g.start.x, point.x), Math.min(g.start.y, point.y), Math.max(g.start.x, point.x), Math.max(g.start.y, point.y)];
       const points = (drag ? LinearElementEditor.getPointsInSelection(element, map, bounds, prior.selectedPointsIndices, event.shiftKey)
-        : event.shiftKey ? prior.selectedPointsIndices ?? [] : []).filter(i => canEditCoreLinearIndices(element, [i]));
+        : event.shiftKey ? prior.selectedPointsIndices ?? [] : []).filter(i => canDragCoreLinearIndices(element, [i]));
       const current = coreController.getAppState().selectedLinearElement;
       if (current?.elementId === element.id) coreController.setAppState({ selectedLinearElement: { ...current, selectedPointsIndices: points.length ? points : null } });
     } else if (g.action === "select") {
@@ -3003,7 +3001,7 @@
       const element = durableScene.elements.find(el => el.id === editor.elementId);
       if (element && canEditLinearInDocument(durableScene, element)) {
         event.preventDefault();
-        coreController.setAppState({ selectedLinearElement: { ...editor, selectedPointsIndices: element.points.map((_, i) => i).filter(i => canEditCoreLinearIndices(element, [i])) } });
+        coreController.setAppState({ selectedLinearElement: { ...editor, selectedPointsIndices: element.points.map((_, i) => i).filter(i => canDragCoreLinearIndices(element, [i])) } });
       }
       return;
     }
