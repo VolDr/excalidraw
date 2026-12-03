@@ -402,7 +402,7 @@
 
 </script>
 
-<div class="app-shell">
+<div class="app-shell" data-native-theme={theme}>
   <header class="toolbar">
     <div class="identity">
       <strong>Excalidraw <span class="subtitle">/ Svelte 5</span></strong>
@@ -528,10 +528,10 @@
 </div>
 
 <style>
-  .share-panel { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid #dadae2; }
+  .share-panel { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--native-border); background:var(--native-surface); max-height:36dvh; overflow:auto; flex:0 0 auto; }
   .share-panel p { margin:0; flex-basis:100%; font-size:13px; }
   .share-panel label { display:flex; gap:6px; align-items:center; font-size:12px; }
   .share-panel input { min-width:160px; max-width:100%; padding:5px 7px; }
-  .share-panel button { border:1px solid #dadae2; background:white; border-radius:6px; padding:6px 9px; cursor:pointer; }
+  .share-panel button { border:1px solid var(--native-border); background:var(--native-surface); color:inherit; border-radius:6px; padding:6px 9px; cursor:pointer; }
   .share-panel button:disabled { opacity:.5; cursor:default; }
 </style>
