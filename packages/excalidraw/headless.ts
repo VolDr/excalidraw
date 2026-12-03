@@ -89,3 +89,6 @@ export { actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeE
 
 export { actionToggleLinearEditorCore } from "./actions/linearEditorActionCore";
 export { actionFinalizeCore, finalizePathGeometry } from "./actions/finalizeActionCore";
+
+export { getNumericStatsFields, applyNumericStats } from "./components/Stats/statsCore";
+export type { NumericStatsField, NumericStatsProperty } from "./components/Stats/statsCore";
