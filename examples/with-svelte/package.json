@@ -16,6 +16,7 @@
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "svelte": "^5.0.0",
+    "idb-keyval": "6.0.3",
     "@excalidraw/element": "0.18.0",
     "roughjs": "4.6.4",
     "@excalidraw/math": "0.18.0",
