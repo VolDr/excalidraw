@@ -66,7 +66,7 @@ type Options = {
   link: RoomLinkData;
   creating: boolean;
   getScene: () => SceneFile;
-  onScene: (scene: SceneFile, resetHistory: boolean) => void;
+  onScene: (scene: SceneFile, cancelPreview: boolean) => void;
   onState: (state: RoomState) => void;
   onError: (message: string) => void;
   onCursors: (cursors: RoomCursor[]) => void;
@@ -215,8 +215,8 @@ export class NativeRoom {
     const local = structuredClone(scene.elements) as OrderedExcalidrawElement[];
     const elements = reconcileCollaborationScene(local, structuredClone(remote), this.appState());
     if (JSON.stringify(elements) !== JSON.stringify(scene.elements)) {
-      // Snapshot history cannot be rebased over peer edits yet. Reset it on
-      // incoming changes rather than accidentally undoing someone else's work.
+      // Cancel stale pointer previews, but keep the original History stack.
+      // The host updates the Store baseline with the reconciled document.
       this.options.onScene({ ...scene, elements }, true);
     }
     const current = this.options.getScene();
