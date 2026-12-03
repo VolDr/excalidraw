@@ -96,3 +96,5 @@ export type { NumericStatsField, NumericStatsProperty } from "./components/Stats
 export { TOOL_CONFIG, findToolByKey } from "./components/toolShortcuts";
 
 export { getShortcutKey } from "./shortcut";
+
+export { fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor } from "./components/bucketFillCore";
