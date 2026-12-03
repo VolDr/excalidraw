@@ -429,6 +429,7 @@
   let projectNameDraft = $state("");
   let exportNameInput: HTMLInputElement;
   function openExport() {
+    if (multiDraft || gesture || textEditor) return;
     exportSelection = selectedIds.length > 0;
     projectNameDraft = appState.name ?? "";
     exportError = "";
@@ -992,7 +993,7 @@
 
   function copySelected(event: ClipboardEvent) {
     if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
-    if (gesture || textEditor || !event.clipboardData) {
+    if (gesture || multiDraft || textEditor || !event.clipboardData) {
       return;
     }
     const payload = copyNativeSelection(scene, selectedIds, editorSession);
@@ -1007,7 +1008,7 @@
 
   function cutSelected(event: ClipboardEvent) {
     if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
-    if (appState.viewModeEnabled || gesture || textEditor || !event.clipboardData) {
+    if (appState.viewModeEnabled || gesture || multiDraft || textEditor || !event.clipboardData) {
       return;
     }
     const result = cutNativeSelection(scene, selectedIds, editorSession);
@@ -1024,7 +1025,7 @@
 
   function pasteSelected(event: ClipboardEvent) {
     if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
-    if (appState.viewModeEnabled || gesture || textEditor || !event.clipboardData) {
+    if (appState.viewModeEnabled || gesture || multiDraft || textEditor || !event.clipboardData) {
       return;
     }
     const files = Array.from(event.clipboardData.files);
@@ -1309,7 +1310,7 @@
   }
 
   function undo() {
-    if (gesture || textEditor) return;
+    if (gesture || multiDraft || textEditor) return;
     actions.resetWrap();
     if (editorSession.canUndo) {
       const previous = preserveGridPreferences(editorSession.undo(scene));
@@ -1322,7 +1323,7 @@
   }
 
   function redo() {
-    if (gesture || textEditor) return;
+    if (gesture || multiDraft || textEditor) return;
     actions.resetWrap();
     if (editorSession.canRedo) {
       const next = preserveGridPreferences(editorSession.redo(scene));
