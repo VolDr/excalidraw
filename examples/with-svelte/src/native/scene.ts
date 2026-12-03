@@ -301,7 +301,7 @@ export function createFreeDraw(
     points: points.map((p) => pointFrom<LocalPoint>(p.x - x, p.y - y)),
     pressures: input?.simulatePressure ? [] : [...pressures],
     simulatePressure: input?.simulatePressure ?? false,
-    ...(input ? { strokeOptions: { streamline: input.pointerType === "mouse" ? DEFAULT_STROKE_STREAMLINE : DEFAULT_STROKE_STREAMLINE_PRECISE } } : {}),
+    ...(input ? { strokeOptions: { variability: "variable" as const, streamline: input.pointerType === "mouse" ? DEFAULT_STROKE_STREAMLINE : DEFAULT_STROKE_STREAMLINE_PRECISE } } : {}),
   });
 }
 
