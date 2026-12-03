@@ -52,9 +52,14 @@ See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed 
   Save As use the original filesystem wrapper and original image re-save path.
   Active handles are not persisted; private workspace handles are not reused
   for room exports. Fallback and production entry point are preserved.
+- Native selection links use the original element/group link generator and
+  parser, and shared viewport fitting. Local navigation resolves only the
+  current document URL; other documents remain external links. Missing targets
+  report the original localized error. Full link-picker and canvas link UI
+  parity still remain.
 - No tests, builds, typecheck or CI were manually run. The current branch is
   still a migration draft, not a feature-equivalent replacement. Original
-  editable stats, UI/dialog and localization parity, embeds/internal links,
+  editable stats, UI/dialog and localization parity, embeds and full canvas link UI,
   midpoint snapping, collaborative wrap, complex linked operations, runtime
   React dependency elimination, performance and acceptance remain open.
 
