@@ -118,7 +118,7 @@
 
   function saveFile() {
     downloadBlob(
-      new Blob([serializeScene(scene)], {
+      new Blob([serializeScene(committedScene)], {
         type: "application/vnd.excalidraw+json",
       }),
       "drawing.excalidraw",
@@ -139,13 +139,13 @@
     status = "";
     try {
       const { exportScene } = await import("@excalidraw/excalidraw/headless");
-      const bg = typeof scene.appState.viewBackgroundColor === "string"
-        ? scene.appState.viewBackgroundColor
+      const bg = typeof committedScene.appState.viewBackgroundColor === "string"
+        ? committedScene.appState.viewBackgroundColor
         : "#ffffff";
       const data: ExportSceneData = {
-        elements: scene.elements.filter(isNonDeletedElement),
+        elements: committedScene.elements.filter(isNonDeletedElement),
         appState: { viewBackgroundColor: bg } as ExportSceneData["appState"],
-        files: scene.files as unknown as BinaryFiles,
+        files: committedScene.files as unknown as BinaryFiles,
       };
       if (format === "png") {
         const blob = await exportScene({
