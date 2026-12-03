@@ -12,7 +12,7 @@
   import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -1215,7 +1215,7 @@
       // and other editor-only preferences never create a scene history step.
       if (next !== previous) {
         if (result.captureUpdate === CaptureUpdateAction.IMMEDIATELY) {
-          commit(previous, next);
+          commit(previous, next, { before, after: { ...before, ...patch } });
         } else {
           editorSession.replaceDocument(next);
           onChange(next);
@@ -1254,11 +1254,11 @@
     onError: (message) => { actionError = message; },
   });
 
-  function commit(previous: SceneFile, next: SceneFile) {
+  function commit(previous: SceneFile, next: SceneFile, transition?: CoreHistoryStateTransition) {
     if (previous === next) {
       return;
     }
-    const committed = editorSession.commit(previous, next);
+    const committed = editorSession.commit(previous, next, transition);
     onChange(committed);
     onCommit?.(committed);
     refreshHistory();
@@ -1576,32 +1576,37 @@
     return next;
   }
 
-  function undo() {
-    if (gesture || multiDraft || textEditor) return;
+  function applyHistory(direction: "undo" | "redo") {
+    if (gesture || multiDraft || textEditor || statsDrag || embedDraft || linkPicker) return;
+    if (direction === "undo" ? !editorSession.canUndo : !editorSession.canRedo) return;
     actions.resetWrap();
-    if (editorSession.canUndo) {
-      const previous = preserveGridPreferences(editorSession.undo(scene));
-      coreController.setAppState({ lockedMultiSelections: lockedGroups(previous) });
-      onChange(previous);
-      onCommit?.(previous);
-      refreshHistory();
-      setSelectedIds([]);
+    closeLinkEditor();
+    finishCropMode();
+    activeEmbed = null;
+    const next = preserveGridPreferences(editorSession[direction](durableScene));
+    const state = coreController.getAppState();
+    const ids = Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id] &&
+      next.elements.some(el => el.id === id && !el.isDeleted && !el.locked && !isBoundToContainer(el)));
+    coreController.setSelection(ids, state.editingGroupId);
+    const linear = state.selectedLinearElement;
+    if (linear) {
+      const element = next.elements.find(el => el.id === linear.elementId);
+      if (!element || !ids.includes(element.id) || !canEditLinearInDocument(next, element)) {
+        coreController.setAppState({ selectedLinearElement: null });
+      } else {
+        const points = (linear.selectedPointsIndices ?? []).filter(i => canEditCoreLinearIndices(element, [i]));
+        coreController.setAppState({ selectedLinearElement: { ...linear, selectedPointsIndices: points.length ? points : null } });
+      }
     }
+    coreController.setAppState({ lockedMultiSelections: lockedGroups(next) });
+    editorSession.replaceDocument(next);
+    onChange(next);
+    onCommit?.(next);
+    refreshHistory();
   }
 
-  function redo() {
-    if (gesture || multiDraft || textEditor) return;
-    actions.resetWrap();
-    if (editorSession.canRedo) {
-      const next = preserveGridPreferences(editorSession.redo(scene));
-      coreController.setAppState({ lockedMultiSelections: lockedGroups(next) });
-      onChange(next);
-      onCommit?.(next);
-      refreshHistory();
-      setSelectedIds([]);
-    }
-  }
-
+  function undo() { applyHistory("undo"); }
+  function redo() { applyHistory("redo"); }
 
   async function beginText(
     at: Point,
@@ -2800,7 +2805,9 @@
             g.original, g.latest, g.ids, getPoint(event),
           )
         : g.latest;
-      const committed = editorSession.commit(g.original, next);
+      const after = coreController.getAppState();
+      const before = { ...after, selectedElementIds: Object.fromEntries(g.initialSelection.map(id => [id, true] as const)), selectedLinearElement: g.priorLinearSelection ?? after.selectedLinearElement };
+      const committed = editorSession.commit(g.original, next, { before, after });
       if (committed !== g.latest) onChange(committed);
       if (committed !== g.original) onCommit?.(committed);
       refreshHistory();
