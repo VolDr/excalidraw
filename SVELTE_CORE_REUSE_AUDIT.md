@@ -1,6 +1,34 @@
 # Svelte migration: Excalidraw core reuse audit
 
-## Selected-vertex, click-path, room presence and file continuation (implementation only)
+## Continuation from d42f578 (implementation only)
+
+- Native registry includes 78 shared synchronous action definitions and 14
+  host/history adapters. The original midpoint snapping action now controls
+  supported straight-arrow and elbow endpoint binding, using the original
+  midpoint candidate and binding solver at current zoom. Grid/angle-lock
+  modifiers suppress midpoint snapping. Fixed empty-target elbow movement.
+- Original numeric statistics handlers for single elements, multiple
+  selections, groups, text and crop are shared between the React panels and
+  the native host. Native typed edits expose X/Y, width/height, rotation,
+  font size and grid step. Edits use the isolated DocumentActionTransaction
+  and one durable history commit; stale inputs are rejected after document
+  or selection changes. Grid step remains a local editor preference.
+  Mixed values and unsupported/locked targets are handled conservatively.
+  Drag-to-adjust statistics inputs and exact original panel styling remain.
+- Reversible wrapping is available in collaborative rooms for the previously
+  supported native selection scope. Container tombstones are authorized by
+  version and nonce; peer updates retain the restoration cache only when
+  its freed text and affected arrows still match the recorded revisions.
+  A relevant or ambiguous change discards the cache rather than restoring
+  stale relationships. This is not a new collaboration protocol.
+- Room commit ordering now uses original immutable fractional-index repair,
+  preserving untouched element identities instead of cloning every element.
+- No tests, builds, typecheck or CI were manually run. Full original
+  gesture/graph coverage, multi-point arrow binding, embeds, original
+  menu/dialog/mobile/accessibility/localization parity, React-free runtime,
+  history consolidation, measured performance and acceptance remain open.
+
+## Selected-vertex, click-path, room presence and file continuation (historical implementation status)
 
 - Native registry retains 77 shared synchronous action definitions and now
   registers 14 host/history adapters, including distinct Save and Save As
