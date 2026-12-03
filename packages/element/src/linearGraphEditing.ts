@@ -2,10 +2,11 @@ import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { LinearElementEditor } from "./linearElementEditor";
 import { isBindableElement, isLinearElement, isElbowArrow } from "./typeChecks";
 import { handleBindTextResize } from "./textElement";
-import { bindOrUnbindBindingElement } from "./binding";
+import { bindOrUnbindBindingElement, unbindBindingElement, bindBindingElement, getHoveredElementForBinding } from "./binding";
+import { validateElbowPoints } from "./elbowArrow";
 import type { AppState, NullableGridSize } from "../../excalidraw/types";
 import type { Scene } from "./Scene";
-import type { ExcalidrawElement, ExcalidrawLinearElement } from "./types";
+import type { ExcalidrawElement, ExcalidrawLinearElement, ExcalidrawElbowArrowElement, NonDeleted } from "./types";
 
 /** Ordinary line/arrow topology is independent of group/frame membership.
  * Only well-formed reciprocal relationships are eligible. Elbows use their
@@ -23,6 +24,10 @@ export function canEditCoreLinearGraph<T extends ExcalidrawElement>(
     const first = element.points[0], last = element.points.at(-1)!;
     if (element.points.length < 4 || first[0] !== last[0] || first[1] !== last[1]) return false;
   }
+  return hasReciprocalLinearGraph(elements, element);
+}
+
+function hasReciprocalLinearGraph(elements: readonly ExcalidrawElement[], element: ExcalidrawLinearElement): boolean {
   const live = elements.filter(el => !el.isDeleted);
   const byId = new Map(live.map(el => [el.id, el]));
   if (byId.size !== live.length) return false;
@@ -52,6 +57,25 @@ export function canEditCoreLinearGraph<T extends ExcalidrawElement>(
     el.boundElements?.some(ref => ref.id === element.id && (ref.type !== "arrow" || !targets.has(el.id))));
 }
 
+/** Orthogonal routes use the original router, not ordinary vertex geometry.
+ * Group/frame membership is not itself a reason to reject an elbow. */
+export function canEditCoreElbowGraph<T extends ExcalidrawElement>(
+  elements: readonly ExcalidrawElement[], element: T,
+): element is T & ExcalidrawElbowArrowElement {
+  if (!isElbowArrow(element) || element.isDeleted || element.locked || element.angle !== 0 ||
+      element.points.length < 2 || element.points.length > 128 ||
+      ![element.x, element.y, element.width, element.height].every(Number.isFinite) ||
+      element.width < 0 || element.height < 0 ||
+      !element.points.every(p => p.length === 2 && p.every(Number.isFinite)) ||
+      !validateElbowPoints(element.points)) return false;
+  const fixed = element.fixedSegments ?? [];
+  if (!Array.isArray(fixed) || new Set(fixed.map(s => s.index)).size !== fixed.length ||
+      fixed.some(s => !Number.isInteger(s.index) || s.index <= 0 || s.index >= element.points.length ||
+        s.start.length !== 2 || s.end.length !== 2 || !s.start.every(Number.isFinite) || !s.end.every(Number.isFinite) ||
+        (s.start[0] !== s.end[0] && s.start[1] !== s.end[1]))) return false;
+  return hasReciprocalLinearGraph(elements, element);
+}
+
 export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indices: readonly number[]) {
   return indices.length > 0 && indices.every(i => Number.isInteger(i) && i >= 0 && i < element.points.length &&
     !(element.type === "arrow" && ((i === 0 && element.startBinding) ||
@@ -62,6 +86,8 @@ type Point = { x: number; y: number };
 export type CoreLinearEdit =
   | { kind: "move"; targets: ReadonlyMap<number, Point> }
   | { kind: "endpoint"; index: number; target: Point; pointer: Point; bindingEnabled: boolean; angleLocked: boolean; altKey: boolean; gridSize: NullableGridSize }
+  | { kind: "elbow-segment"; index: number; pointer: Point | null }
+  | { kind: "elbow-endpoint"; end: "start" | "end"; pointer: Point; bindingEnabled: boolean; midpoint: boolean }
   | { kind: "insert"; segment: number }
   | { kind: "remove"; index: number };
 
@@ -69,7 +95,11 @@ export type CoreLinearEdit =
  * Preserve every other world-space vertex and both existing binding records. */
 export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEdit, state: AppState): boolean {
   const element = scene.getNonDeletedElement(id);
-  if (!element || !canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element)) return false;
+  if (!element) return false;
+  if (edit.kind === "elbow-segment" || edit.kind === "elbow-endpoint") {
+    return canEditCoreElbowGraph(scene.getElementsIncludingDeleted(), element) && editCoreElbowGraph(scene, element, edit, state);
+  }
+  if (!canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element)) return false;
   const map = scene.getNonDeletedElementsMap();
   const before = LinearElementEditor.getPointsGlobalCoordinates(element, map);
   if (!before.every(p => p.every(Number.isFinite))) return false;
@@ -131,4 +161,56 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
   return JSON.stringify(element.startBinding) === start && JSON.stringify(element.endBinding) === end &&
     after.length === expected.length && after.every((p,i) => p.every(Number.isFinite) &&
       Math.hypot(p[0]-expected[i][0],p[1]-expected[i][1]) < 0.01);
+}
+
+
+/** Both fixed-segment changes and endpoint reconnection are one isolated
+ * original Scene transaction. No host-specific route construction. */
+function editCoreElbowGraph(
+  scene: Scene, arrow: NonDeleted<ExcalidrawElbowArrowElement>,
+  edit: Extract<CoreLinearEdit, { kind: "elbow-segment" | "elbow-endpoint" }>,
+  state: AppState,
+): boolean {
+  const start = JSON.stringify(arrow.startBinding);
+  const end = JSON.stringify(arrow.endBinding);
+  if (edit.kind === "elbow-segment") {
+    if (!Number.isInteger(edit.index) || edit.index <= 1 || edit.index >= arrow.points.length - 1) return false;
+    if (edit.pointer) {
+      if (![edit.pointer.x, edit.pointer.y].every(Number.isFinite)) return false;
+      const editor = new LinearElementEditor(arrow, scene.getNonDeletedElementsMap());
+      LinearElementEditor.moveFixedSegment(editor, edit.index, edit.pointer.x, edit.pointer.y, scene);
+    } else {
+      if (!arrow.fixedSegments?.some(s => s.index === edit.index)) return false;
+      LinearElementEditor.deleteFixedSegment(arrow, scene, edit.index);
+    }
+    if (JSON.stringify(arrow.startBinding) !== start || JSON.stringify(arrow.endBinding) !== end) return false;
+  } else {
+    if (![edit.pointer.x, edit.pointer.y].every(Number.isFinite)) return false;
+    const target = edit.bindingEnabled ? getHoveredElementForBinding(
+      pointFrom<GlobalPoint>(edit.pointer.x, edit.pointer.y), scene.getNonDeletedElements(),
+      scene.getNonDeletedElementsMap(), state.zoom,
+    ) : null;
+    // Do not mutate locked targets, or accidentally drop a protected old binding.
+    if (target?.locked) return false;
+    const previous = arrow[edit.end === "start" ? "startBinding" : "endBinding"];
+    if (previous && scene.getNonDeletedElement(previous.elementId)?.locked) return false;
+    const otherField = edit.end === "start" ? "endBinding" : "startBinding";
+    const opposite = JSON.stringify(arrow[otherField]);
+    // The original elbow solver does not support a route with both ends
+    // fixed to the same target in every fixed-segment configuration.
+    if (target && target.id === arrow[otherField]?.elementId) return false;
+    if (previous) unbindBindingElement(arrow, edit.end, scene);
+    const index = edit.end === "start" ? 0 : arrow.points.length - 1;
+    const point = LinearElementEditor.createPointAt(
+      arrow, scene.getNonDeletedElementsMap(), edit.pointer.x, edit.pointer.y, null,
+    );
+    LinearElementEditor.movePoints(arrow, scene, new Map([[index, { point }]]),
+      undefined, { isBindingEnabled: false });
+    if (target) bindBindingElement(arrow, target, "orbit", edit.end, scene, state.zoom, undefined, true, edit.midpoint);
+    scene.mutateElement(arrow, { points: [...arrow.points] }, { informMutation: true, isDragging: false, isBindingEnabled: false });
+    if (JSON.stringify(arrow[otherField]) !== opposite ||
+        arrow[edit.end === "start" ? "startBinding" : "endBinding"]?.elementId !== target?.id) return false;
+  }
+  if (arrow.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(arrow, scene, false);
+  return canEditCoreElbowGraph(scene.getElementsIncludingDeleted(), arrow);
 }
