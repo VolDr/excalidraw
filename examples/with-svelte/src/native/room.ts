@@ -88,6 +88,9 @@ export class NativeRoom {
   private sentVersions = new Map<string, number>();
   private cursorAt = 0;
   private dirty = false;
+  private changeRevision = 0;
+  private publishQueued = false;
+  private publishTimer: ReturnType<typeof setTimeout> | null = null;
   private fileManager: FileManager;
 
   constructor(private readonly options: Options) {
@@ -166,14 +169,20 @@ export class NativeRoom {
         }
       }).catch(() => undefined);
     });
+    socket.on("connect", () => {
+      if (!this.stopped && !this.active) this.options.onState("connecting");
+    });
     socket.on("disconnect", () => {
       this.active = false;
+      this.cursors.clear();
+      this.options.onCursors([]);
       this.options.onState("disconnected");
     });
     socket.on("connect_error", () => this.options.onState("disconnected"));
     socket.connect();
     this.timer = setInterval(() => {
-      if (this.active) void this.enqueue(() => this.publish(true)).catch(() => undefined);
+      if (this.active) this.requestPublish(true);
+      else if (socket.connected) void this.enqueue(() => this.initialize()).catch(() => undefined);
     }, 20000);
   }
 
@@ -187,9 +196,12 @@ export class NativeRoom {
     this.initializationTimer = null;
     // Never use the private workspace for a joined room. The host provides
     // either a clean new room or an empty scene before opening the socket.
-    const loaded = await loadFromFirebase(this.roomId, this.roomKey, this.socket);
-    if (this.stopped || !this.socket?.connected) return;
+    const socket = this.socket;
+    const connectionId = socket.id;
+    const loaded = await loadFromFirebase(this.roomId, this.roomKey, socket);
+    if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
     if (loaded) await this.merge(loaded as readonly RemoteExcalidrawElement[]);
+    if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
     this.active = true;
     const initialCreate = this.options.creating && !this.initialized;
     this.initialized = true;
@@ -232,9 +244,10 @@ export class NativeRoom {
     const elements = getSyncableElements(this.options.getScene().elements as OrderedExcalidrawElement[])
       .filter((element) => all || element.version > (this.sentVersions.get(element.id) ?? -1));
     if (!all && !elements.length) return;
+    const connectionId = socket.id;
     const data = { type, payload: { elements } } as SocketUpdateData;
     const { encryptedBuffer, iv } = await encodeCollaborationMessage(data, this.roomKey);
-    if (!this.stopped && this.socket === socket && socket.connected) {
+    if (!this.stopped && this.socket === socket && socket.connected && socket.id === connectionId) {
       socket.emit(WS_EVENTS.SERVER, this.roomId, encryptedBuffer, iv);
       for (const element of elements) this.sentVersions.set(element.id, element.version);
     }
@@ -242,15 +255,44 @@ export class NativeRoom {
 
   changed() {
     this.dirty = true;
-    if (this.active) void this.enqueue(() => this.publish(false)).catch(() => undefined);
+    this.changeRevision++;
+    this.requestPublish(false);
+  }
+
+  /** Coalesce rapid local commits and keep at most one scheduled publish. */
+  private requestPublish(all: boolean) {
+    if (this.stopped || !this.active || this.publishQueued) return;
+    if (this.publishTimer !== null) {
+      if (!all) return;
+      clearTimeout(this.publishTimer);
+      this.publishTimer = null;
+    }
+    const schedule = () => {
+      this.publishTimer = null;
+      if (this.stopped || !this.active || this.publishQueued) return;
+      this.publishQueued = true;
+      const revision = this.changeRevision;
+      void this.enqueue(() => this.publish(all)).then(() => {
+        this.publishQueued = false;
+        if (this.dirty && this.changeRevision !== revision) this.requestPublish(false);
+      }, () => {
+        // Retry on the periodic full sync, rather than a tight error loop.
+        this.publishQueued = false;
+      });
+    };
+    if (all) schedule();
+    else this.publishTimer = setTimeout(schedule, 150);
   }
 
   private async publish(all: boolean) {
     if (this.stopped || !this.active || !this.socket?.connected) return;
+    const revision = this.changeRevision;
+    const socket = this.socket;
+    const connectionId = socket.id;
     const scene = this.options.getScene();
     const activeElements = scene.elements.filter((element) => !element.isDeleted);
     const result = await this.fileManager.saveFiles({ elements: activeElements, files: scene.files as BinaryFiles });
-    if (this.stopped) return;
+    if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
     if (result.erroredFiles.size) throw new Error("Не удалось сохранить изображения комнаты.");
     const latest = this.options.getScene();
     const elements = latest.elements.map((element) => this.fileManager.shouldUpdateImageElementStatus(element)
@@ -260,11 +302,12 @@ export class NativeRoom {
     }
     const snapshot = this.options.getScene();
     await this.broadcast(all);
+    if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
     const persisted = await saveToFirebase(this, getSyncableElements(snapshot.elements as OrderedExcalidrawElement[]), this.appState());
-    if (this.stopped) return;
-    const unchanged = this.options.getScene() === snapshot;
+    if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
+    const unchanged = this.options.getScene() === snapshot && this.changeRevision === revision;
     if (persisted) await this.merge(persisted);
-    if (unchanged) this.dirty = false;
+    if (unchanged && this.changeRevision === revision) this.dirty = false;
   }
 
   cursor(pointer: RoomCursor["pointer"], button: RoomCursor["button"], selectedElementIds: RoomCursor["selectedElementIds"]) {
@@ -272,18 +315,21 @@ export class NativeRoom {
     const now = performance.now();
     if (!this.active || !socket?.connected || !socket.id || now - this.cursorAt < 33) return;
     this.cursorAt = now;
+    const connectionId = socket.id;
     const data = {
       type: WS_SUBTYPES.MOUSE_LOCATION,
       payload: { socketId: socket.id, pointer, button, selectedElementIds, username: this.options.username },
     } as SocketUpdateData;
     void encodeCollaborationMessage(data, this.roomKey).then(({ encryptedBuffer, iv }) => {
-      if (!this.stopped && this.socket === socket && socket.connected) {
+      if (!this.stopped && this.socket === socket && socket.connected && socket.id === connectionId) {
         socket.volatile.emit(WS_EVENTS.SERVER_VOLATILE, this.roomId, encryptedBuffer, iv);
       }
     }).catch(() => undefined);
   }
 
   async flush() {
+    if (this.publishTimer !== null) clearTimeout(this.publishTimer);
+    this.publishTimer = null;
     await this.enqueue(() => this.publish(true));
     if (this.dirty) throw new Error("Изменения комнаты ещё не сохранены. Сохраните файл или восстановите соединение.");
   }
@@ -292,6 +338,8 @@ export class NativeRoom {
     this.stopped = true;
     this.active = false;
     if (this.timer) clearInterval(this.timer);
+    if (this.publishTimer !== null) clearTimeout(this.publishTimer);
+    this.publishTimer = null;
     if (this.initializationTimer) clearTimeout(this.initializationTimer);
     this.socket?.removeAllListeners();
     this.socket?.disconnect();
