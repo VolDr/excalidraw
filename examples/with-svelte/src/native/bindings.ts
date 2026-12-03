@@ -19,6 +19,7 @@ import { nativeLabelBox, nativeReciprocalCaption } from "./boundText";
 import {
   bindNewNativeArrowWithCore,
   canEditNativeElbowArrow,
+  canEditNativeLinearPoints,
   nativeElementsMap,
   reconnectNativeOrbitElbowWithCore,
   reconnectNativeArrowWithCore,
@@ -828,6 +829,14 @@ export function nativeLinkedEndpoints(
  * An endpoint dropped on a safe shape gains its reciprocal binding; dropping
  * it in empty space detaches the old shape. Existing opposite binding remains.
  */
+export function canReconnectNativeArrow(scene: SceneFile, el: ExcalidrawElement): el is ExcalidrawArrowElement {
+  if (isNativeLinkedArrow(scene, el) || isNativeMultiLinkedArrow(scene, el)) return true;
+  return el.type === "arrow" && canEditNativeLinearPoints(el) &&
+    !scene.elements.some(other => other.id !== el.id && !other.isDeleted &&
+      (other.boundElements?.some(ref => ref.id === el.id) ||
+        (other.type === "text" && other.containerId === el.id)));
+}
+
 export function reconnectNativeEndpoint(
   scene: SceneFile,
   arrowId: string,
@@ -840,7 +849,7 @@ export function reconnectNativeEndpoint(
     return scene;
   }
   const el = scene.elements.find((item) => item.id === arrowId);
-  if (!el || !(isNativeLinkedArrow(scene, el) || isNativeMultiLinkedArrow(scene, el))) {
+  if (!el || !canReconnectNativeArrow(scene, el)) {
     return scene;
   }
   const opposite = endpoint === "start" ? "end" : "start";
@@ -850,7 +859,7 @@ export function reconnectNativeEndpoint(
     opposite === "start" ? el.startBinding : el.endBinding;
   const multi = el.points.length > 2;
   const found = bindingEnabled ? findTarget(scene, pointer, multi) : null;
-  const shape = found?.id === otherBinding?.elementId ? null : found;
+  const shape = found && found.id === otherBinding?.elementId ? null : found;
   const adjacent = multi ? multiPoints(scene, el)[endpoint === "start" ? 1 : el.points.length - 2] : null;
   const target = shape ? nativeBindingAnchor(scene, shape, pointer, adjacent ? { x: adjacent[0], y: adjacent[1] } : before[opposite], snapping) : pointer;
   if (
@@ -886,7 +895,12 @@ export function reconnectNativeEndpoint(
   ) {
     return scene;
   }
+  if (!isCoreGraphTransitionValid(scene.elements, updated.elements)) return scene;
   if (multi && !preservesMultiVertices(scene, updated, arrowId, new Set([endpoint === "start" ? 0 : el.points.length - 1]))) return scene;
+  const after = worldEndpoints(resultArrow);
+  if (!Object.values(after).every(p => [p.x, p.y].every(Number.isFinite)) ||
+      Math.hypot(after[opposite].x - before[opposite].x, after[opposite].y - before[opposite].y) > 0.01) return scene;
+  if (!shape && Math.hypot(after[endpoint].x - pointer.x, after[endpoint].y - pointer.y) > 0.01) return scene;
   const retained =
     opposite === "start" ? resultArrow.startBinding : resultArrow.endBinding;
   if (
