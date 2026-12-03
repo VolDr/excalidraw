@@ -268,7 +268,9 @@ export class NativeRoom {
     const connectionId = socket.id;
     const loaded = await loadFromFirebase(this.roomId, this.roomKey, socket);
     if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
-    if (loaded) await this.merge(loaded as readonly RemoteExcalidrawElement[]);
+    this.fileManager.clearFetchErrors();
+    // Retry missing room files even when the persisted scene is empty.
+    await this.merge((loaded ?? []) as readonly RemoteExcalidrawElement[]);
     if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
     this.active = true;
     const initialCreate = this.options.creating && !this.initialized;
@@ -283,8 +285,17 @@ export class NativeRoom {
     if (this.stopped) return;
     const scene = this.options.getScene();
     const local = structuredClone(scene.elements) as OrderedExcalidrawElement[];
-    const elements = reconcileCollaborationScene(local, structuredClone(remote), this.appState());
-    if (JSON.stringify(elements) !== JSON.stringify(scene.elements)) {
+    const reconciled = reconcileCollaborationScene(local, structuredClone(remote), this.appState());
+    // Reconciliation and restore are mutable core operations. Keep their
+    // isolated copy, but preserve object identity for unchanged live elements
+    // so one remote edit doesn't invalidate every shape and bitmap cache.
+    const previousById = new Map(scene.elements.map(element => [element.id, element]));
+    const elements = reconciled.map(element => {
+      const previous = previousById.get(element.id);
+      return previous && previous.version === element.version && previous.versionNonce === element.versionNonce &&
+        previous.index === element.index && JSON.stringify(previous) === JSON.stringify(element) ? previous : element;
+    });
+    if (elements.length !== scene.elements.length || elements.some((el, i) => el !== scene.elements[i])) {
       // Cancel stale pointer previews, but keep the original History stack.
       // The host updates the Store baseline with the reconciled document.
       this.options.onScene({ ...scene, elements }, true);
@@ -296,12 +307,16 @@ export class NativeRoom {
       !this.fileManager.isFileTracked(element.fileId),
     ).map((element) => (element as { fileId: FileId }).fileId);
     if (missing.length) {
-      const { loadedFiles, erroredFiles } = await this.fileManager.getFiles(missing);
+      const { loadedFiles, erroredFiles } = await this.fileManager.getFiles([...new Set(missing)]);
       if (this.stopped) return;
       if (loadedFiles.length) {
         const latest = this.options.getScene();
-        this.options.onScene({ ...latest, files: {
-          ...latest.files, ...Object.fromEntries(loadedFiles.map((file) => [file.id, file])),
+        // A load belongs to this encrypted room, not a particular socket.
+        // On reconnect it can still complete, but never overwrite a file
+        // installed by a newer local or remote operation while awaiting it.
+        const newFiles = loadedFiles.filter(file => !latest.files[file.id]);
+        if (newFiles.length) this.options.onScene({ ...latest, files: {
+          ...latest.files, ...Object.fromEntries(newFiles.map((file) => [file.id, file])),
         } }, false);
       }
       if (erroredFiles.size) this.options.onError("Не все изображения комнаты удалось загрузить.");
@@ -377,7 +392,7 @@ export class NativeRoom {
     if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
     const unchanged = this.options.getScene() === snapshot && this.changeRevision === revision;
     if (persisted) await this.merge(persisted);
-    if (unchanged && this.changeRevision === revision) this.dirty = false;
+    if (unchanged && this.changeRevision === revision && !this.stopped && this.socket === socket && socket.connected && socket.id === connectionId) this.dirty = false;
   }
 
   follow(id: string | null) {
