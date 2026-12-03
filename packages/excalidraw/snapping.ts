@@ -33,7 +33,6 @@ import type {
 } from "@excalidraw/element/types";
 
 import type {
-  AppClassProperties,
   AppState,
   KeyboardModifiersObject,
 } from "./types";
@@ -156,7 +155,14 @@ export class SnapCache {
 
 // -----------------------------------------------------------------------------
 
-export const isGridModeEnabled = (app: AppClassProperties): boolean =>
+/** Per-editor snapping cache; legacy React callers retain their existing cache. */
+export type SnapHost = {
+  state: AppState;
+  props: { gridModeEnabled?: boolean };
+  snapCache?: Pick<typeof SnapCache, "getReferenceSnapPoints" | "getVisibleGaps">;
+};
+
+export const isGridModeEnabled = (app: SnapHost): boolean =>
   app.props.gridModeEnabled ?? app.state.gridModeEnabled;
 
 export const isSnappingEnabled = ({
@@ -164,7 +170,7 @@ export const isSnappingEnabled = ({
   app,
   selectedElements,
 }: {
-  app: AppClassProperties;
+  app: SnapHost;
   event: KeyboardModifiersObject;
   selectedElements: readonly NonDeletedExcalidrawElement[];
 }) => {
@@ -446,7 +452,7 @@ export const getVisibleGaps = (
 const getGapSnaps = (
   selectedElements: readonly NonDeletedExcalidrawElement[],
   dragOffset: Vector2D,
-  app: AppClassProperties,
+  app: SnapHost,
   event: KeyboardModifiersObject,
   nearestSnapsX: Snaps,
   nearestSnapsY: Snaps,
@@ -460,7 +466,7 @@ const getGapSnaps = (
     return [];
   }
 
-  const visibleGaps = SnapCache.getVisibleGaps();
+  const visibleGaps = (app.snapCache ?? SnapCache).getVisibleGaps();
 
   if (visibleGaps) {
     const { horizontalGaps, verticalGaps } = visibleGaps;
@@ -636,7 +642,7 @@ export const getReferenceSnapPoints = (
 const getPointSnaps = (
   selectedElements: readonly NonDeletedExcalidrawElement[],
   selectionSnapPoints: GlobalPoint[],
-  app: AppClassProperties,
+  app: SnapHost,
   event: KeyboardModifiersObject,
   nearestSnapsX: Snaps,
   nearestSnapsY: Snaps,
@@ -649,7 +655,7 @@ const getPointSnaps = (
     return [];
   }
 
-  const referenceSnapPoints = SnapCache.getReferenceSnapPoints();
+  const referenceSnapPoints = (app.snapCache ?? SnapCache).getReferenceSnapPoints();
 
   if (referenceSnapPoints) {
     for (const thisSnapPoint of selectionSnapPoints) {
@@ -692,7 +698,7 @@ const getPointSnaps = (
 export const snapDraggedElements = (
   elements: ExcalidrawElement[],
   dragOffset: Vector2D,
-  app: AppClassProperties,
+  app: SnapHost,
   event: KeyboardModifiersObject,
   elementsMap: ElementsMap,
 ) => {
@@ -1110,7 +1116,7 @@ export const snapResizingElements = (
   selectedElements: readonly NonDeletedExcalidrawElement[],
   // while using the original elements to appy dragOffset to calculate snaps
   selectedOriginalElements: readonly NonDeletedExcalidrawElement[],
-  app: AppClassProperties,
+  app: SnapHost,
   event: KeyboardModifiersObject,
   dragOffset: Vector2D,
   transformHandle: MaybeTransformHandleType,
@@ -1245,7 +1251,7 @@ export const snapResizingElements = (
 
 export const snapNewElement = (
   newElement: NonDeletedExcalidrawElement,
-  app: AppClassProperties,
+  app: SnapHost,
   event: KeyboardModifiersObject,
   origin: Vector2D,
   dragOffset: Vector2D,
@@ -1317,7 +1323,7 @@ export const snapNewElement = (
 
 export const getSnapLinesAtPointer = (
   elements: readonly NonDeletedExcalidrawElement[],
-  app: AppClassProperties,
+  app: SnapHost,
   pointer: Vector2D,
   event: KeyboardModifiersObject,
   elementsMap: ElementsMap,

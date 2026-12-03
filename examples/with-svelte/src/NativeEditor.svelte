@@ -13,6 +13,8 @@
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
   import { createNativeActionRuntime } from "./native/actions";
+  import { NativeSnapSession } from "./native/snapping";
+  import type { SnapLine } from "@excalidraw/excalidraw/headless";
   import type { ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
@@ -198,9 +200,10 @@
       : {};
   }
   function gridPreferences(document: SceneFile) {
-    const { gridModeEnabled, gridSize, gridStep } = document.appState;
+    const { gridModeEnabled, gridSize, gridStep, objectsSnapModeEnabled } = document.appState;
     return {
       gridModeEnabled: gridModeEnabled === true,
+      objectsSnapModeEnabled: gridModeEnabled !== true && objectsSnapModeEnabled === true,
       lockedMultiSelections: lockedGroups(document),
       ...(typeof gridSize === "number" && Number.isFinite(gridSize) && gridSize >= 1 ? { gridSize } : {}),
       ...(typeof gridStep === "number" && Number.isFinite(gridStep) && gridStep >= 1 ? { gridStep } : {}),
@@ -404,6 +407,17 @@
     pressures: number[];
   };
   let gesture = $state.raw<Gesture | null>(null);
+  let snapSession: NativeSnapSession | null = null;
+  let snapLines: SnapLine[] = [];
+  function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
+  function clearSnapping() { snapSession = null; showSnapLines([]); }
+  function drawingPoint(point: Point, event: PointerEvent) {
+    if (!["rectangle", "ellipse", "diamond", "frame"].includes(tool)) return tool === "elbow" ? point : snapPoint(point, event);
+    if (effectiveGrid(event)) return snapPoint(point, event);
+    const result = (snapSession ??= new NativeSnapSession(scene, [])).pointer(appState, event, point);
+    showSnapLines(result.snapLines);
+    return { x: point.x + result.originOffset.x, y: point.y + result.originOffset.y };
+  }
   let lastPastedText: string | null = null;
   let pasteNumber = 0;
 
@@ -434,6 +448,7 @@
       lastPastedText = null;
       pasteNumber = 0;
       const activePointer = gesture?.pointerId;
+      clearSnapping();
       gesture = null;
       finishCropMode();
       if (activePointer !== undefined && viewport?.hasPointerCapture(activePointer)) viewport.releasePointerCapture(activePointer);
@@ -555,6 +570,7 @@
       }
       const metadata: Record<string, unknown> = {};
       if (!collaborative && patch.gridModeEnabled !== undefined) metadata.gridModeEnabled = patch.gridModeEnabled;
+      if (!collaborative && patch.objectsSnapModeEnabled !== undefined) metadata.objectsSnapModeEnabled = patch.objectsSnapModeEnabled;
       if (patch.lockedMultiSelections !== undefined) metadata.lockedMultiSelections = patch.lockedMultiSelections;
       const metadataChanged = Object.keys(metadata).some((key) => previous.appState[key] !== metadata[key]);
       const next = elements === previous.elements && !metadataChanged ? previous : {
@@ -923,8 +939,8 @@
 
   // Grid is an editor preference, not an element-history operation.
   function preserveGridPreferences(document: SceneFile): SceneFile {
-    if (collaborative || document.appState.gridModeEnabled === appState.gridModeEnabled) return document;
-    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled } };
+    if (collaborative || (document.appState.gridModeEnabled === appState.gridModeEnabled && document.appState.objectsSnapModeEnabled === appState.objectsSnapModeEnabled)) return document;
+    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled, objectsSnapModeEnabled: appState.objectsSnapModeEnabled } };
     editorSession.replaceDocument(next);
     return next;
   }
@@ -1312,7 +1328,7 @@
       selectedElements,
       allElementsMap,
       scale: dpr,
-      appState,
+      appState: { ...appState, snapLines },
       renderConfig: remoteConfig,
       editorInterface,
       callback: () => undefined,
@@ -1544,6 +1560,7 @@
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
     if (appState.viewModeEnabled && tool !== "hand") return;
+    clearSnapping();
     if (tool === "selection" && event.button === 0 && appState.croppingElementId) {
       const crop = cropHandleAt(start, event.pointerType);
       if (crop) {
@@ -1730,10 +1747,10 @@
       laserStroke = new NativeLaserStroke(zoom);
       laserOutline = laserStroke.add(start, event.pressure || 0.5);
     } else if (action === "draw" && tool === "frame") {
-      start = snapPoint(start, event);
+      start = drawingPoint(start, event);
       setSelectedIds([]);
     } else if (action === "draw" || action === "free") {
-      if (action === "draw" && tool !== "elbow") start = snapPoint(start, event);
+      if (action === "draw") start = drawingPoint(start, event);
       setSelectedIds([]);
       draft = action === "free"
         ? createFreeDraw([start], [event.pressure || 0.5])
@@ -1777,6 +1794,15 @@
     onChange(next);
   }
 
+  function resizePoint(g: Gesture, point: Point, event: PointerEvent, latest?: SceneFile) {
+    if (!g.handle || g.handle === "rotate") return point;
+    if (effectiveGrid(event)) { showSnapLines([]); return snapPoint(point, event); }
+    const session = snapSession ??= new NativeSnapSession(g.original, g.ids);
+    const snap = session.resize(appState, event, { x: point.x - g.start.x, y: point.y - g.start.y }, g.handle, latest);
+    showSnapLines(snap.snapLines);
+    return { x: point.x + snap.snapOffset.x, y: point.y + snap.snapOffset.y };
+  }
+
   function pointerMove(event: PointerEvent, publish = true) {
     lastPointerMoveEvent = event;
     lastPointerMoveCoords = getPoint(event);
@@ -1807,6 +1833,7 @@
       if (g.latest !== g.original) onChange(g.original);
       g.latest = g.original;
       g.changed = false;
+      showSnapLines([]);
       return;
     }
     if (g.action === "crop" && g.crop && g.id) {
@@ -1849,15 +1876,19 @@
       if (Math.hypot(dx, dy) > 0.2 && g.ids.length) {
         // Original Scene alone computes the drag and updates bindings.
         // Rejected imports are no-ops, never custom geometry fallbacks.
+        const grid = effectiveGrid(event);
+        const snap = grid ? { snapOffset: { x: 0, y: 0 }, snapLines: [] } :
+          (snapSession ??= new NativeSnapSession(g.original, g.ids)).move(appState, event, { x: dx, y: dy });
         const next = editorSession.previewDragDocument(
-          g.original, g.ids, dx, dy, effectiveGrid(event),
+          g.original, g.ids, dx + snap.snapOffset.x, dy + snap.snapOffset.y, grid,
         );
+        showSnapLines(next === g.original ? [] : snap.snapLines);
         applyGesturePreview(g, next);
       }
     } else if (g.action === "transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, [g.id], g.handle, g.handle === "rotate" ? point : snapPoint(point, event), event.shiftKey,
+          g.original, [g.id], g.handle, resizePoint(g, point, event, g.latest), event.shiftKey,
         );
         applyGesturePreview(g, next);
       }
@@ -1865,14 +1896,14 @@
                g.handle && g.handle !== "rotate") {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = resizeNativeFrameWithCore(
-          g.original, g.id, g.handle, snapPoint(point, event), editorSession,
+          g.original, g.id, g.handle, resizePoint(g, point, event, g.latest), editorSession,
         );
         applyGesturePreview(g, next);
       }
     } else if (g.action === "group-transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, g.ids, g.handle, g.handle === "rotate" ? point : snapPoint(point, event),
+          g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest),
         );
         applyGesturePreview(g, next);
       }
@@ -1925,9 +1956,9 @@
         versionNonce: g.draft.versionNonce,
       };
     } else if (g.action === "draw" && tool === "frame") {
-      preview = nativeFrameFromDrag(g.start, snapPoint(point, event));
+      preview = nativeFrameFromDrag(g.start, drawingPoint(point, event));
     } else if (g.action === "draw" && g.draft) {
-      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, tool === "elbow" ? point : snapPoint(point, event));
+      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, drawingPoint(point, event));
       preview = {
         ...shape,
         id: g.draft.id,
@@ -1994,7 +2025,7 @@
       }
     } else if (g.action === "draw" && tool === "frame" && preview) {
       const created = createNativeFrameWithCore(
-        g.original, g.start, snapPoint(getPoint(event), event),
+        g.original, g.start, drawingPoint(getPoint(event), event),
       );
       if (created) {
         commit(g.original, created.scene);
@@ -2024,6 +2055,7 @@
         setTool("selection");
       }
     }
+    clearSnapping();
     preview = null;
     marquee = null;
     lassoPoints = [];
@@ -2037,6 +2069,7 @@
   }
 
   function cancelActiveGesture() {
+    clearSnapping();
     const g = gesture;
     if (!g) return;
     if (
@@ -2245,6 +2278,7 @@
     {/if}
     <span class="separator"></span>
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
+    <button aria-pressed={appState.objectsSnapModeEnabled} onclick={() => actions.execute("objectsSnapMode")}>{t("buttons.objectsSnapMode")}</button>
     <button aria-pressed={appState.viewModeEnabled} onclick={() => actions.execute("viewMode")}>{t("labels.viewMode")}</button>
     <button aria-pressed={appState.zenModeEnabled} onclick={() => actions.execute("zenMode")}>{t("buttons.zenMode")}</button>
     <button aria-pressed={appState.frameRendering.enabled} onclick={() => actions.execute("updateFrameRendering")}>{t("labels.updateFrameRendering")}</button>

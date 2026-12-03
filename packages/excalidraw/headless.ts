@@ -65,3 +65,6 @@ export { actionToggleObjectsSnapModeCore } from "./actions/actionToggleObjectsSn
 export { actionDeselectCore } from "./actions/deselectCore";
 
 export * from "./actions/hostActionMetadata";
+
+export { getReferenceSnapPoints, getVisibleGaps, getSnapLinesAtPointer, isSnappingEnabled, snapDraggedElements, snapResizingElements, snapNewElement } from "./snapping";
+export type { SnapHost, SnapLine } from "./snapping";
