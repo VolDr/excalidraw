@@ -3,7 +3,8 @@ import { getTextAnchorRatios } from "./newElement";
 import { redrawTextBoundingBox } from "./textElement";
 import { normalizeText } from "./textMeasurements";
 import { updateBoundElements } from "./binding";
-import { cropElement, getUncroppedImageElement } from "./cropElement";
+import { cropElement, getUncroppedImageElement, uncropElementSides } from "./cropElement";
+import type { TransformHandleDirection } from "./transformHandles";
 import { pointFrom, pointRotateRads } from "@excalidraw/math";
 import type { ElementsMap, SceneElementsMap } from "./types";
 import { CaptureUpdateAction, Store, StoreSnapshot } from "./store";
@@ -574,7 +575,9 @@ export class CoreEditorSession<
   previewImageCropDocument(
     original: TDoc,
     id: string,
-    intent: { kind: "reset" } | { kind: "center"; width: number; height: number },
+    intent: { kind: "reset" } | { kind: "center"; width: number; height: number } |
+      { kind: "handle"; width: number; height: number; handle: TransformHandleDirection; point: { x: number; y: number }; shouldResizeFromCenter?: boolean; shouldMaintainAspectRatio?: boolean } |
+      { kind: "uncrop"; handle: TransformHandleDirection; mirrored?: boolean },
   ): TDoc {
     this.assertOpen();
     const element = original.elements.find((item) => item.id === id);
@@ -590,6 +593,18 @@ export class CoreEditorSession<
         next = newElementWith(element, {
           x: restored.x, y: restored.y, width: restored.width, height: restored.height, crop: null,
         });
+      } else if (intent.kind === "uncrop") {
+        const update = uncropElementSides(element, elementsMap, intent.handle, intent.mirrored);
+        if (!update) return original;
+        next = newElementWith(element, update);
+      } else if (intent.kind === "handle") {
+        if (![intent.width, intent.height].every((n) => Number.isFinite(n) && n > 0) ||
+            ![intent.point.x, intent.point.y].every(Number.isFinite)) return original;
+        next = newElementWith(element, cropElement(element, elementsMap, intent.handle,
+          intent.width, intent.height, intent.point.x, intent.point.y, {
+            shouldResizeFromCenter: intent.shouldResizeFromCenter,
+            shouldMaintainAspectRatio: intent.shouldMaintainAspectRatio,
+          }));
       } else {
         if (![intent.width, intent.height].every((n) => Number.isFinite(n) && n > 0)) return original;
         const center = pointFrom(element.x + element.width / 2, element.y + element.height / 2);

@@ -1974,7 +1974,7 @@ const _renderInteractiveScene = ({
         renderSelectionBorder(context, appState, selection),
       );
     }
-    if (renderConfig.renderLocalTransformHandles !== false) {
+    if (renderConfig.renderLocalTransformHandles !== false || appState.croppingElementId) {
       // Paint resize transformHandles
       context.save();
       context.translate(appState.scrollX, appState.scrollY);

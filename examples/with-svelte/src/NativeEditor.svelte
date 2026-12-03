@@ -2,13 +2,13 @@
   import { onMount, tick, untrack } from "svelte";
   import rough from "roughjs/bin/rough";
 
-  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH } from "@excalidraw/common";
+  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
-  import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
+  import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
+  import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
   import { t, Fonts, gridModeActionCore, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
-  import type { TransformHandles } from "@excalidraw/element";
+  import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
   import type { StaticSceneRenderConfig, InteractiveCanvasRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
@@ -53,7 +53,7 @@
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
   import { applyNativeStyle, nativeStyleTarget, type NativeStyleChange } from "./native/styles";
   import { applyNativeTypography, nativeTypographyTarget, type NativeTypographyChange } from "./native/textStyles";
-  import { cropNativeImageCenter, resetNativeImageCrop } from "./native/imageCrop";
+  import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
   import { nativeCompositeCaptionTarget, updateNativeCompositeCaption } from "./native/complexCaptions";
   import {
     nativeBoundLabelLayout,
@@ -219,7 +219,13 @@
     }
   }
 
+  function finishCropMode() {
+    if (coreController.getAppState().croppingElementId) {
+      coreController.setAppState({ croppingElementId: null, isCropping: false });
+    }
+  }
   function setTool(nextTool: NativeTool) {
+    if (nextTool !== "selection") finishCropMode();
     coreController.setActiveTool({
       type: nextTool === "elbow" ? "arrow" : nextTool,
       customType: null,
@@ -230,6 +236,8 @@
   }
 
   function setSelectedIds(ids: readonly string[]) {
+    const crop = coreController.getAppState().croppingElementId;
+    if (crop && (ids.length !== 1 || ids[0] !== crop)) finishCropMode();
     coreController.setSelection(ids, editingGroupId);
   }
   function setEditingGroupId(id: string | null) {
@@ -368,7 +376,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser";
+    action: "draw" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -376,6 +384,7 @@
     id: string | null;
     ids: string[];
     handle: Handle | null;
+    crop?: { handle: TransformHandleDirection; offset: Point; width: number; height: number };
     endpoint: Endpoint | null;
     pointIndex: number | null;
     initialSelection: string[];
@@ -403,6 +412,7 @@
     documentEpoch;
     untrack(() => {
       editorSession.reset(scene);
+      finishCropMode();
       coreController.setAppState(gridPreferences(scene));
       refreshHistory();
     });
@@ -415,6 +425,7 @@
       pasteNumber = 0;
       const activePointer = gesture?.pointerId;
       gesture = null;
+      finishCropMode();
       if (activePointer !== undefined && viewport?.hasPointerCapture(activePointer)) viewport.releasePointerCapture(activePointer);
       for (const id of touchPoints.keys()) {
         if (viewport?.hasPointerCapture(id)) viewport.releasePointerCapture(id);
@@ -692,26 +703,27 @@
   }
 
   function cropSelectedImage() {
-    if (
-      !selectedRaster ||
-      selectedRaster.type !== "image" ||
-      !selectedId ||
-      gesture ||
-      textEditor
-    ) {
+    if (gesture || textEditor) return;
+    if (appState.croppingElementId) {
+      finishCropMode();
       return;
     }
-    const raster = imageCache.get(selectedRaster.fileId);
-    if (!raster) {
-      return;
-    }
-    const next = cropNativeImageCenter(scene, selectedId, {
-      width: raster.naturalWidth,
-      height: raster.naturalHeight,
-    }, editorSession);
-    if (next !== scene) {
-      commit(scene, next);
-    }
+    const element = nativeStyleTarget(scene, selectedId, editingGroupId);
+    if (element?.type !== "image" || !element.fileId || !imageCache.get(element.fileId)) return;
+    coreController.setAppState({ croppingElementId: element.id, isCropping: false });
+    viewport.focus({ preventScroll: true });
+  }
+  function cropHandleAt(point: Point, pointerType: string) {
+    const element = scene.elements.find((item) => item.id === appState.croppingElementId);
+    if (!element || element.type !== "image" || !isNonDeletedElement(element) || element.locked || !element.fileId) return null;
+    const image = imageCache.get(element.fileId);
+    if (!image) return null;
+    const elementsMap = new Map(scene.elements.map((item) => [item.id, item])) as ElementsMap;
+    const handle = resizeTest(element, elementsMap, appState, point.x, point.y, appState.zoom,
+      pointerType === "pen" || pointerType === "touch" ? pointerType : "mouse", currentEditorInterface());
+    if (!handle || handle === "rotation") return null;
+    const [x, y] = getResizeOffsetXY(handle, [element], elementsMap, point.x, point.y);
+    return { element, handle, offset: { x, y }, width: image.naturalWidth, height: image.naturalHeight };
   }
 
   function resetSelectedCrop() {
@@ -911,6 +923,14 @@
     if (tool !== "selection") {
       return;
     }
+    if (appState.croppingElementId) {
+      const crop = cropHandleAt(getPoint(event), "mouse");
+      if (crop) {
+        const next = applyNativeCropGesture(scene, crop.element.id, { kind: "uncrop", handle: crop.handle, mirrored: event.altKey }, crop, editorSession);
+        if (next !== scene) commit(scene, next);
+      }
+      return;
+    }
     const hit = pickElement(scene.elements, getPoint(event), 8 / zoom);
     if (!hit) {
       return;
@@ -919,6 +939,14 @@
     if (nextGroupId) {
       setEditingGroupId(nextGroupId);
       setSelectedIds(coreController.getSelectionUnit(hit.id, nextGroupId));
+      return;
+    }
+    if (hit.type === "image") {
+      setSelectedIds([hit.id]);
+      const element = nativeStyleTarget(scene, hit.id, editingGroupId);
+      if (element?.type === "image" && element.fileId && imageCache.get(element.fileId)) {
+        coreController.setAppState({ croppingElementId: element.id, isCropping: false });
+      }
       return;
     }
     if (hit.type === "arrow") {
@@ -999,6 +1027,14 @@
   let lastPointerMoveCoords: Point | null = null;
   const userAgent = createUserAgentDescriptor(navigator.userAgent);
   const desktopUIMode = loadDesktopUIModePreference() ?? "full";
+  function currentEditorInterface(): EditorInterface {
+    const { x: w, y: h } = viewSize;
+    return {
+      formFactor: getFormFactor(w, h), desktopUIMode, userAgent,
+      isTouchScreen: navigator.maxTouchPoints > 0,
+      canFitSidebar: w >= MQ_RIGHT_SIDEBAR_MIN_WIDTH, isLandscape: w > h,
+    };
+  }
   let frameRequest: number | null = null;
   let staticInvalidation = 0;
   let staticKey: readonly unknown[] | null = null;
@@ -1128,14 +1164,7 @@
       const element = allElementsMap.get(id);
       return element ? [element] : [];
     });
-    const editorInterface: EditorInterface = {
-      formFactor: getFormFactor(w, h),
-      desktopUIMode,
-      userAgent,
-      isTouchScreen: navigator.maxTouchPoints > 0,
-      canFitSidebar: w >= MQ_RIGHT_SIDEBAR_MIN_WIDTH,
-      isLandscape: w > h,
-    };
+    const editorInterface = currentEditorInterface();
     renderInteractiveScene({
       app: { state: appState, bindModeHandler: null, lastPointerMoveEvent, lastPointerMoveCoords },
       canvas: overlayCanvas,
@@ -1172,7 +1201,7 @@
     };
     for (const element of selectedElements) {
       if (!isNativeShape(element)) continue;
-      if (selectedId === element.id) {
+      if (selectedId === element.id && !appState.croppingElementId) {
         paintHandles(coreAvailableHandles(element, scene, zoom), element.angle);
       }
       if (selectedId === element.id) {
@@ -1375,6 +1404,21 @@
     }
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
+    if (tool === "selection" && event.button === 0 && appState.croppingElementId) {
+      const crop = cropHandleAt(start, event.pointerType);
+      if (crop) {
+        viewport.setPointerCapture(event.pointerId);
+        gesture = {
+          pointerId: event.pointerId, action: "crop", start, original: scene, latest: scene,
+          initialPan: { ...pan }, id: crop.element.id, ids: [crop.element.id], handle: null,
+          crop, endpoint: null, pointIndex: null, initialSelection: [...selectedIds],
+          draft: null, changed: false, points: [start], pressures: [],
+        };
+        return;
+      }
+      if (pickElement(scene.elements, start, 8 / zoom)?.id === appState.croppingElementId) return;
+      finishCropMode();
+    }
     // Alt-click on a selected internal point removes it; Alt-click on a
     // visible segment midpoint inserts a point. Both are atomic history
     // operations, not drag gestures, and are implemented by core Scene APIs.
@@ -1605,13 +1649,22 @@
     const dy = point.y - g.start.y;
     // Returning to the gesture origin must restore the original scene,
     // not accidentally commit the previous non-zero preview.
-    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment"].includes(g.action)) {
+    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment", "crop"].includes(g.action)) {
       if (g.latest !== g.original) onChange(g.original);
       g.latest = g.original;
       g.changed = false;
       return;
     }
-    if (g.action === "erase") {
+    if (g.action === "crop" && g.crop && g.id) {
+      const crop = g.crop;
+      const at = snapPoint({ x: point.x - crop.offset.x, y: point.y - crop.offset.y }, event);
+      const next = applyNativeCropGesture(g.original, g.id, {
+        kind: "handle", handle: crop.handle, width: crop.width, height: crop.height, point: at,
+        shouldMaintainAspectRatio: shouldMaintainAspectRatio(event), shouldResizeFromCenter: shouldResizeFromCenter(event),
+      }, crop, editorSession);
+      coreController.setAppState({ isCropping: next !== g.original });
+      applyGesturePreview(g, next);
+    } else if (g.action === "erase") {
       eraseAt(point);
     } else if (g.action === "laser") {
       if (laserStroke) {
@@ -1729,8 +1782,9 @@
     if (viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
     }
+    if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop") &&
       g.changed
     ) {
       // The move was previewed in-place; record the *original* scene once.
@@ -1819,11 +1873,12 @@
     const g = gesture;
     if (!g) return;
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop") &&
       g.changed
     ) {
       onChange(g.original);
     }
+    if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (g.action === "pan") coreController.setViewport(zoom, g.initialPan);
     if (g.action === "select" || g.action === "lasso") {
       setSelectedIds(g.initialSelection);
@@ -1916,6 +1971,11 @@
         commit(scene, next);
       }
       setSelectedIds([]);
+      return;
+    }
+    if ((event.key === "Escape" || event.key === "Enter") && appState.croppingElementId) {
+      event.preventDefault();
+      finishCropMode();
       return;
     }
     if (event.key === "Escape") {
@@ -2095,7 +2155,7 @@
     {#if selectedRaster}
       <button onclick={() => flipSelectedImage("horizontal")} title="Отразить выбранное изображение по горизонтали">↔ Отразить</button>
       <button onclick={() => flipSelectedImage("vertical")} title="Отразить выбранное изображение по вертикали">↕ Отразить</button>
-      <button onclick={cropSelectedImage} title="Обрезать изображение по центру до 80% посредством ядра Excalidraw">Обрезать 10%</button>
+      <button aria-pressed={!!appState.croppingElementId} onclick={cropSelectedImage}>{t(appState.croppingElementId ? "helpDialog.cropFinish" : "helpDialog.cropStart")}</button>
       {#if selectedRaster.type === "image" && selectedRaster.crop}
         <button onclick={resetSelectedCrop} title="Сбросить обрезку с оригинальной геометрией Excalidraw">Сбросить обрезку</button>
       {/if}
