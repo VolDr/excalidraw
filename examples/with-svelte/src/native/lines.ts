@@ -10,6 +10,7 @@ import {
   insertNativeLinearMidpointWithCore,
   moveNativeLinearEndpointWithCore,
   moveNativeLinearPointWithCore,
+  moveNativeLinearPointsWithCore,
   nativeElementsMap,
 } from "./coreAdapter";
 
@@ -72,6 +73,21 @@ export function updateLinearPoint(
   return element && canEditLinearPoints(element)
     ? moveNativeLinearPointWithCore(scene, id, index, target)
     : scene;
+}
+
+/** Translate selected vertices from the immutable gesture baseline. */
+export function translateLinearPoints(
+  scene: SceneFile,
+  id: string,
+  indices: readonly number[],
+  delta: Point,
+): SceneFile {
+  const element = scene.elements.find((item) => item.id === id);
+  const points = element && linearPointLocations(element);
+  if (!points || !indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= points.length)) return scene;
+  return moveNativeLinearPointsWithCore(scene, id, new Map(indices.map(i => [
+    i, { x: points[i].x + delta.x, y: points[i].y + delta.y },
+  ] as const)));
 }
 
 /** Midpoints are provided by Excalidraw's original segment geometry. */
