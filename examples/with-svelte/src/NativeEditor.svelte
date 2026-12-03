@@ -57,7 +57,6 @@
   } from "./native/images";
   import {
     appendNativeArrow,
-    nativeMultiLinkedPoints,
     reconnectNativeOrbitEndpoint,
   } from "./native/bindings";
   import {
@@ -426,15 +425,6 @@
     if (!multiDraft) return;
     multiDraft = null;
     preview = null;
-  }
-
-  function pickMultiLinkedInteriorPoint(document: SceneFile, element: ExcalidrawElement, at: Point, tolerance: number): number | null {
-    const points = nativeMultiLinkedPoints(document, element);
-    if (!points) return null;
-    for (let i = points.length - 2; i > 0; i--) {
-      if (Math.hypot(points[i].x - at.x, points[i].y - at.y) <= tolerance) return i;
-    }
-    return null;
   }
 
   function finishMultiDraft(returnToSelection = true) {
@@ -3632,7 +3622,7 @@
       </div>
     {/if}
     {#if selectedIds.length > 1}<span class="zoom">Выделено: {selectedIds.length}</span>{/if}
-    {#if selectedId && nativeComplexElbowMidpoints(scene, selectedId).length}
+    {#if selectedId && scene.elements.some(el => el.id === selectedId && coreElbowSegmentHandles(scene, el, appState).length)}
       <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
     {/if}
     {#if selectedId && scene.elements.some(el => el.id === selectedId && !el.isDeleted && !el.locked && el.type !== "embeddable" && isNativeShape(el))}
