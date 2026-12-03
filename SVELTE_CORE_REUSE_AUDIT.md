@@ -1,5 +1,28 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## SVELTE-FINAL-PARITY — core, element editing and actions follow-up (2026-12-03)
+
+Baseline: `992b7a77d8599bde2642251516c6761ada4c60f8`. This ledger
+supersedes older status descriptions where the paths overlap. Source changes
+only; runtime verification, tests, build and typecheck were not run.
+
+| Capability | Source status | Notes / remaining work |
+| --- | --- | --- |
+| Tool activation and keyboard routing | Implemented for supported native tools | Shared React/native activation, temporary hand/eraser restoration, tool lock Q, arrow routing cycle, preferred selection |
+| Creation style | Implemented for supported primitive drawing tools | Current stroke, fill, width, opacity, roughness, roundness, arrowheads, font and freehand settings; native default controls use shared property actions |
+| Linear and freehand geometry | Implemented for eligible paths | First local point is origin, including reversed strokes |
+| Midpoint insertion and drag | Implemented for eligible independent paths | One gesture/undo step; cancellation and return-to-origin handled from original and inserted baselines |
+| Complex duplication and deletion dispatch | Implemented for eligible selections | One action-manager transaction, existing complex duplication validation, no partial-selection duplication or fallback deletion bypass |
+| Help and element-link copy | Implemented | Shared action metadata and native host adapters; command palette integration |
+| Shared graph validation | Extended | Duplicate element IDs (including tombstones) and frame cycles detected; preexisting imported defects remain distinguishable |
+| Arbitrary mixed binding graphs, full linear editor parity | Partial | Eligibility gates remain; graph combinations, midpoint snapping and advanced transforms need further work |
+| Offline history and complete shared document lifecycle | Partial | Existing offline/collaboration history distinction remains |
+| Remaining original actions and tools | Partial | Element-link target picker, sticky note, bucket fill, autoshape and associated controls remain incomplete |
+
+React production entry point and fallback are unchanged. React tool activation and
+two host-action definitions reuse the same metadata as Svelte. Neither a full
+feature parity claim nor a runtime acceptance claim is made.
+
 ## SVELTE-FINAL-PARITY — implementation ledger (2026-12-03)
 
 Baseline observed at the start of this pass: `a65e5f2018ad4cacf13fcb78bf2d4b8ea67c8979`.
