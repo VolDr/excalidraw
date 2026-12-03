@@ -125,7 +125,7 @@ export function applyNumericStats(
         const text = single
           ? [isTextElement(selected[0]) ? selected[0] : getBoundTextElement(selected[0], map)].filter(isTextElement)
           : getApplicableTextElements(selected, map);
-        const args = { ...commonArgs, property, originalElements: text.map(el => structuredClone(el)) };
+        const args = { ...commonArgs, property: "fontSize" as const, originalElements: text.map(el => structuredClone(el)) };
         (single ? handleFontSizeChange : handleMultiFontSizeChange)(args);
         break;
       }
