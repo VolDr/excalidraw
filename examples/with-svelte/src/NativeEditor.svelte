@@ -242,10 +242,11 @@
       : {};
   }
   function gridPreferences(document: SceneFile) {
-    const { gridModeEnabled, gridSize, gridStep, objectsSnapModeEnabled } = document.appState;
+    const { gridModeEnabled, gridSize, gridStep, objectsSnapModeEnabled, isMidpointSnappingEnabled } = document.appState;
     return {
       gridModeEnabled: gridModeEnabled === true,
       objectsSnapModeEnabled: gridModeEnabled !== true && objectsSnapModeEnabled === true,
+      isMidpointSnappingEnabled: isMidpointSnappingEnabled !== false,
       lockedMultiSelections: lockedGroups(document),
       ...(typeof gridSize === "number" && Number.isFinite(gridSize) && gridSize >= 1 ? { gridSize } : {}),
       ...(typeof gridStep === "number" && Number.isFinite(gridStep) && gridStep >= 1 ? { gridStep } : {}),
@@ -254,6 +255,9 @@
 
   function bindingEnabled(event: Pick<PointerEvent, "ctrlKey" | "metaKey">) {
     return appState.bindingPreference !== "disabled" && !event.ctrlKey && !event.metaKey;
+  }
+  function bindingSnapping(event?: Pick<PointerEvent, "shiftKey">) {
+    return { zoom: appState.zoom, midpoint: appState.isMidpointSnappingEnabled && !appState.gridModeEnabled && !event?.shiftKey };
   }
   function effectiveGrid(event: Pick<PointerEvent, "ctrlKey" | "metaKey">): NullableGridSize {
     return appState.gridModeEnabled && !event.ctrlKey && !event.metaKey
@@ -375,7 +379,7 @@
       const element = finalizeLinearDraft(draft.template, draft.points, appState.zoom.value);
       if (element) {
         const next = element.type === "arrow" && element.points.length === 2
-          ? appendNativeArrow(draft.original, element, draft.points[0], draft.points[1], draft.binding)
+          ? appendNativeArrow(draft.original, element, draft.points[0], draft.points[1], draft.binding, bindingSnapping())
           : { ...draft.original, elements: [...draft.original.elements, element] };
         if (next !== draft.original) {
           commit(draft.original, next);
@@ -968,6 +972,7 @@
       if (!collaborative && patch.viewBackgroundColor !== undefined) metadata.viewBackgroundColor = patch.viewBackgroundColor;
       if (!collaborative && patch.gridModeEnabled !== undefined) metadata.gridModeEnabled = patch.gridModeEnabled;
       if (!collaborative && patch.objectsSnapModeEnabled !== undefined) metadata.objectsSnapModeEnabled = patch.objectsSnapModeEnabled;
+      if (!collaborative && patch.isMidpointSnappingEnabled !== undefined) metadata.isMidpointSnappingEnabled = patch.isMidpointSnappingEnabled;
       if (patch.lockedMultiSelections !== undefined) metadata.lockedMultiSelections = patch.lockedMultiSelections;
       const metadataChanged = Object.keys(metadata).some((key) => previous.appState[key] !== metadata[key]);
       const next = elements === previous.elements && !metadataChanged ? previous : {
@@ -1337,8 +1342,8 @@
 
   // Grid is an editor preference, not an element-history operation.
   function preserveGridPreferences(document: SceneFile): SceneFile {
-    if (collaborative || (document.appState.gridModeEnabled === appState.gridModeEnabled && document.appState.objectsSnapModeEnabled === appState.objectsSnapModeEnabled && document.appState.gridStep === appState.gridStep)) return document;
-    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled, objectsSnapModeEnabled: appState.objectsSnapModeEnabled, gridStep: appState.gridStep } };
+    if (collaborative || (document.appState.gridModeEnabled === appState.gridModeEnabled && document.appState.objectsSnapModeEnabled === appState.objectsSnapModeEnabled && document.appState.gridStep === appState.gridStep && document.appState.isMidpointSnappingEnabled === appState.isMidpointSnappingEnabled)) return document;
+    const next = { ...document, appState: { ...document.appState, gridModeEnabled: appState.gridModeEnabled, objectsSnapModeEnabled: appState.objectsSnapModeEnabled, gridStep: appState.gridStep, isMidpointSnappingEnabled: appState.isMidpointSnappingEnabled } };
     editorSession.replaceDocument(next);
     return next;
   }
@@ -2380,13 +2385,13 @@
           ? translateLinearPoints(g.original, g.id, g.pointIndices, { x: dx, y: dy })
           : g.endpoint && element &&
           isNativeLinkedArrow(g.original, element)
-          ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
+          ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
-            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
+            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && canEditElbowEndpoints(element)
-            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
+            ? reconnectNativeOrbitEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && nativeComplexElbowEndpoints(g.original, element.id)
-            ? reconnectNativeComplexElbowEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
+            ? reconnectNativeComplexElbowEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event), bindingSnapping(event))
             : g.pointIndex !== null
               ? updateLinearPoint(g.original, g.id, g.pointIndex, point)
               : g.original;
@@ -2516,7 +2521,7 @@
         const next = tool === "elbow"
           ? routed
           : preview.type === "arrow"
-            ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event), bindingEnabled(event))
+            ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event), bindingEnabled(event), bindingSnapping(event))
             : plain;
         if (tool === "elbow" && routed === plain) {
           clearSnapping();
@@ -2795,6 +2800,7 @@
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
     <button aria-pressed={appState.objectsSnapModeEnabled} onclick={() => actions.execute("objectsSnapMode")}>{t("buttons.objectsSnapMode")}</button>
     <button aria-pressed={appState.bindingPreference === "enabled"} onclick={() => actions.execute("arrowBinding")}>{t("labels.arrowBinding")}</button>
+    <button aria-pressed={appState.isMidpointSnappingEnabled} onclick={() => actions.execute("midpointSnapping")}>{t("labels.midpointSnapping")}</button>
     <button aria-pressed={appState.viewModeEnabled} onclick={() => actions.execute("viewMode")}>{t("labels.viewMode")}</button>
     <button aria-pressed={appState.zenModeEnabled} onclick={() => actions.execute("zenMode")}>{t("buttons.zenMode")}</button>
     <button aria-pressed={appState.frameRendering.enabled} onclick={() => actions.execute("updateFrameRendering")}>{t("labels.updateFrameRendering")}</button>
