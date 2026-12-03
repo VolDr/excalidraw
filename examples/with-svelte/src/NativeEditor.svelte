@@ -113,6 +113,7 @@
     pickLinearSegmentMidpoint,
     pickElbowEndpoint,
     updateLinearPoint,
+    translateLinearPoints,
     type Endpoint,
   } from "./native/lines";
   import {
@@ -577,6 +578,7 @@
     cropPan?: { width: number; height: number; lastOffset: Point };
     endpoint: Endpoint | null;
     pointIndex: number | null;
+    pointIndices?: readonly number[];
     initialSelection: string[];
     draft: ExcalidrawElement | null;
     changed: boolean;
@@ -1828,9 +1830,20 @@
         const index = pickLinearPoint(el, start, 9 / zoom);
         if (index !== null && !event.altKey) {
           const indices = lineEditor.selectedPointsIndices ?? [];
-          const next = event.shiftKey ? (indices.includes(index) ? indices.filter(i => i !== index) : [...indices, index].sort((a,b) => a-b)) : [index];
+          const next = event.shiftKey
+            ? (indices.includes(index) ? indices.filter(i => i !== index) : [...indices, index].sort((a,b) => a-b))
+            : indices.includes(index) ? [...indices] : [index];
           coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: next.length ? next : null } });
-          if (event.shiftKey) { event.preventDefault(); return; }
+          event.preventDefault();
+          if (!next.includes(index)) return;
+          viewport.setPointerCapture(event.pointerId);
+          gesture = {
+            pointerId: event.pointerId, action: "endpoint", start, original: scene, latest: scene,
+            initialPan: { ...pan }, id: el.id, ids: [el.id], handle: null,
+            endpoint: null, pointIndex: index, pointIndices: next, initialSelection: [...selectedIds],
+            draft: null, changed: false, points: [start], pressures: [],
+          };
+          return;
         } else if (index === null && !event.altKey) {
           // Clicking outside a handle exits point editing, rather than moving
           // the full line as an unexpected side effect of a point edit.
@@ -2171,7 +2184,9 @@
                (g.endpoint || g.pointIndex !== null)) {
       if (Math.hypot(dx, dy) > 0.2) {
         const element = g.original.elements.find((item) => item.id === g.id);
-        const next = g.endpoint && element &&
+        const next = g.pointIndices
+          ? translateLinearPoints(g.original, g.id, g.pointIndices, { x: dx, y: dy })
+          : g.endpoint && element &&
           isNativeLinkedArrow(g.original, element)
           ? reconnectNativeEndpoint(g.original, g.id, g.endpoint, point, bindingEnabled(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
