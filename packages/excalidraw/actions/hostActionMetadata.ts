@@ -118,3 +118,9 @@ export const actionCopyElementLinkMetadata = {
   label: "labels.copyElementLink",
   trackEvent: { category: "element" },
 } satisfies HostMetadata;
+
+export const actionLinkToElementMetadata = {
+  name: "linkToElement",
+  label: "labels.linkToElement",
+  trackEvent: false,
+} satisfies HostMetadata;
