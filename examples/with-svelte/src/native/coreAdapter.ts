@@ -32,6 +32,15 @@ import type {
   ExcalidrawTextElementWithContainer,
 } from "@excalidraw/element/types";
 import type { AppClassProperties } from "@excalidraw/excalidraw/types";
+
+export type NativeBindingSnapping = {
+  zoom: AppClassProperties["state"]["zoom"];
+  midpoint: boolean;
+};
+export const DEFAULT_NATIVE_BINDING_SNAPPING: NativeBindingSnapping = {
+  zoom: { value: 1 } as NativeBindingSnapping["zoom"],
+  midpoint: true,
+};
 import { pointFrom } from "@excalidraw/math";
 
 import type { GlobalPoint } from "@excalidraw/math";
