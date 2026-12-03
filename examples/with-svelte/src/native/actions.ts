@@ -1,5 +1,5 @@
 import {
-  ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
+  AppWrap, actionToggleWrapCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -26,6 +26,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionToggleWrapCore,
   actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore,
   actionConvertIndependentShapeCore, actionLinkCore,
   actionToggleObjectsSnapModeCore,
@@ -62,7 +63,7 @@ type Options = {
  * they require a separate explicit host capability and lifetime handling.
  */
 export function createNativeActionRuntime(options: Options) {
-  let context: { source: SceneFile; tx: DocumentActionTransaction; name?: ActionName; duplicatedIds?: string[] } | null = null;
+  let context: { source: SceneFile; tx: DocumentActionTransaction; name?: ActionName; duplicatedIds?: string[]; restorableIds?: ReadonlySet<string> } | null = null;
   const current = () => {
     if (!context) throw new Error("Action outside its document transaction");
     return context;
@@ -70,6 +71,7 @@ export function createNativeActionRuntime(options: Options) {
   const host: SceneActionHost = {
     get state() { return current().tx.state; },
     get scene() { return current().tx.scene; },
+    get wrap() { return wrap; },
     get editorInterface() { return options.getInterface(); },
     props: { UIOptions: { canvasActions: { changeViewBackgroundColor: true, clearCanvas: true, toggleTheme: true } }, onThemeChange: options.changeTheme },
     // The native host currently has no animated locked viewport transitions.
@@ -78,6 +80,10 @@ export function createNativeActionRuntime(options: Options) {
     isInteractionEnabled: options.canInteract,
     isNavigationEnabled: options.canInteract,
   };
+  const wrap = new AppWrap(host, (a, b) => {
+    const ids = Object.keys(a).filter(id => a[id]);
+    return ids.length === Object.keys(b).filter(id => b[id]).length && ids.every(id => b[id]);
+  });
   const canExecute = (action: Action<any, SceneActionHost>) => {
     const { source, tx } = current();
     return (!tx.state.viewModeEnabled || action.viewMode === true && action.name !== "cropEditor") && options.canExecute(action.name, source, tx.state) &&
@@ -97,7 +103,7 @@ export function createNativeActionRuntime(options: Options) {
         advanceDuplicatedListMarkers(duplicated, tx.scene);
         finalResult = { ...result, elements: tx.scene.getElementsIncludingDeleted() };
       }
-      options.apply(name, source, tx.adopt(name, finalResult), finalResult, tx.state);
+      options.apply(name, source, tx.adopt(name, finalResult, current().restorableIds), finalResult, tx.state);
     },
     () => current().tx.state,
     () => current().tx.scene.getElementsIncludingDeleted(),
@@ -111,6 +117,7 @@ export function createNativeActionRuntime(options: Options) {
       ...action,
       perform: (elements, state, value, app) => {
         current().name = action.name;
+        if (action.name === "toggleWrap") current().restorableIds = wrap.restorableIds(elements, state);
         if (action.name === "clearCanvas" && !options.confirmClear()) return false;
         return (action as NativeAction).perform.call(action, elements, state, value, app);
       },
@@ -139,11 +146,13 @@ export function createNativeActionRuntime(options: Options) {
 
   function dispatch<T>(run: () => T, fallback: T): T {
     if (context || !options.canInteract()) return fallback;
+    const checkpoint = wrap.checkpoint();
     try {
       const source = options.getDocument();
       context = { source, tx: new DocumentActionTransaction(source.elements, options.getState()) };
       return run();
     } catch (error) {
+      wrap.restore(checkpoint);
       options.onError(error instanceof Error ? error.message : String(error));
       return fallback;
     } finally {
@@ -160,11 +169,13 @@ export function createNativeActionRuntime(options: Options) {
     "distributeHorizontally", "distributeVertically", "toggleElementLock", "unlockAllElements", "gridMode", "objectsSnapMode",
     "copyStyles", "pasteStyles", "copyAsPng", "copyAsSvg", "copyText", "duplicateSelection", "deleteSelectedElements",
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
-    "viewMode", "zenMode", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
+    "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
     "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme",
   ]);
   return {
+    resetWrap() { wrap.reset(); },
+    retainWrapSelection(ids: AppState["selectedElementIds"]) { wrap.retainSelection(ids); },
     listCommands() {
       return dispatch(() => Object.values(manager.actions).flatMap(action => {
         if (!paletteCommands.has(action.name) || !canExecute(action)) return [];
@@ -187,7 +198,7 @@ export function createNativeActionRuntime(options: Options) {
     handleKeyDown(event: KeyboardEvent) {
       // Unmodified tool hotkeys are not in this registered action set.
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
-          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape") return false;
+          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape" && event.key.toLowerCase() !== "w") return false;
       return dispatch(() => manager.handleKeyDown(event), false);
     },
   };

@@ -239,6 +239,7 @@
   }
 
   function setSelectedIds(ids: readonly string[]) {
+    actions.retainWrapSelection(Object.fromEntries(ids.map(id => [id, true])));
     if (linkTarget && (ids.length !== 1 || ids[0] !== linkTarget.id)) closeLinkEditor();
     const crop = coreController.getAppState().croppingElementId;
     if (crop && (ids.length !== 1 || ids[0] !== crop)) finishCropMode();
@@ -514,6 +515,7 @@
       const activePointer = gesture?.pointerId;
       clearSnapping();
       paletteOpen = false;
+      actions.resetWrap();
       closeLinkEditor();
       gesture = null;
       finishCropMode();
@@ -568,6 +570,7 @@
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
       if (name === "deselect") return true;
+      if (name === "toggleWrap") return !collaborative && !state.editingGroupId && roots.length > 0 && roots.length === ids.length && roots.every(el => !el.locked && !el.groupIds.length && isNativeShape(el) && !document.elements.some(child => !child.isDeleted && child.locked && (child.frameId === el.id || el.boundElements?.some(ref => ref.id === child.id))));
       if (name === "clearCanvas") return !collaborative && document.elements.some(el => !el.isDeleted);
       if (name === "toggleTheme") return !!onThemeChange;
       if (name === "changeViewBackgroundColor") return !collaborative;
@@ -674,6 +677,7 @@
         }
       }
       coreController.setAppState(patch);
+      if (name !== "toggleWrap" && patch.selectedElementIds) actions.retainWrapSelection(patch.selectedElementIds);
       if (name === "hyperlink" && patch.showHyperlinkPopup === "editor") {
         const el = previous.elements.find(el => before.selectedElementIds[el.id] && !el.isDeleted);
         if (el) {
@@ -1029,6 +1033,7 @@
 
   function undo() {
     if (gesture || textEditor) return;
+    actions.resetWrap();
     if (editorSession.canUndo) {
       const previous = preserveGridPreferences(editorSession.undo(scene));
       coreController.setAppState({ lockedMultiSelections: lockedGroups(previous) });
@@ -1041,6 +1046,7 @@
 
   function redo() {
     if (gesture || textEditor) return;
+    actions.resetWrap();
     if (editorSession.canRedo) {
       const next = preserveGridPreferences(editorSession.redo(scene));
       coreController.setAppState({ lockedMultiSelections: lockedGroups(next) });
@@ -2506,6 +2512,7 @@
       </div>
     {/if}
     {#if selectedIds.length}
+      {#if !collaborative}<button onclick={() => actions.execute("toggleWrap")} title="W">{t("labels.toggleWrap")}</button>{/if}
       <button onclick={() => actions.execute("copyStyles")} disabled={selectedIds.length !== 1}>{t("labels.copyStyles")}</button>
       <button onclick={() => actions.execute("pasteStyles")} disabled={!styleTargets.length}>{t("labels.pasteStyles")}</button>
       {#if selectedIds.length === 2}

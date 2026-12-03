@@ -76,3 +76,6 @@ export { actionConvertIndependentShapeCore, canConvertIndependentShape } from ".
 export { actionLinkCore, isSafeNativeLink } from "./actions/hyperlinkCore";
 
 export { actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore } from "./actions/canvasActionsCore";
+
+export { AppWrap } from "./actions/wrapCore";
+export { actionToggleWrapCore } from "./actions/toggleWrapCore";

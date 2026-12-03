@@ -21,7 +21,7 @@ export class DocumentActionTransaction {
     this.baseline = new Map(this.scene.getElementsIncludingDeleted().map((el) => [el.id, structuredClone(el)]));
   }
 
-  adopt(name: ActionName, result: Exclude<ActionResult, false>): readonly ExcalidrawElement[] {
+  adopt(name: ActionName, result: Exclude<ActionResult, false>, restorableIds: ReadonlySet<string> = new Set()): readonly ExcalidrawElement[] {
     if (!result.elements) return this.source;
     const previous = new Map(this.source.map((el) => [el.id, el]));
     const ids = new Set(result.elements.map((el) => el.id));
@@ -45,7 +45,7 @@ export class DocumentActionTransaction {
         ((isConvertibleGenericType(old.type) && isConvertibleGenericType(candidate.type)) ||
          (isConvertibleLinearType(old.type) && isConvertibleLinearType(candidate.type)));
       if (old && ((old.type !== candidate.type && !approvedConversion) || !same(old.customData, candidate.customData) ||
-          (old.isDeleted && !candidate.isDeleted) ||
+          (old.isDeleted && !candidate.isDeleted && !(name === "toggleWrap" && restorableIds.has(old.id))) ||
           (old.locked && !lockAction && !(name === "clearCanvas" && same({ ...old, isDeleted: true, version: candidate.version, versionNonce: candidate.versionNonce, updated: candidate.updated, index: candidate.index }, candidate))) || (old.locked !== candidate.locked && !lockAction))) {
         throw new Error("Action modified protected element data");
       }
