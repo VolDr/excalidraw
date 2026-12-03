@@ -1,11 +1,10 @@
-import {
+import { CoreEditorSession,
   LinearElementEditor,
   normalizeText,
-  redrawTextBoundingBox,
 } from "@excalidraw/element";
 import type { ExcalidrawTextElement, ExcalidrawTextElementWithContainer } from "@excalidraw/element/types";
 import { nativeEditableComplexElbow } from "./complexElbow";
-import { nativeElementsMap, withNativeCoreScene } from "./coreAdapter";
+import { nativeElementsMap } from "./coreAdapter";
 import type { SceneFile } from "./scene";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -62,24 +61,19 @@ export const editNativeComplexElbowLabel = (
   scene: SceneFile,
   arrowId: string,
   value: string,
+  session?: CoreEditorSession<SceneFile>,
 ): SceneFile => {
   const arrow = nativeEditableComplexElbow(scene, arrowId);
   const oldText = nativeComplexElbowLabel(scene, arrowId);
   const originalText = normalizeText(value.trimEnd());
   if (!arrow || !oldText || !originalText ||
       originalText === oldText.originalText) return scene;
+  const core = session ?? new CoreEditorSession(scene);
   let next: SceneFile;
   try {
-    next = withNativeCoreScene(scene, (core) => {
-      const label = core.getNonDeletedElement(oldText.id);
-      const target = core.getNonDeletedElement(arrowId);
-      if (!target || !label || label.type !== "text" ||
-          target.type !== "arrow") return;
-      core.mutateElement(label, { originalText, text: originalText });
-      redrawTextBoundingBox(label, target, core);
-    });
-  } catch {
-    return scene;
+    next = core.previewCaptionDocument(scene, oldText.id, arrowId, originalText);
+  } finally {
+    if (!session) core.destroy();
   }
 
   const newArrow = nativeEditableComplexElbow(next, arrowId);
