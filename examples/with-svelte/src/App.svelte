@@ -3,7 +3,7 @@
   import NativeEditor from "./NativeEditor.svelte";
   import { WorkspaceStorage } from "./native/workspaceStorage";
   import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor } from "./native/room";
-  import { generateCollaborationLinkData, getCollaborationLinkData } from "@excalidraw/excalidraw/headless";
+  import { generateCollaborationLinkData, getCollaborationLinkData, languages, setLanguage, t } from "@excalidraw/excalidraw/headless";
   import { isNonDeletedElement } from "@excalidraw/element";
 
   import type { ExportSceneData } from "@excalidraw/excalidraw";
@@ -48,6 +48,9 @@
     let alive = true;
     const restore = async () => {
       try {
+        const russian = languages.find((lang) => lang.code === "ru-RU");
+        if (russian) await setLanguage(russian);
+        if (!alive) return;
         storage = new WorkspaceStorage();
         const saved = await storage.load();
         if (!alive) return;
@@ -334,6 +337,7 @@
     if (!file) {
       return;
     }
+    const before = committedScene;
     try {
       // Decode embedded scenes using the same metadata reader as React.
       // Keep the original JSON instead of discarding extensions during restore.
@@ -342,6 +346,9 @@
         : /\.svg$/i.test(file.name) ? "image/svg+xml" : file.type;
       const blob = mime === file.type ? file : new Blob([file], { type: mime });
       const imported = parseScene(await parseFileContents(blob));
+      if (room || roomBusy || committedScene !== before || scene !== committedScene) {
+        throw new Error("Рисунок изменился во время импорта. Откройте файл повторно.");
+      }
       scene = committedScene = imported;
       persistWorkspace();
       // Reset native undo history and recreate a loaded React editor.
@@ -373,8 +380,8 @@
         onchange={importFile}
         aria-label="Импортировать .excalidraw"
       />
-      <button disabled={!ready || !!roomLink || roomBusy} onclick={() => input.click()}>Открыть</button>
-      <button disabled={!ready || (!!roomLink && !roomReady)} onclick={saveFile}>Сохранить</button>
+      <button disabled={!ready || !!roomLink || roomBusy} onclick={() => input.click()}>{t("buttons.load")}</button>
+      <button disabled={!ready || (!!roomLink && !roomReady)} onclick={saveFile}>{t("buttons.exportJSON")}</button>
       <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
         PNG
       </button>
@@ -382,9 +389,9 @@
         SVG
       </button>
       <button onclick={toggleTheme}>
-        {theme === "light" ? "Тёмная тема" : "Светлая тема"}
+        {theme === "light" ? t("buttons.darkMode") : t("buttons.lightMode")}
       </button>
-      <button disabled={!ready || mode !== "native"} onclick={() => shareOpen = !shareOpen}>Совместная работа</button>
+      <button disabled={!ready || mode !== "native"} onclick={() => shareOpen = !shareOpen}>{t("labels.liveCollaboration")}</button>
       <div class="mode-buttons" role="group" aria-label="Выбор редактора">
         <button
           class:chosen={mode === "native"}
@@ -410,13 +417,13 @@
       {#if roomLink}
         <p>Комната: {roomState === "active" ? "подключена" : roomState === "connecting" ? "подключение" : "нет соединения"} · участников с курсорами: {roomCursors.length + 1}</p>
         <label>Ссылка с ключом <input readonly value={roomLink} /></label>
-        <button onclick={copyRoomLink}>Копировать ссылку</button>
+        <button onclick={copyRoomLink}>{t("buttons.copyLink")}</button>
         <button disabled={roomBusy} onclick={() => void leaveRoom()}>Выйти и сохранить комнату</button>
         <button disabled={roomBusy} onclick={() => void leaveRoom(true)}>Выйти без сохранения</button>
       {:else}
         <p>Новая комната передаёт текущий рисунок приглашённым участникам. При входе личная рабочая область остаётся отдельно.</p>
         <label>Имя <input bind:value={username} maxlength="64" /></label>
-        <button disabled={roomBusy || !ready} onclick={() => void startRoom(true)}>Создать комнату</button>
+        <button disabled={roomBusy || !ready} onclick={() => void startRoom(true)}>{t("buttons.createNewRoom")}</button>
         <label>Ссылка на комнату <input bind:value={joinLink} placeholder="https://…/#room=…" /></label>
         <button disabled={roomBusy || !ready || !joinLink.trim()} onclick={() => void startRoom(false)}>Войти</button>
       {/if}
@@ -431,7 +438,7 @@
 
   <main class="canvas-container">
     {#if !ready}
-      <p class="loading">Восстановление рабочей области…</p>
+      <p class="loading">{t("labels.loadingScene")}</p>
     {:else if roomLink && (!roomReady || roomBusy)}
       <p class="loading">Загрузка зашифрованной комнаты…</p>
     {:else if mode === "native"}
