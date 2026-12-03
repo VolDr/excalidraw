@@ -41,6 +41,7 @@ export function elementsInMarquee(
   scene: SceneFile,
   start: Point,
   end: Point,
+  resolveSelection?: (id: string) => readonly string[],
 ): string[] {
   const box = rectangleBetween(start, end);
   const fullyEnclosed = end.x < start.x;
@@ -49,9 +50,9 @@ export function elementsInMarquee(
   // ellipses, paths and group semantics. Only validated, selectable native
   // roots are passed into it: linked labels remain internal to their boxes.
   const candidates = scene.elements.filter(
-    (element) =>
+    (element) => !element.isDeleted && !element.locked &&
       !(element.type === "text" && element.containerId !== null) &&
-      selectionUnit(scene, element.id).length > 0,
+      (resolveSelection || selectionUnit(scene, element.id).length > 0),
   );
   const hits = elementsOverlappingBBox({
     elements: candidates,
@@ -63,7 +64,7 @@ export function elementsInMarquee(
   });
   const ids = new Set<string>();
   for (const element of hits) {
-    selectionUnit(scene, element.id).forEach((id) => ids.add(id));
+    (resolveSelection?.(element.id) ?? selectionUnit(scene, element.id)).forEach(id => ids.add(id));
   }
   return scene.elements
     .filter((element) => ids.has(element.id))
