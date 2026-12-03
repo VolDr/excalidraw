@@ -11,13 +11,13 @@ and production entry point are preserved until parity is established.
 
 | Area | Implemented | Remaining / not verified |
 | --- | --- | --- |
-| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | 77 shared actions and 14 host/history adapters registered; remaining specialized gesture and graph integration |
-| Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, object snapping, embedded/SVG and uncommon element editing, visual parity |
-| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag and click-built paths implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and multi-point arrow binding remain |
+| Shared core | Persistent controller/session; drag/resize/group/delete/order/layout/duplicate/style/typography/caption/crop commands; shared Select All eligibility, original grid action and extracted original action dispatcher | 78 shared actions and 14 host/history adapters; remaining specialized gesture and graph integration |
+| Rendering | Original static and interactive renderers, separate canvases, frame-batched rendering, shared selection/handle/cursor paint | Remaining guarded native gesture handles, full object snapping parity, embedded/SVG and uncommon element editing, visual parity |
+| Editing | Shapes, groups, arrows, captions, frames, eraser/lasso/laser, native clipboard, library, touch pinch, grid snapping and interactive raster crop (resize, pan, uncrop sides) | Multi-vertex drag, click-built paths, numeric stats and supported midpoint binding implemented; full selection/keyboard/stylus/tool behavior, arbitrary imported graph editing and multi-point arrow binding remain |
 | Files | JSON and embedded PNG/SVG scene import, PNG/SVG export, active-file Save/Save As using original browser filesystem, original clipboard interoperability for supported graphs | Legacy/malformed documents and cross-editor round-trip acceptance |
 | History | Existing offline ElementsDelta replay/snapshot fallback; room sessions use original Store and History with peer baseline synchronization and independent gesture cancellation | Concurrent edits, insert/delete/reorder, redo after peer edits and reconnect acceptance; consolidate offline history |
 | App | IndexedDB workspace and conservative one-time same-origin migration of original drawings, images, library and theme; original locale loader and some shared labels; native library panel and PWA configuration | Older/invalid storage recovery, language selection and all labels, install/file handler/share-target parity, accessibility, production deployment |
-| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Presence/idle/follow/viewport wired through original protocol; reconnect and conflict verification, two-client parity remain |
+| Collaboration | Original encrypted wire protocol, reconciliation, Firebase scene/file persistence, room links, original cursor/selection paint, snapshot backend; coalesced publishing and stale-connection guards | Presence/idle/follow/viewport and guarded reversible wrap wired; reconnect, conflict and two-client verification remain |
 | React removal | Headless package entry and original renderer/data operations without mounting React editor | Remove all transitive React runtime and fallback dependencies only after parity; original production app remains React |
 
 ## Architecture
@@ -35,7 +35,35 @@ and production entry point are preserved until parity is established.
 
 See [SVELTE_CORE_REUSE_AUDIT.md](./SVELTE_CORE_REUSE_AUDIT.md) for the detailed reuse inventory.
 
-## Continuation from 8fd9a795 (implementation only)
+## Continuation from d42f578 (implementation only)
+
+- Native registry includes 78 shared synchronous action definitions and 14
+  host/history adapters. The original midpoint snapping action now controls
+  supported straight-arrow and elbow endpoint binding, using the original
+  midpoint candidate and binding solver at current zoom. Grid/angle-lock
+  modifiers suppress midpoint snapping. Fixed empty-target elbow movement.
+- Original numeric statistics handlers for single elements, multiple
+  selections, groups, text and crop are shared between the React panels and
+  the native host. Native typed edits expose X/Y, width/height, rotation,
+  font size and grid step. Edits use the isolated DocumentActionTransaction
+  and one durable history commit; stale inputs are rejected after document
+  or selection changes. Grid step remains a local editor preference.
+  Mixed values and unsupported/locked targets are handled conservatively.
+  Drag-to-adjust statistics inputs and exact original panel styling remain.
+- Reversible wrapping is available in collaborative rooms for the previously
+  supported native selection scope. Container tombstones are authorized by
+  version and nonce; peer updates retain the restoration cache only when
+  its freed text and affected arrows still match the recorded revisions.
+  A relevant or ambiguous change discards the cache rather than restoring
+  stale relationships. This is not a new collaboration protocol.
+- Room commit ordering now uses original immutable fractional-index repair,
+  preserving untouched element identities instead of cloning every element.
+- No tests, builds, typecheck or CI were manually run. Full original
+  gesture/graph coverage, multi-point arrow binding, embeds, original
+  menu/dialog/mobile/accessibility/localization parity, React-free runtime,
+  history consolidation, measured performance and acceptance remain open.
+
+## Continuation from 8fd9a795 (historical implementation status)
 
 - Point editing applies a selected set of vertex positions through one original
   LinearElementEditor.movePoints operation; validated stationary points,
