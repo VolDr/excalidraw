@@ -142,10 +142,13 @@ export function dragLinearPoints(
   scene: SceneFile, id: string, indices: readonly number[], referenceIndex: number,
   start: Point, pointer: Point, gridSize: NullableGridSize, angleLocked: boolean,
   session?: CoreEditorSession<SceneFile>,
+  binding?: { enabled: boolean; altKey: boolean },
 ): SceneFile {
   const element = scene.elements.find(el => el.id === id);
   if (!element || !(session ? canEditCoreLinearGraph(scene.elements, element) : canEditLinearPoints(element)) ||
-      (element.type !== "line" && element.type !== "arrow") || !canEditCoreLinearIndices(element, indices) || !indices.includes(referenceIndex)) return scene;
+      (element.type !== "line" && element.type !== "arrow") || !indices.includes(referenceIndex)) return scene;
+  const endpoint = !!session && !!binding && element.type === "arrow" && indices.length === 1 && (referenceIndex === 0 || referenceIndex === element.points.length - 1);
+  if (!endpoint && !canEditCoreLinearIndices(element, indices)) return scene;
   try {
     const map = nativeElementsMap(scene);
     const reference = LinearElementEditor.getPointAtIndexGlobalCoordinates(element, referenceIndex, map);
@@ -156,6 +159,7 @@ export function dragLinearPoints(
     );
     const local = element.points[referenceIndex];
     const target = LinearElementEditor.getPointGlobalCoordinates(element, pointFrom<LocalPoint>(local[0] + delta[0], local[1] + delta[1]), map);
+    if (endpoint && session && binding) return session.previewLinearDocument(scene, id, { kind: "endpoint", index: referenceIndex, target: { x: target[0], y: target[1] }, pointer, bindingEnabled: binding.enabled, altKey: binding.altKey, angleLocked, gridSize });
     return translateLinearPoints(scene, id, indices, { x: target[0] - reference[0], y: target[1] - reference[1] }, session);
   } catch { return scene; }
 }
