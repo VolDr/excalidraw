@@ -68,7 +68,6 @@
   import {
     appendNativeArrow,
     canReconnectNativeArrow,
-    isNativeLinkedArrow,
     isNativeMultiLinkedArrow,
     nativeMultiLinkedPoints,
     moveNativeMultiLinkedPoint,
@@ -121,7 +120,6 @@
     type Endpoint,
   } from "./native/lines";
   import {
-    duplicateSelection,
     elementsInMarquee,
     rectangleBetween,
   } from "./native/selection";
@@ -1096,13 +1094,6 @@
     getInterface: currentEditorInterface,
     canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag && !helpOpen && !linkPicker && !multiTouch,
     history: direction => direction === "undo" ? undo() : redo(),
-    duplicateComplex: (document, state) => {
-      const ids = Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]);
-      if (nativeStyleTargets(document, ids).length === ids.length) return undefined;
-      const result = duplicateSelection(document, ids, 24, editorSession);
-      if (result.ids.length !== ids.length || result.scene === document) return false;
-      return { elements: result.scene.elements, appState: { selectedElementIds: Object.fromEntries(result.ids.map(id => [id, true])), selectedGroupIds: {}, editingGroupId: null }, captureUpdate: CaptureUpdateAction.IMMEDIATELY };
-    },
     hostCommand: (name, value) => {
       switch (name) {
         case "copy": if (value instanceof ClipboardEvent) copySelected(value); break;
@@ -1176,13 +1167,29 @@
       if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) {
         return viewSize.x > 0 && viewSize.y > 0 && (!name.startsWith("zoomToFit") || document.elements.some(el => !el.isDeleted));
       }
-      if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && roots.length === ids.length &&
-        (nativeStyleTargets(document, ids).length === ids.length || editableSelection(document, ids).length === ids.length ||
-          (roots.length === 1 && roots[0].type === "frame" && !roots[0].locked));
-      if (name === "deleteSelectedElements") {
-        if (!ids.length || roots.length !== ids.length) return false;
-        const eligible = new Set(editableSelection(document, ids));
-        return roots.every(el => !el.locked && (el.type === "frame" || (el.type === "stickynote" && !!nativeStyleTarget(document, el.id, state.editingGroupId)) || eligible.has(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+      if (name === "duplicateSelection" || name === "deleteSelectedElements") {
+        if (!ids.length || roots.length !== ids.length || roots.some(el => el.locked)) return false;
+        // The original actions own group/frame/binding expansion. Check the
+        // actual selection closure rather than a list of supported shape kinds.
+        // DocumentActionTransaction validates the resulting graph and locks.
+        const selected = new Set(ids);
+        const live = document.elements.filter(el => !el.isDeleted);
+        const groups = new Set(Object.keys(state.selectedGroupIds).filter(id => state.selectedGroupIds[id]));
+        for (const el of live) if (el.groupIds.some(id => groups.has(id))) {
+          if (!isBoundToContainer(el) && !selected.has(el.id)) return false;
+          selected.add(el.id);
+        }
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const el of live) if (!selected.has(el.id) &&
+              ((el.frameId && selected.has(el.frameId)) ||
+                (el.type === "text" && el.containerId && selected.has(el.containerId)))) {
+            selected.add(el.id);
+            changed = true;
+          }
+        }
+        return !live.some(el => selected.has(el.id) && el.locked);
       }
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
