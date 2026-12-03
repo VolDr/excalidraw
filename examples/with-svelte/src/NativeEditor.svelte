@@ -8,7 +8,7 @@
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
 
-  import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { FONT_FAMILY, getFontFamilyString, getFontString, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, CaptureUpdateAction, CoreEditorSession, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
@@ -341,18 +341,35 @@
     const letters = typeof config.letterKey === "string" ? [config.letterKey] : config.letterKey ?? [];
     return [...letters.map(key => getShortcutKey(config.shiftKey ? `Shift+${key.toUpperCase()}` : key.toUpperCase())), ...(config.numericKey ? [config.numericKey] : [])].join(` ${t("helpDialog.or")} `);
   }
-  function setTool(nextTool: NativeTool) {
+  function setTool(nextTool: NativeTool, toggle = false, arrowType?: AppState["currentItemArrowType"]) {
     if (statsDrag) return;
-    if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
+    const state = coreController.getAppState();
+    if (state.viewModeEnabled && nextTool !== "hand" && nextTool !== "laser") return;
     if (multiDraft && nextTool !== tool) finishMultiDraft(false);
-    if (nextTool !== "selection") { activeEmbed = null; finishCropMode(); coreController.setAppState({ selectedLinearElement: null }); }
-    coreController.setActiveTool({
-      type: nextTool === "elbow" ? "arrow" : nextTool,
-      customType: null,
-      locked: false,
-      fromSelection: false,
-      lastActiveTool: null,
-    }, nextTool === "elbow" ? "elbow" : "round");
+    const nextType = nextTool === "elbow" ? "arrow" : nextTool;
+    // Switching away from an arrow must not reset its current routing mode.
+    const routing = arrowType ?? (nextTool === "elbow" ? "elbow" : nextTool === "arrow" && !toggle && state.currentItemArrowType === "elbow" ? "round" : state.currentItemArrowType);
+    coreController.activateTool({ type: nextType }, { toggle, arrowType: routing });
+    const active = coreController.getAppState().activeTool.type;
+    if (active !== "selection" && active !== "lasso") {
+      activeEmbed = null; finishCropMode(); coreController.setAppState({ selectedLinearElement: null });
+    }
+  }
+  function finishDrawing() {
+    const state = coreController.getAppState();
+    if (!state.activeTool.locked) {
+      // Finalization runs before pointer-up releases the host gesture.
+      coreController.activateTool({ type: state.preferredSelectionTool.type, locked: false, lastActiveTool: null });
+    } else {
+      setSelectedIds([]);
+    }
+  }
+  function toggleToolLock() {
+    if (gesture || statsDrag || textEditor || multiDraft || appState.viewModeEnabled) return;
+    const state = coreController.getAppState();
+    coreController.activateTool(state.activeTool.locked
+      ? { type: state.preferredSelectionTool.type, locked: false, lastActiveTool: null }
+      : { ...state.activeTool, locked: true });
   }
 
   function setSelectedIds(ids: readonly string[]) {
@@ -465,7 +482,7 @@
         }
       }
     }
-    if (returnToSelection) setTool("selection");
+    if (returnToSelection) finishDrawing();
   }
 
   function previewMultiDraft(point?: Point) {
@@ -927,6 +944,8 @@
     endpoint: Endpoint | null;
     pointIndex: number | null;
     pointIndices?: readonly number[];
+    pointBaseline?: SceneFile;
+    priorLinearSelection?: AppState["selectedLinearElement"];
     initialSelection: string[];
     draft: ExcalidrawElement | null;
     changed: boolean;
@@ -1601,10 +1620,10 @@
         : existing?.type === "text" && !existing.autoResize
           ? existing.width
           : null,
-      fontSize: existing?.type === "text" ? existing.fontSize : 20,
-      fontFamily: existing?.type === "text" ? existing.fontFamily : DEFAULT_FONT_FAMILY,
+      fontSize: existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize,
+      fontFamily: existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily,
       lineHeight: existing?.type === "text" ? existing.lineHeight : 1.25,
-      textAlign: existing?.type === "text" ? existing.textAlign : "left",
+      textAlign: existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign,
     };
     await tick();
     textInput?.focus();
@@ -1647,11 +1666,11 @@
         setSelectedIds([editor.id]);
       }
     } else {
-      const element = createText(editor.at, value);
+      const element = createText(editor.at, value, coreController.getAppState());
       commit(scene, { ...scene, elements: [...scene.elements, element] });
       setSelectedIds([element.id]);
     }
-    setTool("selection");
+    finishDrawing();
   }
 
   function textKeyDown(event: KeyboardEvent) {
@@ -2257,7 +2276,16 @@
             event.preventDefault();
             const next = insertLinearMidpoint(scene, el.id, segment);
             if (next !== scene) {
-              commit(scene, next);
+              // A midpoint insertion and its drag are one undoable operation.
+              viewport.setPointerCapture(event.pointerId);
+              gesture = {
+                pointerId: event.pointerId, action: "endpoint", start, original: scene, latest: next,
+                initialPan: { ...pan }, id: el.id, ids: [el.id], handle: null,
+                endpoint: null, pointIndex: segment + 1, pointIndices: [segment + 1],
+                pointBaseline: next, priorLinearSelection: lineEditor,
+                initialSelection: [...selectedIds], draft: null, changed: true, points: [start], pressures: [],
+              };
+              onChange(next);
               coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: [segment + 1] } });
             }
             return;
@@ -2434,8 +2462,8 @@
       if (action === "draw") start = drawingPoint(start, event);
       setSelectedIds([]);
       draft = action === "free"
-        ? createFreeDraw([start], [event.pressure], { simulatePressure: event.pressure === 0.5, pointerType: event.pointerType })
-        : createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, start, start);
+        ? createFreeDraw([start], [event.pressure], { simulatePressure: event.pressure === 0.5, pointerType: event.pointerType }, appState)
+        : createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, start, start, appState);
       preview = draft;
     }
     gesture = {
@@ -2517,9 +2545,7 @@
     // Returning to the gesture origin must restore the original scene,
     // not accidentally commit the previous non-zero preview.
     if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment", "crop"].includes(g.action)) {
-      if (g.latest !== g.original) onChange(g.original);
-      g.latest = g.original;
-      g.changed = false;
+      applyGesturePreview(g, g.pointBaseline ?? g.original);
       showSnapLines([]);
       return;
     }
@@ -2611,7 +2637,7 @@
             !g.pointIndices && g.pointIndex === element.points.length - 1 ? "end" : null)
           : null;
         const next = g.pointIndices
-          ? translateLinearPoints(g.original, g.id, g.pointIndices, { x: dx, y: dy })
+          ? translateLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices, { x: dx, y: dy })
           : ordinaryEnd
           ? reconnectNativeEndpoint(g.original, g.id, ordinaryEnd, point, bindingEnabled(event), bindingSnapping(event))
           : g.endpoint && element && isNativeOrbitLinkedArrow(g.original, element)
@@ -2650,7 +2676,7 @@
         added = true;
       }
       if (!added) return;
-      const shape = createFreeDraw(g.points, g.pressures, { simulatePressure: g.draft.simulatePressure, pointerType: event.pointerType });
+      const shape = createFreeDraw(g.points, g.pressures, { simulatePressure: g.draft.simulatePressure, pointerType: event.pointerType }, appState);
       preview = {
         ...shape,
         id: g.draft.id,
@@ -2660,7 +2686,7 @@
     } else if (g.action === "draw" && tool === "frame") {
       preview = nativeFrameFromDrag(g.start, drawingPoint(point, event));
     } else if (g.action === "draw" && g.draft) {
-      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, drawingPoint(point, event));
+      const shape = createShape((tool === "elbow" ? "arrow" : tool) as NativeShape, g.start, drawingPoint(point, event), appState);
       preview = {
         ...shape,
         id: g.draft.id,
@@ -2729,7 +2755,7 @@
           elements: [...g.original.elements, preview],
         });
         setSelectedIds([preview.id]);
-        setTool("selection");
+        finishDrawing();
       }
     } else if (g.action === "draw" && tool === "frame" && preview) {
       const created = createNativeFrameWithCore(
@@ -2738,7 +2764,7 @@
       if (created) {
         commit(g.original, created.scene);
         setSelectedIds([created.frame.id]);
-        setTool("selection");
+        finishDrawing();
       }
     } else if (g.action === "draw" && preview?.type === "embeddable") {
       openEmbedEditor(preview, false, g.original);
@@ -2776,7 +2802,7 @@
         }
         commit(g.original, next);
         setSelectedIds([preview.id]);
-        setTool("selection");
+        finishDrawing();
       }
     }
     clearSnapping();
@@ -2805,6 +2831,7 @@
     ) {
       onChange(g.original);
     }
+    if (g.priorLinearSelection) coreController.setAppState({ selectedLinearElement: g.priorLinearSelection });
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (g.action === "pan") coreController.setViewport(zoom, g.initialPan);
     if (g.action === "select" || g.action === "lasso") {
@@ -2915,7 +2942,9 @@
         setSelectedIds([]);
       }
       preview = null;
-      setTool("selection");
+      const state = coreController.getAppState();
+      if (state.activeTool.type === "hand" || state.activeTool.type === "eraser") setTool(state.activeTool.type, true);
+      else coreController.activateTool({ type: state.preferredSelectionTool.type, locked: false, lastActiveTool: null });
       return;
     }
     const nudges: Record<string, Point> = {
@@ -2941,12 +2970,17 @@
     if (cmd || event.altKey) {
       return;
     }
+    if (event.key.toLowerCase() === "q" && !event.shiftKey) { event.preventDefault(); if (!event.repeat) toggleToolLock(); return; }
     const nextTool = event.shiftKey && event.key.toLowerCase() === "a" ? "elbow" : findToolByKey(event.key, appState.preferredSelectionTool.type, event.shiftKey);
     if (nextTool === "image") { event.preventDefault(); imageInput?.click(); return; }
     if (!nextTool || ["stickynote", "bucketfill", "autoshape"].includes(nextTool)) return;
     if (editingGroupId && (nextTool === "eraser" || nextTool === "frame")) return;
     event.preventDefault();
-    setTool(nextTool as NativeTool);
+    if (event.repeat) return;
+    if (nextTool === "arrow" && appState.activeTool.type === "arrow") {
+      const routing = appState.currentItemArrowType === "sharp" ? "round" : appState.currentItemArrowType === "round" ? "elbow" : "sharp";
+      setTool("arrow", true, routing);
+    } else setTool(nextTool as NativeTool, true);
   }
 
   onMount(() => {
@@ -3066,6 +3100,7 @@
       aria-label={t("toolBar.image")}
     />
     <button onclick={() => imageInput.click()} title={`${t("toolBar.image")} (${toolShortcut("image")})`}>{t("toolBar.image")}</button>
+    <button aria-pressed={appState.activeTool.locked} title={`${t("labels.preferences_toolLock")} (Q)`} onclick={toggleToolLock}>{t("labels.preferences_toolLock")}</button>
     <button aria-pressed={appState.penMode} onclick={() => coreController.setAppState({ penMode: !appState.penMode, penDetected: true })}>{t("toolBar.penMode")}</button>
     <button onclick={() => helpOpen = true} title={`${t("helpDialog.shortcuts")} (?)`}>{t("helpDialog.title")}</button>
     <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>{t("toolBar.library")} ({library.length})</button>
