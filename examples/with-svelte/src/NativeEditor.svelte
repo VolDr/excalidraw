@@ -6,7 +6,7 @@
 
   import type { ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { CoreEditorSession, elementWithCanvasCache, getCommonBounds, isNonDeletedElement, ShapeCache, charWidth } from "@excalidraw/element";
-  import { Fonts, renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
+  import { t, Fonts, renderStaticScene, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints } from "@excalidraw/excalidraw/headless";
   import type { LibraryItem, LibraryItems } from "@excalidraw/excalidraw/types";
   import type { StaticSceneRenderConfig } from "@excalidraw/excalidraw/scene/types";
   import type { RoomCursor } from "./native/room";
@@ -1923,20 +1923,20 @@
 <div class="native-shell">
   <div class="native-toolbar" aria-label="Инструменты Svelte">
     {#each [
-      ["selection", "Выделение"],
-      ["lasso", "Лассо"],
-      ["laser", "Лазер"],
-      ["rectangle", "Прямоугольник"],
-      ["ellipse", "Эллипс"],
-      ["diamond", "Ромб"],
-      ["line", "Линия"],
-      ["arrow", "Стрелка"],
-      ["elbow", "Угловая"],
-      ["freedraw", "Карандаш"],
-      ["eraser", "Ластик"],
-      ["frame", "Рамка"],
-      ["text", "Текст"],
-      ["hand", "Рука"],
+      ["selection", t("toolBar.selection")],
+      ["lasso", t("toolBar.lasso")],
+      ["laser", t("toolBar.laser")],
+      ["rectangle", t("toolBar.rectangle")],
+      ["ellipse", t("toolBar.ellipse")],
+      ["diamond", t("toolBar.diamond")],
+      ["line", t("toolBar.line")],
+      ["arrow", t("toolBar.arrow")],
+      ["elbow", t("labels.arrowtype_elbowed")],
+      ["freedraw", t("toolBar.freedraw")],
+      ["eraser", t("toolBar.eraser")],
+      ["frame", t("toolBar.frame")],
+      ["text", t("toolBar.text")],
+      ["hand", t("toolBar.hand")],
     ] as item}
       <button
         class:active={tool === item[0]}
@@ -1962,13 +1962,13 @@
       onchange={importImage}
       aria-label="Выбрать изображение"
     />
-    <button onclick={() => imageInput.click()}>Изображение</button>
-    <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>Библиотека ({library.length})</button>
+    <button onclick={() => imageInput.click()}>{t("toolBar.image")}</button>
+    <button aria-pressed={libraryOpen} onclick={() => libraryOpen = !libraryOpen}>{t("toolBar.library")} ({library.length})</button>
     <button
       disabled={!selectedIds.length || !!editingGroupId}
       onclick={wrapSelectedInFrame}
       title="Поместить выделение в оригинальный Excalidraw Frame"
-    >В рамку</button>
+    >{t("labels.wrapSelectionInFrame")}</button>
     {#if selectedFrame}
       <label>
         Название рамки
@@ -1985,7 +1985,7 @@
       <button
         onclick={removeSelectedFrame}
         title="Удалить рамку и сохранить ее содержимое"
-      >Убрать рамку</button>
+      >{t("labels.removeFrame")}</button>
     {/if}
     {#if recoverableLinks}
       <button
@@ -2018,11 +2018,11 @@
         title="Преобразовать обычную стрелку в маршрутизируемую через ядро Excalidraw"
       >↳ Угловая стрелка</button>
     {/if}
-    <button disabled={!undoAvailable} onclick={undo} title="Отменить (Ctrl+Z)">↶</button>
-    <button disabled={!redoAvailable} onclick={redo} title="Повторить (Ctrl+Shift+Z)">↷</button>
-    <button disabled={!selectedIds.length} onclick={duplicate} title="Дублировать (Ctrl+D)">Дублировать</button>
-    <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title="Группировать (Ctrl+G)">Группа</button>
-    <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title="Разгруппировать (Ctrl+Shift+G)">Разгруппа</button>
+    <button disabled={!undoAvailable} onclick={undo} title={t("buttons.undo") + " (Ctrl+Z)"}>↶</button>
+    <button disabled={!redoAvailable} onclick={redo} title={t("buttons.redo") + " (Ctrl+Shift+Z)"}>↷</button>
+    <button disabled={!selectedIds.length} onclick={duplicate} title="Дублировать (Ctrl+D)">{t("labels.duplicateSelection")}</button>
+    <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title="Группировать (Ctrl+G)">{t("labels.group")}</button>
+    <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title="Разгруппировать (Ctrl+Shift+G)">{t("labels.ungroup")}</button>
     {#if editingGroupId}
       <button
         onclick={() => {
@@ -2299,7 +2299,7 @@
         bind:this={libraryInput} onchange={importLibrary} aria-label="Импорт библиотеки" />
       <button onclick={() => libraryInput.click()}>Импорт библиотеки</button>
       <button disabled={!library.length} onclick={exportLibrary}>Экспорт библиотеки</button>
-      <button disabled={!selectedIds.length} onclick={saveSelectionToLibrary}>Добавить выделение</button>
+      <button disabled={!selectedIds.length} onclick={saveSelectionToLibrary}>{t("labels.addToLibrary")}</button>
       {#each library as item, index (item.id)}
         <div role="group" aria-label={item.name || "Элемент " + (index + 1)}>
           <button onclick={() => insertLibraryItem(item)}>{item.name || "Элемент " + (index + 1)} ({item.elements.length})</button>
@@ -2315,7 +2315,7 @@
     class:text-tool={tool === "text"}
     role="application"
     tabindex="0"
-    aria-label="Нативный холст Excalidraw"
+    aria-label={t("labels.drawingCanvas")}
     bind:this={viewport}
     onpointerdown={pointerDown}
     onpointermove={pointerMove}
