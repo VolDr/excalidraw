@@ -1,5 +1,6 @@
 import {
   ActionManagerCore, DocumentActionTransaction, gridModeActionCore,
+  actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore, undoActionMetadata, redoActionMetadata,
   actionSelectAllCore, actionGroupCore, actionUngroupCore,
   actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore,
@@ -21,6 +22,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionSelectAllElementsInFrameCore, actionRemoveAllElementsFromFrameCore, actionupdateFrameRenderingCore, actionWrapSelectionInFrameCore, actionUnbindTextCore, actionBindTextCore, actionWrapTextInContainerCore, actionTextAutoResizeCore, actionCopyStylesCore, actionPasteStylesCore, actionToggleCropEditorCore, actionTogglePolygonCore,
   actionFlipHorizontalCore, actionFlipVerticalCore, actionDuplicateSelectionCore, actionDeleteSelectedCore, actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore,
   gridModeActionCore, actionSelectAllCore, actionGroupCore, actionUngroupCore,
   actionSendBackwardCore, actionBringForwardCore, actionSendToBackCore, actionBringToFrontCore,
@@ -92,7 +94,7 @@ export function createNativeActionRuntime(options: Options) {
       ...action,
       perform: (elements, state, value, app) => {
         current().name = action.name;
-        return (action as NativeAction).perform(elements, state, value, app);
+        return (action as NativeAction).perform.call(action, elements, state, value, app);
       },
     });
   }

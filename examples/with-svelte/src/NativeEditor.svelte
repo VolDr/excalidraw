@@ -21,8 +21,6 @@
   import {
     createNativeFrameWithCore,
     nativeFrameFromDrag,
-    wrapNativeSelectionInFrame,
-    unwrapNativeFrame,
     renameNativeFrame,
   } from "./native/frames";
   import {
@@ -470,6 +468,18 @@
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
+      if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked;
+      if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
+        roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
+      if (name === "bindText") return !state.editingGroupId && roots.length === 2 && roots.every(el => !el.locked && !el.groupIds.length && !el.frameId && !el.boundElements?.length) &&
+        roots.some(el => el.type === "text" && !el.containerId) && roots.some(el => ["rectangle","diamond","ellipse"].includes(el.type));
+      if (name === "unbindText") return roots.length === 1 && !!nativeEditableLabel(document, roots[0]) && !roots[0].locked && !roots[0].groupIds.length && !roots[0].frameId;
+      if (name === "wrapTextInContainer") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "text" && !el.containerId);
+      if (name === "autoResize") return roots.length === 1 && roots[0].type === "text" && !roots[0].autoResize && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
+      if (name === "togglePolygon") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "line");
+      if (name === "cropEditor") return roots.length === 1 && roots[0].type === "image" && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId) && !!roots[0].fileId && !!imageCache.get(roots[0].fileId);
+      if (name === "copyStyles") return roots.length === 1;
+      if (name === "pasteStyles") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "undo") return undoAvailable;
       if (name === "redo") return redoAvailable;
       if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) {
@@ -477,7 +487,7 @@
       }
       if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && nativeStyleTargets(document, ids).length === ids.length;
       if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
-        roots.every(el => !el.locked && (editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
+        roots.every(el => !el.locked && (el.type === "frame" || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
       if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
@@ -836,7 +846,7 @@
     }
     const element = nativeStyleTarget(scene, selectedId, editingGroupId);
     if (element?.type !== "image" || !element.fileId || !imageCache.get(element.fileId)) return;
-    coreController.setAppState({ croppingElementId: element.id, isCropping: false });
+    actions.execute("cropEditor");
     viewport.focus({ preventScroll: true });
   }
   function cropHandleAt(point: Point, pointerType: string) {
@@ -876,22 +886,8 @@
     if (next !== scene) commit(scene, next);
   }
 
-  function wrapSelectedInFrame() {
-    if (gesture || textEditor || editingGroupId) return;
-    const wrapped = wrapNativeSelectionInFrame(scene, selectedIds);
-    if (!wrapped) return;
-    commit(scene, wrapped.scene);
-    setSelectedIds([wrapped.frame.id]);
-  }
-
-  function removeSelectedFrame() {
-    if (gesture || textEditor || !selectedId) return;
-    const next = unwrapNativeFrame(scene, selectedId);
-    if (next !== scene) {
-      commit(scene, next);
-      setSelectedIds([]);
-    }
-  }
+  function wrapSelectedInFrame() { actions.execute("wrapSelectionInFrame"); }
+  function removeSelectedFrame() { actions.execute("deleteSelectedElements", { withFrameChildren: false }); }
 
   function groupSelected() { actions.execute("group"); }
   function ungroupSelected() { actions.execute("ungroup"); }
@@ -1754,7 +1750,7 @@
   function pointerMove(event: PointerEvent, publish = true) {
     lastPointerMoveEvent = event;
     lastPointerMoveCoords = getPoint(event);
-    if (trackTouchMove(event)) return;
+    if (publish && trackTouchMove(event)) return;
     if (publish) publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
@@ -2250,6 +2246,8 @@
         onclick={removeSelectedFrame}
         title="Удалить рамку и сохранить ее содержимое"
       >{t("labels.removeFrame")}</button>
+      <button onclick={() => actions.execute("selectAllElementsInFrame")}>{t("labels.selectAllElementsInFrame")}</button>
+      <button onclick={() => actions.execute("removeAllElementsFromFrame")}>{t("labels.removeAllElementsFromFrame")}</button>
     {/if}
     {#if recoverableLinks}
       <button
@@ -2342,6 +2340,25 @@
         <button onclick={() => moveLayer("forward")} title="На один слой вперед (Ctrl+])">→</button>
         <button onclick={() => moveLayer("top")} title="На передний план (Ctrl+Shift+])">⇥</button>
       </div>
+    {/if}
+    {#if selectedIds.length}
+      <button onclick={() => actions.execute("copyStyles")} disabled={selectedIds.length !== 1}>{t("labels.copyStyles")}</button>
+      <button onclick={() => actions.execute("pasteStyles")} disabled={!styleTargets.length}>{t("labels.pasteStyles")}</button>
+      {#if selectedIds.length === 2}
+        <button onclick={() => actions.execute("bindText")}>{t("labels.bindText")}</button>
+      {/if}
+      {#if selectedId && scene.elements.some(el => el.id === selectedId && !!nativeEditableLabel(scene, el))}
+        <button onclick={() => actions.execute("unbindText")}>{t("labels.unbindText")}</button>
+      {/if}
+      {#if styleTargets.length && styleTargets.every(el => el.type === "text")}
+        <button onclick={() => actions.execute("wrapTextInContainer")}>{t("labels.createContainerFromText")}</button>
+        {#if styleTarget?.type === "text" && !styleTarget.autoResize}
+          <button onclick={() => actions.execute("autoResize")}>{t("labels.autoResize")}</button>
+        {/if}
+      {/if}
+      {#if styleTargets.length && styleTargets.every(el => el.type === "line" && el.points.length >= 4)}
+        <button onclick={() => actions.execute("togglePolygon")}>{styleTargets.every(el => el.type === "line" && el.polygon) ? t("labels.polygon.breakPolygon") : t("labels.polygon.convertToPolygon")}</button>
+      {/if}
     {/if}
     {#if styleTarget}
       <div class="native-style-controls" role="group" aria-label="Свойства выделенного элемента">

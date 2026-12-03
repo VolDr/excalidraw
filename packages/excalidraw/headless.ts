@@ -47,3 +47,10 @@ export { actionDuplicateSelectionCore } from "./actions/duplicateSelectionCore";
 export { actionDeleteSelectedCore } from "./actions/deleteSelectedCore";
 export { actionZoomInCore, actionZoomOutCore, actionResetZoomCore, actionZoomToFitSelectionInViewportCore, actionZoomToFitSelectionCore, actionZoomToFitCore } from "./actions/navigationCore";
 export { undoActionMetadata, redoActionMetadata } from "./actions/historyActionCore";
+
+export * from "./actions/frameActionsCore";
+export * from "./actions/boundTextActionsCore";
+export * from "./actions/textAutoResizeCore";
+export * from "./actions/styleClipboardCore";
+export * from "./actions/cropActionCore";
+export * from "./actions/polygonActionCore";
