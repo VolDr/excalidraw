@@ -7,7 +7,7 @@ import { isNonDeletedElement } from "@excalidraw/element";
 import type { ElementsMap, NonDeletedExcalidrawElement } from "@excalidraw/element/types";
 import type { AppState } from "@excalidraw/excalidraw/types";
 import type { Point, SceneFile } from "./scene";
-import type { Handle } from "./transforms";
+import type { CoreHandle } from "./transforms";
 
 const empty = () => ({ snapOffset: { x: 0, y: 0 }, snapLines: [] as SnapLine[] });
 
@@ -46,7 +46,7 @@ export class NativeSnapSession {
     if (this.selected.some(el => el.type === "arrow" || el.type === "frame" || el.type === "magicframe")) return empty();
     return snapDraggedElements(this.elements, { ...offset }, host, event, this.map);
   }
-  resize(state: AppState, event: PointerEvent, offset: Point, handle: Handle, latest?: SceneFile) {
+  resize(state: AppState, event: PointerEvent, offset: Point, handle: CoreHandle, latest?: SceneFile) {
     if (handle === "rotate" || event.shiftKey || event.altKey || !this.selected.length ||
         this.selected.some(el => el.angle !== 0 || el.type === "arrow" || el.type === "line")) return empty();
     const ids = new Set(this.selected.map(el => el.id));
