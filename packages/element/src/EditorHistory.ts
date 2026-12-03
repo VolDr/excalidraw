@@ -101,6 +101,7 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
   target: TDoc,
   delta: ElementsDelta | null,
   direction: "undo" | "redo",
+  reuseImmutableElements = false,
 ): TDoc | null => {
   if (
     !delta ||
@@ -134,7 +135,7 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
     // Only the private replay result may contain nested objects from the
     // delta or history target. Preserve unchanged live element identities;
     // clone changed elements before returning them to the host.
-    const live = new Map(current.elements.map(el => [el.id, el]));
+    const live = new Map(reuseImmutableElements ? current.elements.map(el => [el.id, el] as const) : []);
     const restored = elements.map(el => {
       const previous = live.get(el.id);
       return previous && previous.version === el.version && previous.versionNonce === el.versionNonce &&
@@ -222,7 +223,7 @@ export class CoreEditorHistory<
       delta: entry.delta,
     });
     return (
-      applyCoreDelta(current, entry.snapshot, entry.delta, "undo") ??
+      applyCoreDelta(current, entry.snapshot, entry.delta, "undo", this.options.immutableInputs) ??
       structuredClone(entry.snapshot)
     );
   }
@@ -237,7 +238,7 @@ export class CoreEditorHistory<
       delta: entry.delta,
     });
     return (
-      applyCoreDelta(current, entry.snapshot, entry.delta, "redo") ??
+      applyCoreDelta(current, entry.snapshot, entry.delta, "redo", this.options.immutableInputs) ??
       structuredClone(entry.snapshot)
     );
   }
