@@ -178,8 +178,13 @@ function restoreHistoryState<TDoc extends CoreEditorDocumentLike>(
 ) {
   if (!replay || !entry.stateDelta) return;
   const delta = direction === "undo" ? entry.stateDelta.inverse() : entry.stateDelta;
-  const [state] = delta.applyTo(replay.current, toElementsMap(next.elements));
-  replay.restore(state);
+  try {
+    const [state] = delta.applyTo(replay.current, toElementsMap(next.elements));
+    replay.restore(state);
+  } catch {
+    // An imported selection can be stale or malformed; never lose a valid
+    // document undo/redo because transient editor state cannot be restored.
+  }
 }
 
 /**
