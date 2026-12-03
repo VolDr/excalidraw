@@ -104,7 +104,6 @@
     type SceneFile,
   } from "./native/scene";
   import {
-    deleteSelection,
     coreAvailableHandles,
     pickCoreAvailableHandle,
     isBoxTransformable,
@@ -1048,6 +1047,13 @@
     getInterface: currentEditorInterface,
     canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag && !helpOpen && !multiTouch,
     history: direction => direction === "undo" ? undo() : redo(),
+    duplicateComplex: (document, state) => {
+      const ids = Object.keys(state.selectedElementIds).filter(id => state.selectedElementIds[id]);
+      if (nativeStyleTargets(document, ids).length === ids.length) return undefined;
+      const result = duplicateSelection(document, ids, 24, editorSession);
+      if (result.ids.length !== ids.length || result.scene === document) return false;
+      return { elements: result.scene.elements, appState: { selectedElementIds: Object.fromEntries(result.ids.map(id => [id, true])), selectedGroupIds: {}, editingGroupId: null }, captureUpdate: CaptureUpdateAction.IMMEDIATELY };
+    },
     hostCommand: (name, value) => {
       switch (name) {
         case "copy": if (value instanceof ClipboardEvent) copySelected(value); break;
@@ -1114,7 +1120,9 @@
       if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) {
         return viewSize.x > 0 && viewSize.y > 0 && (!name.startsWith("zoomToFit") || document.elements.some(el => !el.isDeleted));
       }
-      if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && nativeStyleTargets(document, ids).length === ids.length;
+      if (name === "duplicateSelection") return !state.editingGroupId && ids.length > 0 && roots.length === ids.length &&
+        (nativeStyleTargets(document, ids).length === ids.length || editableSelection(document, ids).length === ids.length ||
+          (roots.length === 1 && roots[0].type === "frame" && !roots[0].locked));
       if (name === "deleteSelectedElements") return ids.length > 0 && roots.length === ids.length &&
         roots.every(el => !el.locked && (el.type === "frame" || editableSelection(document, ids).includes(el.id) || isNativeLinkedArrow(document, el) || isNativeMultiLinkedArrow(document, el) || isNativeOrbitLinkedArrow(document, el)));
       if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
@@ -1415,19 +1423,7 @@
   }
 
   function duplicate() {
-    if (!selectedIds.length || textEditor || gesture) {
-      return;
-    }
-    if (appState.selectedLinearElement?.isEditing) { actions.execute("duplicateSelection"); return; }
-    if (nativeStyleTargets(scene, selectedIds, editingGroupId).length === selectedIds.length && !editingGroupId) {
-      actions.execute("duplicateSelection");
-      return;
-    }
-    const result = duplicateSelection(scene, selectedIds, 24, editorSession);
-    if (result.ids.length) {
-      commit(scene, result.scene);
-      setSelectedIds(result.ids);
-    }
+    actions.execute("duplicateSelection");
   }
 
   function layoutSelection(action: NativeLayoutAction) {
@@ -2917,16 +2913,12 @@
     if (appState.viewModeEnabled) return;
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
-      duplicate();
+      // Consume the browser shortcut even when the shared action declined it.
       return;
     }
     if (!cmd && (event.key === "Delete" || event.key === "Backspace") && selectedIds.length) {
       event.preventDefault();
-      const next = deleteSelection(scene, selectedIds, editorSession);
-      if (next.elements.some((el, i) => el.isDeleted !== scene.elements[i].isDeleted)) {
-        commit(scene, next);
-      }
-      setSelectedIds([]);
+      // The shared action declined this selection; never bypass its graph guard.
       return;
     }
     if ((event.key === "Escape" || event.key === "Enter") && appState.croppingElementId) {
