@@ -1,3 +1,4 @@
+import { EXPORT_DATA_TYPES } from "@excalidraw/common";
 import type { ExcalidrawElement, FileId } from "@excalidraw/element/types";
 import { deleteCoreDocumentElements } from "@excalidraw/element";
 import type { CoreEditorSession } from "@excalidraw/element";
@@ -10,7 +11,8 @@ import { deleteSelection } from "./transforms";
 
 import type { SceneFile } from "./scene";
 
-const CLIPBOARD_TYPE = "excalidraw/svelte-native-selection";
+const LEGACY_CLIPBOARD_TYPE = "excalidraw/svelte-native-selection";
+const CLIPBOARD_TYPE = EXPORT_DATA_TYPES.excalidrawClipboard;
 const MAX_CLIPBOARD_SIZE = 24_000_000;
 const MAX_CLIPBOARD_ELEMENTS = 1000;
 
@@ -115,9 +117,9 @@ export function cutNativeSelection(
 }
 
 /**
- * Accept only the editor's tagged selection format. Revalidate its scene
- * and whole groups, then assign fresh element, group and binary file IDs.
- * Plain text and malformed clipboard data are intentionally ignored.
+ * Accept original Excalidraw clipboard JSON and the previous Svelte format.
+ * Revalidate the entire supported graph before allocating fresh IDs.
+ * Plain text and malformed clipboard data are handled separately by the host.
  */
 export function pasteNativeSelection(
   scene: SceneFile,
@@ -138,19 +140,19 @@ export function pasteNativeSelection(
       typeof payload !== "object" ||
       Array.isArray(payload) ||
       !("type" in payload) ||
-      payload.type !== CLIPBOARD_TYPE ||
-      !("version" in payload) ||
-      payload.version !== 1 ||
+      (payload.type !== CLIPBOARD_TYPE &&
+        payload.type !== LEGACY_CLIPBOARD_TYPE &&
+        payload.type !== EXPORT_DATA_TYPES.excalidrawClipboardWithAPI) ||
+      ("version" in payload && payload.version !== 1) ||
       !("elements" in payload) ||
       !Array.isArray(payload.elements) ||
       !payload.elements.length ||
       payload.elements.length > MAX_CLIPBOARD_ELEMENTS ||
-      !("rootIds" in payload) ||
-      !Array.isArray(payload.rootIds) ||
-      !payload.rootIds.length ||
-      !payload.rootIds.every((id) => typeof id === "string") ||
-      new Set(payload.rootIds).size !== payload.rootIds.length ||
-      !("files" in payload)
+      (payload.type === LEGACY_CLIPBOARD_TYPE && !("rootIds" in payload)) ||
+      ("rootIds" in payload && (!Array.isArray(payload.rootIds) ||
+        !payload.rootIds.length ||
+        !payload.rootIds.every((id) => typeof id === "string") ||
+        new Set(payload.rootIds).size !== payload.rootIds.length))
     ) {
       return unchanged(scene);
     }
@@ -158,7 +160,7 @@ export function pasteNativeSelection(
       JSON.stringify({
         ...blankScene(),
         elements: payload.elements,
-        files: payload.files,
+        files: "files" in payload ? payload.files : {},
       }),
     );
     // Every element must be part of the copyable selection: no dangling
@@ -168,13 +170,24 @@ export function pasteNativeSelection(
         return unchanged(scene);
       }
     }
-    const duplicated = duplicateSelection(source, payload.rootIds, offset);
+    const selectedFrames = new Set(source.elements
+      .filter((element) => !element.isDeleted && element.type === "frame")
+      .map((element) => element.id));
+    const rootIds: string[] = "rootIds" in payload
+      ? payload.rootIds as string[]
+      : source.elements.filter((element) =>
+          !element.isDeleted &&
+          !(element.type === "text" && element.containerId) &&
+          !(element.frameId && selectedFrames.has(element.frameId)),
+        ).map((element) => element.id);
+    if (!rootIds.length) return unchanged(scene);
+    const duplicated = duplicateSelection(source, rootIds, offset);
     const sourceIds = new Set(source.elements.map((element) => element.id));
     const pasted = duplicated.scene.elements.filter((element) =>
       !sourceIds.has(element.id)
     );
     if (
-      duplicated.ids.length !== payload.rootIds.length ||
+      duplicated.ids.length !== rootIds.length ||
       pasted.length !== source.elements.length
     ) {
       return unchanged(scene);
