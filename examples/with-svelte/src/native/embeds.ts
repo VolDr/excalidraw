@@ -1,0 +1,56 @@
+import { embeddableURLValidator, getEmbedLink, maybeParseEmbedSrc, newEmbeddableElement, newElementWith, isCoreGraphTransitionValid } from "@excalidraw/element";
+import { normalizeLink } from "@excalidraw/common";
+import type { ExcalidrawElement, ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
+import type { Point, SceneFile } from "./scene";
+
+/** User input and imported links share the original provider allowlist.
+ * Never execute arbitrary iframe markup or allow same-origin privileges.
+ * The caller must explicitly activate an embed before mounting its frame. */
+export function resolveNativeEmbed(input: string | null | undefined) {
+  if (!input || input.length > 8192) return null;
+  try {
+    const link = normalizeLink(maybeParseEmbedSrc(input.trim()));
+    if (!link) return null;
+    const url = new URL(link);
+    if (url.protocol !== "https:" || url.username || url.password ||
+        !embeddableURLValidator(url.href, undefined)) return null;
+    const data = getEmbedLink(url.href);
+    if (!data || data.error) return null;
+    if (data.type !== "document") {
+      const resolved = new URL(data.link);
+      if (resolved.protocol !== "https:" || resolved.username || resolved.password) return null;
+    }
+    return { link: url.href, data };
+  } catch { return null; }
+}
+
+export function nativeEmbedDraft(start: Point, end: Point): ExcalidrawEmbeddableElement {
+  return newEmbeddableElement({
+    type: "embeddable", x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+    width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y),
+    strokeColor: "#1e1e1e", backgroundColor: "transparent", roughness: 0,
+  });
+}
+
+export function canEditNativeEmbed(scene: SceneFile, el: ExcalidrawElement): el is ExcalidrawEmbeddableElement {
+  return el.type === "embeddable" && !el.isDeleted && !el.locked && !el.frameId &&
+    !el.groupIds.length && !el.boundElements?.length &&
+    [el.x, el.y, el.width, el.height, el.angle].every(Number.isFinite) &&
+    !scene.elements.some(other => other.id !== el.id && !other.isDeleted &&
+      (other.boundElements?.some(ref => ref.id === el.id) ||
+        (other.type === "text" && other.containerId === el.id) ||
+        (other.type === "arrow" && (other.startBinding?.elementId === el.id || other.endBinding?.elementId === el.id))));
+}
+
+export function commitNativeEmbed(scene: SceneFile, draft: ExcalidrawEmbeddableElement, raw: string, editing: boolean): SceneFile {
+  const resolved = resolveNativeEmbed(raw);
+  if (!resolved) throw new Error("Unsupported or invalid embed URL");
+  const existing = scene.elements.find(el => el.id === draft.id);
+  if (editing ? (!existing || !canEditNativeEmbed(scene, existing) || existing.version !== draft.version || existing.versionNonce !== draft.versionNonce) : !!existing) return scene;
+  const { w, h } = resolved.data.intrinsicSize;
+  const width = draft.width >= 8 && draft.height >= 8 ? draft.width : 320;
+  const height = draft.width >= 8 && draft.height >= 8 ? draft.height : 320 * (h / w);
+  const updated = newElementWith(draft, { link: resolved.link, width, height });
+  const elements = editing ? scene.elements.map(el => el.id === draft.id ? updated : el) : [...scene.elements, updated];
+  return isCoreGraphTransitionValid(scene.elements, elements) ? { ...scene, elements } : scene;
+}
