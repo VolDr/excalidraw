@@ -321,7 +321,7 @@ export class CoreEditorSession<
   TDoc extends CoreEditorDocumentLike
 > {
   readonly controller: CoreEditorController;
-  readonly history = new CoreEditorHistory<TDoc>();
+  readonly history = new CoreEditorHistory<TDoc>({ immutableInputs: true });
 
   private currentDocument: TDoc;
   private disposed = false;
