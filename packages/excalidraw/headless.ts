@@ -18,6 +18,6 @@ export { encryptData, decryptData, generateEncryptionKey, IV_LENGTH_BYTES } from
 export { reconcileElements } from "./data/reconcile";
 export { bumpElementVersions } from "./data/restore";
 export { getDefaultAppState } from "./appState";
-export { t } from "./i18n";
+export { t, setLanguage, getLanguage, languages, defaultLang, subscribeLanguage } from "./i18nCore";
 
 export { Fonts } from "./fonts";
