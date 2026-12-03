@@ -131,10 +131,17 @@ const applyCoreDelta = <TDoc extends CoreEditorDocumentLike>(
     ) {
       return null;
     }
-    return {
-      ...structuredClone({ ...target, elements: [] }),
-      elements: structuredClone(elements),
-    } as TDoc;
+    // Only the private replay result may contain nested objects from the
+    // delta or history target. Preserve unchanged live element identities;
+    // clone changed elements before returning them to the host.
+    const live = new Map(current.elements.map(el => [el.id, el]));
+    const restored = elements.map(el => {
+      const previous = live.get(el.id);
+      return previous && previous.version === el.version && previous.versionNonce === el.versionNonce &&
+        previous.updated === el.updated && contentSignature(previous) === contentSignature(el)
+        ? previous : structuredClone(el);
+    });
+    return { ...structuredClone({ ...target, elements: [] }), elements: restored } as TDoc;
   } catch {
     return null;
   }
@@ -157,9 +164,9 @@ export class CoreEditorHistory<
    * one-argument history API still defensively clones arbitrary input. */
   constructor(private readonly options: { immutableInputs?: boolean } = {}) {}
 
-  private snapshot(document: TDoc, immutable = this.options.immutableInputs): TDoc {
-    if (!immutable) return structuredClone(document);
-    const elements = document.elements.map(el => {
+  private snapshotElements(elements: readonly ExcalidrawElement[], immutable = this.options.immutableInputs): ExcalidrawElement[] {
+    if (!immutable) return structuredClone([...elements]);
+    return elements.map(el => {
       let copy = this.elementSnapshots.get(el);
       if (!copy) {
         copy = structuredClone(el);
@@ -167,6 +174,11 @@ export class CoreEditorHistory<
       }
       return copy;
     });
+  }
+
+  private snapshot(document: TDoc, immutable = this.options.immutableInputs): TDoc {
+    if (!immutable) return structuredClone(document);
+    const elements = this.snapshotElements(document.elements, true);
     // Clone all non-element fields (including files and extension data).
     // Only privately owned element snapshots are shared between entries.
     return { ...structuredClone({ ...document, elements: [] }), elements } as TDoc;
@@ -190,7 +202,9 @@ export class CoreEditorHistory<
       // Preserve the legacy one-argument snapshot API for existing editor
       // integrations. A two-argument transaction uses original ElementsDelta;
       // one-argument callers safely use the full snapshot undo path.
-      delta: next ? calculateCoreDelta(snapshot, this.snapshot(next)) : null,
+      // Element deltas do not read appState/files. In particular, do not
+      // clone the entire embedded image dictionary a second time here.
+      delta: next ? calculateCoreDelta(snapshot, { elements: this.snapshotElements(next.elements) }) : null,
     });
     if (this.past.length > MAX_UNDO) {
       this.past.shift();
