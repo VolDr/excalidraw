@@ -11,6 +11,7 @@ import { CaptureUpdateAction, Store, StoreSnapshot } from "./store";
 import { History } from "./History";
 import { CoreEditorController, type CoreEditorTransactionResult } from "./EditorController";
 import { getCommonBounds } from "./bounds";
+import { editCoreLinearGraph, type CoreLinearEdit } from "./linearGraphEditing";
 import { getCoreGraphDefects, isCoreGraphTransitionValid } from "./EditorGraph";
 import { newElementWith } from "./mutateElement";
 import { syncInvalidIndicesImmutable, syncMovedIndices, validateFractionalIndices } from "./fractionalIndex";
@@ -465,6 +466,20 @@ export class CoreEditorSession<
     } catch {
       return original;
     }
+  }
+
+  /** One isolated transaction for ordinary linear graphs, including captions. */
+  previewLinearDocument(original: TDoc, id: string, edit: CoreLinearEdit): TDoc {
+    this.assertOpen();
+    try {
+      let valid = false;
+      const tx = this.controller.previewTransaction(original.elements, scene => {
+        valid = editCoreLinearGraph(scene, id, edit);
+      });
+      if (!valid) return original;
+      const next = applyCoreDocumentTransaction(original, tx);
+      return isCoreGraphTransitionValid(original.elements, next.elements) ? next : original;
+    } catch { return original; }
   }
 
   /** The host selects an eligible element; core owns style validation and revisions. */
