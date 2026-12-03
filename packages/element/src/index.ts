@@ -95,6 +95,7 @@ export * from "./EditorHistory";
 export * from "./History";
 export * from "./EditorSession";
 export * from "./EditorGraph";
+export * from "./linearGraphEditing";
 export * from "./selection";
 export * from "./shape";
 export * from "./showSelectedShapeActions";
