@@ -28,7 +28,7 @@
     <h2 id="embed-title">{t("labels.link.labelEmbed")}</h2>
     <label for="embed-url">{t("labels.link.hint")}</label>
     <input id="embed-url" bind:this={input} bind:value type="text" inputmode="url" autocomplete="off" placeholder="https://…" required aria-invalid={error} oninput={() => error = false} />
-    {#if error}<p role="alert">{t("alerts.invalidEmbedLink")}</p>{/if}
+    {#if error}<p role="alert">{t("toast.unableToEmbed")}</p>{/if}
     <div class="buttons">
       <button type="button" onclick={onCancel}>{t("buttons.cancel")}</button>
       <button type="submit">{t("buttons.save")}</button>
