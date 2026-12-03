@@ -82,3 +82,5 @@ export { actionToggleWrapCore } from "./actions/toggleWrapCore";
 
 export { searchScene } from "./scene/searchCore";
 export type { SearchMatchItem } from "./scene/searchCore";
+
+export { actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore } from "./actions/exportPreferencesCore";

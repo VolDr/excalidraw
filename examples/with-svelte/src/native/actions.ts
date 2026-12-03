@@ -1,5 +1,5 @@
 import {
-  AppWrap, actionToggleWrapCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
+  AppWrap, actionToggleWrapCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -26,6 +26,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore,
   actionToggleWrapCore,
   actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore,
   actionConvertIndependentShapeCore, actionLinkCore,
@@ -80,7 +81,7 @@ export function createNativeActionRuntime(options: Options) {
     isInteractionEnabled: options.canInteract,
     isNavigationEnabled: options.canInteract,
   };
-  const wrap = new AppWrap(host, (a, b) => {
+  const wrap: AppWrap = new AppWrap(host, (a, b) => {
     const ids = Object.keys(a).filter(id => a[id]);
     return ids.length === Object.keys(b).filter(id => b[id]).length && ids.every(id => b[id]);
   });
@@ -171,7 +172,7 @@ export function createNativeActionRuntime(options: Options) {
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
     "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
-    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu",
+    "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints",
   ]);
   return {
     resetWrap() { wrap.reset(); },

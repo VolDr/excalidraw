@@ -260,12 +260,12 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function saveFile() {
+  function saveFile(name?: string) {
     downloadBlob(
       new Blob([serializeScene(committedScene)], {
         type: "application/vnd.excalidraw+json",
       }),
-      "drawing.excalidraw",
+      (typeof name === "string" && name.trim() ? name.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/\.excalidraw$/i, "") : "drawing") + ".excalidraw",
     );
     status = "Файл сохранён.";
   }
@@ -379,7 +379,7 @@
         aria-label="Импортировать .excalidraw"
       />
       <button disabled={!ready || !!roomLink || roomBusy} onclick={() => input.click()}>{t("buttons.load")}</button>
-      <button disabled={!ready || (!!roomLink && !roomReady)} onclick={saveFile}>{t("buttons.exportJSON")}</button>
+      <button disabled={!ready || (!!roomLink && !roomReady)} onclick={() => saveFile()}>{t("buttons.exportJSON")}</button>
       <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
         PNG
       </button>
@@ -451,7 +451,7 @@
         onChange={sceneChanged}
         onCommit={sceneCommitted}
         onThemeChange={(next) => { theme = next; persistWorkspace(); }}
-        onSaveDocument={() => { if (ready && (!roomLink || roomReady) && !roomBusy) saveFile(); }}
+        onSaveDocument={(name) => { if (ready && (!roomLink || roomReady) && !roomBusy) saveFile(name); }}
         onOpenDocument={() => { if (ready && !roomLink && !roomBusy) input.click(); }}
         {library}
         onLibraryChange={libraryChanged}

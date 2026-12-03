@@ -143,7 +143,7 @@
     collaborative?: boolean;
     onChange: (scene: SceneFile) => void;
     onCommit?: (scene: SceneFile) => void;
-    onSaveDocument?: () => void;
+    onSaveDocument?: (name?: string) => void;
     onOpenDocument?: () => void;
     onThemeChange?: (theme: AppState["theme"]) => void;
     library?: LibraryItems;
@@ -322,6 +322,53 @@
   let linkDraft = $state("");
   let linkTarget = $state<{ id: string; version: number; epoch: number } | null>(null);
   let linkInput: HTMLInputElement;
+  let exportOpen = $state(false);
+  let exportSelection = $state(true);
+  let exportingNative = $state(false);
+  let exportError = $state("");
+  let projectNameDraft = $state("");
+  function openExport() {
+    exportSelection = selectedIds.length > 0;
+    projectNameDraft = appState.name ?? "";
+    exportError = "";
+    exportOpen = true;
+  }
+  async function saveImage(format: "png" | "svg" | "clipboard") {
+    if (exportingNative || gesture || textEditor) return;
+    exportingNative = true;
+    exportError = "";
+    const source = durableScene;
+    const state = coreController.getAppState();
+    const epoch = documentEpoch;
+    try {
+      const { exportingFrame, exportedElements } = prepareElementsForExport(source.elements, state, exportSelection);
+      await exportCanvas(format, exportedElements, state, source.files as unknown as BinaryFiles, { exportingFrame });
+      if (editorAlive && epoch === documentEpoch) exportOpen = false;
+    } catch (error) {
+      if (editorAlive && epoch === documentEpoch && (error as Error)?.name !== "AbortError") exportError = error instanceof Error ? error.message : String(error);
+    } finally { exportingNative = false; }
+  }
+  let statsSummary = $derived.by(() => {
+    if (!appState.stats.open) return null;
+    const elements = durableScene.elements.filter(isNonDeletedElement);
+    const ids = new Set(selectedIds);
+    const selected = elements.filter(el => ids.has(el.id));
+    const map = new Map(elements.map(el => [el.id, el])) as ElementsMap;
+    const bounds = (items: typeof elements) => {
+      if (!items.length) return { width: 0, height: 0 };
+      const [x1, y1, x2, y2] = getCommonBounds(items, map);
+      return { width: Math.round(x2) - Math.round(x1), height: Math.round(y2) - Math.round(y1) };
+    };
+    return { count: elements.length, selected: selected.length, all: bounds(elements), selection: bounds(selected) };
+  });
+  let currentHint = $derived.by(() => {
+    if (!appState.showHints || appState.viewModeEnabled || appState.zenModeEnabled) return "";
+    if (appState.croppingElementId) return t("hints.leaveCropEditor", { shortcut_1: "Enter", shortcut_2: "Esc" });
+    if (tool === "freedraw") return t("hints.freeDraw");
+    if (tool === "text") return t("hints.text");
+    if (tool === "selection" && selectedIds.length === 0) return "Перемещайте холст средней кнопкой мыши или инструментом «Рука»." ;
+    return "";
+  });
   let searchOpen = $state(false);
   let searchQuery = $state("");
   let searchInput: HTMLInputElement;
@@ -574,6 +621,7 @@
       const activePointer = gesture?.pointerId;
       clearSnapping();
       paletteOpen = false;
+      exportOpen = false;
       searchOpen = false;
       searchItems = [];
       searchIndex = -1;
@@ -619,7 +667,7 @@
         case "copy": if (value instanceof ClipboardEvent) copySelected(value); break;
         case "cut": if (value instanceof ClipboardEvent) cutSelected(value); break;
         case "paste": if (value instanceof ClipboardEvent) pasteSelected(value); break;
-        case "saveFileToDisk": onSaveDocument?.(); break;
+        case "saveFileToDisk": onSaveDocument?.(coreController.getAppState().name ?? undefined); break;
         case "loadScene": onOpenDocument?.(); break;
         case "addToLibrary": saveSelectionToLibrary(); break;
         case "searchMenu": void openSearch(); break;
@@ -2255,7 +2303,7 @@
 
   function handleKeys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
-    if (paletteOpen || target.closest("input,textarea,[contenteditable=true]")) {
+    if (paletteOpen || exportOpen || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
     if (gesture) {
@@ -2266,6 +2314,7 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
+    if (cmd && event.shiftKey && event.key.toLowerCase() === "e") { event.preventDefault(); openExport(); return; }
     if ((event.key === "Escape" || event.key === "Enter") && appState.croppingElementId) {
       event.preventDefault();
       finishCropMode();
@@ -2434,6 +2483,9 @@
     <span class="separator"></span>
     <button onclick={() => actions.execute("commandPalette")} title="Ctrl+Shift+P">Команды</button>
     <button onclick={() => actions.execute("searchMenu")} title="Ctrl+F">{t("search.title")}</button>
+    <button onclick={openExport} title="Ctrl+Shift+E">{t("buttons.exportImage")}</button>
+    <button aria-pressed={appState.stats.open} onclick={() => actions.execute("stats")}>{t("stats.title")}</button>
+    <button aria-pressed={appState.showHints} onclick={() => actions.execute("showHints")}>{t("labels.showHints")}</button>
     <button onclick={() => actions.execute("toggleTheme")}>{t(theme === "dark" ? "buttons.lightMode" : "buttons.darkMode")}</button>
     {#if !collaborative}
       <label>{t("labels.canvasBackground")}<input type="color" value={colorForInput(appState.viewBackgroundColor)} onchange={(event) => actions.execute("changeViewBackgroundColor", { viewBackgroundColor: event.currentTarget.value })} /></label>
@@ -2828,6 +2880,38 @@
     {/if}
   </div>
 
+  {#if currentHint}<div class="native-hint">{currentHint}</div>{/if}
+  {#if statsSummary && !appState.zenModeEnabled}
+    <aside class="native-stats" aria-label={t("stats.title")}>
+      <div class="search-nav"><strong>{t("stats.title")}</strong><span></span><button onclick={() => actions.execute("stats")} aria-label={t("buttons.close")}>×</button></div>
+      <dl>
+        <dt>{t("stats.shapes")}</dt><dd>{statsSummary.count}</dd>
+        <dt>{t("stats.scene")}</dt><dd>{statsSummary.all.width} × {statsSummary.all.height}</dd>
+        <dt>{t("stats.selected")}</dt><dd>{statsSummary.selected}</dd>
+        {#if statsSummary.selected}<dt>{t("stats.width")} × {t("stats.height")}</dt><dd>{statsSummary.selection.width} × {statsSummary.selection.height}</dd>{/if}
+      </dl>
+    </aside>
+  {/if}
+  {#if exportOpen}
+    <div class="palette-backdrop" role="presentation" onclick={(event) => { if (!exportingNative && event.target === event.currentTarget) exportOpen = false; }}>
+      <section role="dialog" aria-modal="true" aria-label={t("imageExportDialog.header")} class="native-palette" onkeydown={(event) => { if (event.key === "Escape" && !exportingNative) { event.stopPropagation(); exportOpen = false; viewport.focus(); } }}>
+        <strong>{t("imageExportDialog.header")}</strong>
+        <label>{t("labels.fileTitle")} <input bind:value={projectNameDraft} onchange={() => actions.execute("changeProjectName", projectNameDraft.trim() || null)} /></label>
+        <label><input type="checkbox" checked={appState.exportBackground} onchange={(event) => actions.execute("changeExportBackground", event.currentTarget.checked)} /> {t("imageExportDialog.label.withBackground")}</label>
+        <label><input type="checkbox" checked={appState.exportEmbedScene} onchange={(event) => actions.execute("changeExportEmbedScene", event.currentTarget.checked)} /> {t("imageExportDialog.label.embedScene")}</label>
+        <label><input type="checkbox" checked={appState.exportWithDarkMode} onchange={(event) => actions.execute("exportWithDarkMode", event.currentTarget.checked)} /> {t("imageExportDialog.label.darkMode")}</label>
+        <label>{t("imageExportDialog.label.scale")} <select value={appState.exportScale} onchange={(event) => actions.execute("changeExportScale", Number(event.currentTarget.value))}>{#each [1,2,3,4] as scale}<option value={scale}>{scale}×</option>{/each}</select></label>
+        <label><input type="checkbox" bind:checked={exportSelection} disabled={!selectedIds.length} /> {t("imageExportDialog.label.onlySelected")}</label>
+        <div class="search-nav">
+          <button disabled={exportingNative} onclick={() => void saveImage("png")}>PNG</button>
+          <button disabled={exportingNative} onclick={() => void saveImage("svg")}>SVG</button>
+          {#if probablySupportsClipboardBlob}<button disabled={exportingNative} onclick={() => void saveImage("clipboard")}>{t("imageExportDialog.button.copyPngToClipboard")}</button>{/if}
+        </div>
+        {#if exportError}<p role="alert">{exportError}</p>{/if}
+        <button disabled={exportingNative} onclick={() => { exportOpen = false; viewport.focus(); }}>{t("buttons.close")}</button>
+      </section>
+    </div>
+  {/if}
   {#if searchOpen}
     <aside class="native-search" aria-label={t("search.title")} onkeydown={(event) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeSearch(); }
@@ -2944,6 +3028,11 @@
 </div>
 
 <style>
+  .native-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 85%; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #000a; color: white; font-size: 12px; text-align: center; }
+  .native-stats { position: absolute; right: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
+  .native-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 13px; }
+  .native-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+
   .native-search { position: absolute; z-index: 20; right: 12px; top: 100px; width: min(320px, calc(100% - 24px)); display: grid; gap: 8px; padding: 12px; background: var(--color-surface, white); color: var(--color-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; box-shadow: 0 6px 24px #0002; }
   .native-search input { font: inherit; padding: 8px; min-width: 0; }
   .search-nav { display: flex; align-items: center; gap: 6px; }

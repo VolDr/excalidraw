@@ -23,6 +23,7 @@ import { t } from "../i18n";
 import "../components/ToolIcon.scss";
 
 import { register } from "./register";
+import { actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore } from "./exportPreferencesCore";
 import { actionSaveFileToDiskMetadata, actionLoadSceneMetadata } from "./hostActionMetadata";
 
 import type { JSONExportData } from "../data/json";
@@ -36,15 +37,7 @@ import type {
 } from "../types";
 
 export const actionChangeProjectName = register<AppState["name"]>({
-  name: "changeProjectName",
-  label: "labels.fileTitle",
-  trackEvent: false,
-  perform: (_elements, appState, value) => {
-    return {
-      appState: { ...appState, name: value },
-      captureUpdate: CaptureUpdateAction.EVENTUALLY,
-    };
-  },
+  ...actionChangeProjectNameCore,
   PanelComponent: ({ appState, updateData, appProps, data, app }) => (
     <ProjectName
       label={t("labels.fileTitle")}
@@ -56,29 +49,11 @@ export const actionChangeProjectName = register<AppState["name"]>({
 });
 
 export const actionChangeExportScale = register<AppState["exportScale"]>({
-  name: "changeExportScale",
-  label: "imageExportDialog.scale",
-  trackEvent: { category: "export", action: "scale" },
-  perform: (_elements, appState, value) => {
-    return {
-      appState: { ...appState, exportScale: value },
-      captureUpdate: CaptureUpdateAction.EVENTUALLY,
-    };
-  },
+  ...actionChangeExportScaleCore,
 });
 
-export const actionChangeExportBackground = register<
-  AppState["exportBackground"]
->({
-  name: "changeExportBackground",
-  label: "imageExportDialog.label.withBackground",
-  trackEvent: { category: "export", action: "toggleBackground" },
-  perform: (_elements, appState, value) => {
-    return {
-      appState: { ...appState, exportBackground: value },
-      captureUpdate: CaptureUpdateAction.EVENTUALLY,
-    };
-  },
+export const actionChangeExportBackground = register<AppState["exportBackground"]>({
+  ...actionChangeExportBackgroundCore,
   PanelComponent: ({ appState, updateData }) => (
     <CheckboxItem
       checked={appState.exportBackground}
@@ -89,18 +64,8 @@ export const actionChangeExportBackground = register<
   ),
 });
 
-export const actionChangeExportEmbedScene = register<
-  AppState["exportEmbedScene"]
->({
-  name: "changeExportEmbedScene",
-  label: "imageExportDialog.tooltip.embedScene",
-  trackEvent: { category: "export", action: "embedScene" },
-  perform: (_elements, appState, value) => {
-    return {
-      appState: { ...appState, exportEmbedScene: value },
-      captureUpdate: CaptureUpdateAction.EVENTUALLY,
-    };
-  },
+export const actionChangeExportEmbedScene = register<AppState["exportEmbedScene"]>({
+  ...actionChangeExportEmbedSceneCore,
   PanelComponent: ({ appState, updateData }) => (
     <CheckboxItem
       checked={appState.exportEmbedScene}
@@ -421,19 +386,8 @@ export const actionLoadScene = register({
 
 });
 
-export const actionExportWithDarkMode = register<
-  AppState["exportWithDarkMode"]
->({
-  name: "exportWithDarkMode",
-  label: "imageExportDialog.label.darkMode",
-  trackEvent: { category: "export", action: "toggleTheme" },
-  perform: (_elements, appState, value, app) => {
-    app.sessionExportThemeOverride = value ? THEME.DARK : THEME.LIGHT;
-    return {
-      appState: { ...appState, exportWithDarkMode: value },
-      captureUpdate: CaptureUpdateAction.EVENTUALLY,
-    };
-  },
+export const actionExportWithDarkMode = register<AppState["exportWithDarkMode"]>({
+  ...actionExportWithDarkModeCore,
   PanelComponent: ({ appState, updateData }) => (
     <div
       style={{
