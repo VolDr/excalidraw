@@ -84,3 +84,6 @@ export { searchScene } from "./scene/searchCore";
 export type { SearchMatchItem } from "./scene/searchCore";
 
 export { actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore } from "./actions/exportPreferencesCore";
+
+export { actionToggleLinearEditorCore } from "./actions/linearEditorActionCore";
+export { actionFinalizeCore } from "./actions/finalizeActionCore";

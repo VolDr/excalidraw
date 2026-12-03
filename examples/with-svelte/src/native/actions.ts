@@ -1,5 +1,5 @@
 import {
-  AppWrap, actionToggleWrapCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
+  AppWrap, actionToggleWrapCore, actionToggleLinearEditorCore, actionFinalizeCore, actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore, ActionManagerCore, DocumentActionTransaction, actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore, actionConvertIndependentShapeCore, actionLinkCore, gridModeActionCore, actionToggleObjectsSnapModeCore,
   actionCopyMetadata, actionCutMetadata, actionPasteMetadata, actionSaveFileToDiskMetadata, actionLoadSceneMetadata, actionAddToLibraryMetadata,
   actionCopyAsPngMetadata, actionCopyAsSvgMetadata, copyTextMetadata, commandPaletteMetadata, searchMenuMetadata, t,
   actionToggleViewModeCore, actionToggleZenModeCore, actionDeselectCore,
@@ -26,6 +26,7 @@ type NativeAction = Omit<Action<any, SceneActionHost>, "perform"> & {
 
 /** The actual shared definitions, not a second registry of implementations. */
 export const nativeActions = [
+  actionToggleLinearEditorCore, actionFinalizeCore,
   actionToggleStatsCore, actionToggleShowHintsCore, actionChangeProjectNameCore, actionChangeExportScaleCore, actionChangeExportBackgroundCore, actionChangeExportEmbedSceneCore, actionExportWithDarkModeCore,
   actionToggleWrapCore,
   actionChangeViewBackgroundColorCore, actionClearCanvasCore, actionToggleThemeCore,
@@ -171,7 +172,7 @@ export function createNativeActionRuntime(options: Options) {
     "copyStyles", "pasteStyles", "copyAsPng", "copyAsSvg", "copyText", "duplicateSelection", "deleteSelectedElements",
     "flipHorizontal", "flipVertical", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection",
     "viewMode", "zenMode", "toggleWrap", "updateFrameRendering", "wrapSelectionInFrame", "selectAllElementsInFrame", "removeAllElementsFromFrame",
-    "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "increaseFontSize", "decreaseFontSize",
+    "bindText", "unbindText", "wrapTextInContainer", "autoResize", "togglePolygon", "cropEditor", "toggleLinearEditor", "increaseFontSize", "decreaseFontSize",
     "saveFileToDisk", "loadScene", "addToLibrary", "hyperlink", "clearCanvas", "toggleTheme", "searchMenu", "stats", "showHints",
   ]);
   return {
@@ -199,7 +200,7 @@ export function createNativeActionRuntime(options: Options) {
     handleKeyDown(event: KeyboardEvent) {
       // Unmodified tool hotkeys are not in this registered action set.
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
-          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape" && event.key.toLowerCase() !== "w") return false;
+          event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Escape" && event.key !== "Enter" && event.key.toLowerCase() !== "w") return false;
       return dispatch(() => manager.handleKeyDown(event), false);
     },
   };

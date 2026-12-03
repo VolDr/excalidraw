@@ -1,5 +1,5 @@
 import { KEYS, updateActiveTool } from "@excalidraw/common";
-import { getNonDeletedElements, fixBindingsAfterDeletion, newElementWith, getContainerElement, isBoundToContainer, isElbowArrow, isFrameLikeElement, getFrameChildren, getElementsInGroup, CaptureUpdateAction } from "@excalidraw/element";
+import { LinearElementEditor, getNonDeletedElements, fixBindingsAfterDeletion, newElementWith, getContainerElement, isBoundToContainer, isElbowArrow, isFrameLikeElement, getFrameChildren, getElementsInGroup, CaptureUpdateAction } from "@excalidraw/element";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { getSelectedElements, isSomeElementSelected } from "../scene";
 import { selectGroupsForSelectedElements } from "../components/App.selection";
@@ -189,6 +189,67 @@ export const actionDeleteSelectedCore = {
   label: "labels.delete",
   trackEvent: { category: "element", action: "delete" },
   perform: (elements, appState, formData, app) => {
+    if (appState.selectedLinearElement?.isEditing) {
+      const { elementId, selectedPointsIndices } =
+        appState.selectedLinearElement;
+      const elementsMap = app.scene.getNonDeletedElementsMap();
+      const linearElement = LinearElementEditor.getElement(
+        elementId,
+        elementsMap,
+      );
+      if (!linearElement) {
+        return false;
+      }
+      // case: no point selected → do nothing, as deleting the whole element
+      // is most likely a mistake, where you wanted to delete a specific point
+      // but failed to select it (or you thought it's selected, while it was
+      // only in a hover state)
+      if (selectedPointsIndices == null) {
+        return false;
+      }
+
+      // case: deleting all points
+      if (selectedPointsIndices.length >= linearElement.points.length) {
+        const nextElements = elements.map((el) => {
+          if (el.id === linearElement.id) {
+            return newElementWith(el, { isDeleted: true });
+          }
+          return el;
+        });
+        const nextAppState = handleGroupEditingState(appState, nextElements);
+
+        return {
+          elements: nextElements,
+          appState: {
+            ...nextAppState,
+            selectedLinearElement: null,
+          },
+          captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+        };
+      }
+
+      LinearElementEditor.deletePoints(
+        linearElement,
+        app,
+        selectedPointsIndices,
+      );
+
+      return {
+        elements,
+        appState: {
+          ...appState,
+          selectedLinearElement: {
+            ...appState.selectedLinearElement,
+            selectedPointsIndices:
+              selectedPointsIndices?.[0] > 0
+                ? [selectedPointsIndices[0] - 1]
+                : [0],
+          },
+        },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      };
+    }
+
     let { elements: nextElements, appState: nextAppState } =
       deleteSelectedElements(
         elements,

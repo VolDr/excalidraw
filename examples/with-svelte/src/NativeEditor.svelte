@@ -228,7 +228,7 @@
   }
   function setTool(nextTool: NativeTool) {
     if (coreController.getAppState().viewModeEnabled && nextTool !== "hand") return;
-    if (nextTool !== "selection") finishCropMode();
+    if (nextTool !== "selection") { finishCropMode(); coreController.setAppState({ selectedLinearElement: null }); }
     coreController.setActiveTool({
       type: nextTool === "elbow" ? "arrow" : nextTool,
       customType: null,
@@ -240,6 +240,8 @@
 
   function setSelectedIds(ids: readonly string[]) {
     actions.retainWrapSelection(Object.fromEntries(ids.map(id => [id, true])));
+    const linear = coreController.getAppState().selectedLinearElement;
+    if (linear && (ids.length !== 1 || ids[0] !== linear.elementId)) coreController.setAppState({ selectedLinearElement: null });
     if (linkTarget && (ids.length !== 1 || ids[0] !== linkTarget.id)) closeLinkEditor();
     const crop = coreController.getAppState().croppingElementId;
     if (crop && (ids.length !== 1 || ids[0] !== crop)) finishCropMode();
@@ -628,6 +630,7 @@
       searchPending = false;
       coreController.setAppState({ searchMatches: null });
       actions.resetWrap();
+      coreController.setAppState({ selectedLinearElement: null });
       closeLinkEditor();
       gesture = null;
       finishCropMode();
@@ -682,6 +685,15 @@
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
       const roots = document.elements.filter((el) => ids.includes(el.id) && !el.isDeleted && !isBoundToContainer(el));
+      const linear = state.selectedLinearElement;
+      if (name === "toggleLinearEditor") return roots.length === 1 && canEditLinearPoints(roots[0]) && !linear?.isEditing;
+      if (name === "finalize") return !!linear?.isEditing && roots.length === 1 && canEditLinearPoints(roots[0]);
+      if (linear?.isEditing && (name === "duplicateSelection" || name === "deleteSelectedElements")) {
+        const el = roots[0]; const points = linear.selectedPointsIndices;
+        return roots.length === 1 && el && canEditLinearPoints(el) && !!points?.length && points.every(i => i >= 0 && i < el.points.length) &&
+          (name === "duplicateSelection" ? el.points.length + points.length <= 128 : points.length === el.points.length || el.points.length - points.length >= 2);
+      }
+      if (linear?.isEditing && !["deselect", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport", "commandPalette"].includes(name)) return false;
       if (name === "deselect") return true;
       if (name === "toggleWrap") return !collaborative && !state.editingGroupId && roots.length > 0 && roots.length === ids.length && roots.every(el => !el.locked && !el.groupIds.length && isNativeShape(el) && !document.elements.some(child => !child.isDeleted && child.locked && (child.frameId === el.id || el.boundElements?.some(ref => ref.id === child.id))));
       if (name === "clearCanvas") return !collaborative && document.elements.some(el => !el.isDeleted);
@@ -753,8 +765,12 @@
           Object.assign(patch, { [key]: result.appState![key] });
         }
       }
-      // Native point gestures still have their own guarded selection UI.
-      delete patch.selectedLinearElement;
+      // Only an explicitly supported line editor may retain selected points.
+      if (patch.selectedLinearElement) {
+        const linear = patch.selectedLinearElement;
+        const el = elements.find(candidate => candidate.id === linear.elementId);
+        if (!linear.isEditing || !el || !canEditLinearPoints(el) || name === "finalize") patch.selectedLinearElement = null;
+      }
       if ((patch.zoom && (!Number.isFinite(patch.zoom.value) || patch.zoom.value <= 0)) ||
           (patch.scrollX !== undefined && !Number.isFinite(patch.scrollX)) ||
           (patch.scrollY !== undefined && !Number.isFinite(patch.scrollY))) throw new Error("Action produced invalid viewport");
@@ -1004,6 +1020,7 @@
     if (!selectedIds.length || textEditor || gesture) {
       return;
     }
+    if (appState.selectedLinearElement?.isEditing) { actions.execute("duplicateSelection"); return; }
     if (nativeStyleTargets(scene, selectedIds, editingGroupId).length === selectedIds.length && !editingGroupId) {
       actions.execute("duplicateSelection");
       return;
@@ -1305,6 +1322,11 @@
       }
       return;
     }
+    if (canEditLinearPoints(hit) && (hit.type === "line" || event.ctrlKey || event.metaKey)) {
+      setSelectedIds([hit.id]);
+      actions.execute("toggleLinearEditor");
+      return;
+    }
     if (hit.type === "arrow") {
       const label = nativeComplexElbowLabel(scene, hit.id);
       const layout = nativeComplexElbowLabelLayout(scene, hit.id);
@@ -1579,6 +1601,7 @@
           for (const [pointIndex, p] of points.entries()) {
             const radius = pointIndex === 0 || pointIndex === points.length - 1
               ? 5 : 4;
+            ctx.fillStyle = appState.selectedLinearElement?.isEditing && appState.selectedLinearElement.elementId === element.id && appState.selectedLinearElement.selectedPointsIndices?.includes(pointIndex) ? "#6965db" : theme === "dark" ? "#282637" : "#fff";
             ctx.beginPath();
             ctx.arc(p.x, p.y, radius / zoom, 0, Math.PI * 2);
             ctx.fill();
@@ -1791,6 +1814,24 @@
       }
       finishCropMode();
     }
+    const lineEditor = appState.selectedLinearElement;
+    if (tool === "selection" && event.button === 0 && lineEditor?.isEditing) {
+      const el = scene.elements.find(item => item.id === lineEditor.elementId);
+      if (el && canEditLinearPoints(el)) {
+        const index = pickLinearPoint(el, start, 9 / zoom);
+        if (index !== null && !event.altKey) {
+          const indices = lineEditor.selectedPointsIndices ?? [];
+          const next = event.shiftKey ? (indices.includes(index) ? indices.filter(i => i !== index) : [...indices, index].sort((a,b) => a-b)) : [index];
+          coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: next.length ? next : null } });
+          if (event.shiftKey) { event.preventDefault(); return; }
+        } else if (index === null && !event.altKey) {
+          // Clicking outside a handle exits point editing, rather than moving
+          // the full line as an unexpected side effect of a point edit.
+          actions.execute("finalize");
+          return;
+        }
+      }
+    }
     // Alt-click on a selected internal point removes it; Alt-click on a
     // visible segment midpoint inserts a point. Both are atomic history
     // operations, not drag gestures, and are implemented by core Scene APIs.
@@ -1823,6 +1864,7 @@
             const next = deleteLinearMidpoint(scene, selectedId, vertex);
             if (next !== scene) {
               commit(scene, next);
+              if (lineEditor?.isEditing) coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: null } });
             }
           }
           return;
@@ -1833,6 +1875,7 @@
           const next = insertLinearMidpoint(scene, selectedId, segment);
           if (next !== scene) {
             commit(scene, next);
+            if (lineEditor?.isEditing) coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: [segment + 1] } });
           }
           return;
         }
@@ -2320,7 +2363,11 @@
       finishCropMode();
       return;
     }
+    if (appState.selectedLinearElement?.isEditing && (event.key === "Escape" || event.key === "Enter")) {
+      event.preventDefault(); actions.execute("finalize"); return;
+    }
     if (actions.handleKeyDown(event) || event.defaultPrevented) return;
+    if (appState.selectedLinearElement?.isEditing) return;
     if (appState.viewModeEnabled) return;
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
@@ -2867,6 +2914,13 @@
       <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
     {/if}
     {#if selectedId && scene.elements.some((element) => element.id === selectedId && canEditLinearPoints(element))}
+      {#if appState.selectedLinearElement?.isEditing}
+        <button onclick={() => actions.execute("finalize")}>{t("buttons.done")}</button>
+        <button onclick={() => actions.execute("deleteSelectedElements")} disabled={!appState.selectedLinearElement.selectedPointsIndices?.length}>{t("labels.delete")}</button>
+        <button onclick={() => actions.execute("duplicateSelection")} disabled={!appState.selectedLinearElement.selectedPointsIndices?.length}>{t("labels.duplicateSelection")}</button>
+      {:else}
+        <button onclick={() => actions.execute("toggleLinearEditor")}>{t("labels.lineEditor.edit")}</button>
+      {/if}
       <span class="zoom">Alt+клик: добавить точку на маркере сегмента / удалить внутренний узел</span>
     {:else if selectedId && scene.elements.some((element) => element.id === selectedId &&
       (canEditElbowEndpoints(element) ||

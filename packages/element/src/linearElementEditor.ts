@@ -1575,7 +1575,7 @@ export class LinearElementEditor {
 
   static deletePoints(
     element: NonDeleted<ExcalidrawLinearElement>,
-    app: AppClassProperties,
+    app: Pick<AppClassProperties, "state" | "scene">,
     pointIndices: readonly number[],
   ) {
     const isUncommittedPoint =
