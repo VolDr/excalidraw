@@ -107,14 +107,14 @@ export const handleDimensionChange: StatsChangeCallback<
       const changeInHeight = property === "height" ? instantChange : 0;
 
       const nextCropWidth = clamp(
-        crop.width + changeInWidth,
+        crop.width + changeInWidth * naturalToUncroppedWidthRatio,
         MIN_WIDTH,
         MAX_POSSIBLE_WIDTH,
       );
 
       const nextCropHeight = clamp(
-        crop.height + changeInHeight,
-        MIN_WIDTH,
+        crop.height + changeInHeight * naturalToUncroppedHeightRatio,
+        MIN_HEIGHT,
         MAX_POSSIBLE_HEIGHT,
       );
 
