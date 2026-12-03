@@ -188,6 +188,7 @@
     if (force && !confirm("Выйти без сохранения изменений комнаты? Локальный файл можно скачать перед выходом.")) return;
     roomBusy = true;
     try {
+      scene = committedScene;
       if (!force) await room.flush();
       room.close();
       room = null;
@@ -336,7 +337,7 @@
         aria-label="Импортировать .excalidraw"
       />
       <button disabled={!ready || !!roomLink || roomBusy} onclick={() => input.click()}>Открыть</button>
-      <button disabled={!ready} onclick={saveFile}>Сохранить</button>
+      <button disabled={!ready || (!!roomLink && !roomReady)} onclick={saveFile}>Сохранить</button>
       <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
         PNG
       </button>
@@ -374,7 +375,7 @@
         <label>Ссылка с ключом <input readonly value={roomLink} /></label>
         <button onclick={copyRoomLink}>Копировать ссылку</button>
         <button disabled={roomBusy} onclick={() => void leaveRoom()}>Выйти и сохранить комнату</button>
-        {#if roomState !== "active"}<button disabled={roomBusy} onclick={() => void leaveRoom(true)}>Выйти без сохранения</button>{/if}
+        <button disabled={roomBusy} onclick={() => void leaveRoom(true)}>Выйти без сохранения</button>
       {:else}
         <p>Новая комната передаёт текущий рисунок приглашённым участникам. При входе личная рабочая область остаётся отдельно.</p>
         <label>Имя <input bind:value={username} maxlength="64" /></label>
@@ -388,7 +389,7 @@
   <main class="canvas-container">
     {#if !ready}
       <p class="loading">Восстановление рабочей области…</p>
-    {:else if roomLink && !roomReady}
+    {:else if roomLink && (!roomReady || roomBusy)}
       <p class="loading">Загрузка зашифрованной комнаты…</p>
     {:else if mode === "native"}
       <NativeEditor
@@ -419,3 +420,12 @@
     <p class="status" role="status">{[status, storageStatus].filter(Boolean).join(" · ")}</p>
   {/if}
 </div>
+
+<style>
+  .share-panel { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid #dadae2; }
+  .share-panel p { margin:0; flex-basis:100%; font-size:13px; }
+  .share-panel label { display:flex; gap:6px; align-items:center; font-size:12px; }
+  .share-panel input { min-width:160px; max-width:100%; padding:5px 7px; }
+  .share-panel button { border:1px solid #dadae2; background:white; border-radius:6px; padding:6px 9px; cursor:pointer; }
+  .share-panel button:disabled { opacity:.5; cursor:default; }
+</style>
