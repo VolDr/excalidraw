@@ -33,6 +33,12 @@ export const getCoreGraphDefects = (
     .map((el) => [el.id, el]));
 
   for (const element of byId.values()) {
+    if (element.type === "line" && element.polygon) {
+      const first = element.points[0], last = element.points.at(-1);
+      if (element.points.length < 4 || !first || !last || first[0] !== last[0] || first[1] !== last[1]) {
+        defects.add(`polygon-closure:${element.id}`);
+      }
+    }
     if (element.frameId) {
       const frame = byId.get(element.frameId);
       if (!frame || (frame.type !== "frame" && frame.type !== "magicframe")) {
