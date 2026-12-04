@@ -1077,3 +1077,22 @@ export function insertElementsWithFrameOrder(scene: Scene, elements: readonly Ex
       : null);
   }
 }
+
+
+/** Finalize a complete selection drag using the original frame membership
+ * primitives. Editing within a group (which may dissolve that group) is a
+ * separate host operation. The caller owns validation of protected elements. */
+export function applyFrameDropToSelection(scene: Scene, state: AppState,
+  target: ExcalidrawFrameLikeElement | null) {
+  const selected = scene.getSelectedElements(state);
+  let elements = scene.getElementsMapIncludingDeleted();
+  if (target && !state.selectedElementIds[target.id]) {
+    const checkedGroups = new Map<string, boolean>();
+    const eligible = selected.filter(el => isElementInFrame(el, elements, state, {
+      targetFrame: target, checkedGroups,
+    }));
+    elements = addElementsToFrame(elements, eligible, target);
+  }
+  elements = updateFrameMembershipOfSelectedElements(elements, state, { scene });
+  scene.replaceAllElements(elements);
+}
