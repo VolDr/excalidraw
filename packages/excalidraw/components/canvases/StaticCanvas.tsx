@@ -9,6 +9,7 @@ import type {
 
 import { isRenderThrottlingEnabled } from "../../reactUtils";
 import { renderStaticScene } from "../../renderer/staticScene";
+import { getStaticCanvasAppState } from "../../renderer/staticCanvasState";
 
 import type {
   RenderableElementsMap,
@@ -74,36 +75,6 @@ const StaticCanvas = (props: StaticCanvasProps) => {
   return <div className="excalidraw__canvas-wrapper" ref={wrapperRef} />;
 };
 
-const getRelevantAppStateProps = (appState: AppState): StaticCanvasAppState => {
-  const relevantAppStateProps = {
-    zoom: appState.zoom,
-    scrollX: appState.scrollX,
-    scrollY: appState.scrollY,
-    width: appState.width,
-    height: appState.height,
-    viewModeEnabled: appState.viewModeEnabled,
-    openDialog: appState.openDialog,
-    hoveredElementIds: appState.hoveredElementIds,
-    offsetLeft: appState.offsetLeft,
-    offsetTop: appState.offsetTop,
-    theme: appState.theme,
-    shouldCacheIgnoreZoom: appState.shouldCacheIgnoreZoom,
-    viewBackgroundColor: appState.viewBackgroundColor,
-    exportScale: appState.exportScale,
-    selectedElementsAreBeingDragged: appState.selectedElementsAreBeingDragged,
-    gridSize: appState.gridSize,
-    gridStep: appState.gridStep,
-    frameRendering: appState.frameRendering,
-    selectedElementIds: appState.selectedElementIds,
-    frameToHighlight: appState.frameToHighlight,
-    editingGroupId: appState.editingGroupId,
-    currentHoveredFontFamily: appState.currentHoveredFontFamily,
-    croppingElementId: appState.croppingElementId,
-    suggestedBinding: appState.suggestedBinding,
-  };
-
-  return relevantAppStateProps;
-};
 
 const areEqual = (
   prevProps: StaticCanvasProps,
@@ -125,8 +96,8 @@ const areEqual = (
     isShallowEqual(
       // asserting AppState because we're being passed the whole AppState
       // but resolve to only the StaticCanvas-relevant props
-      getRelevantAppStateProps(prevProps.appState as AppState),
-      getRelevantAppStateProps(nextProps.appState as AppState),
+      getStaticCanvasAppState(prevProps.appState as AppState),
+      getStaticCanvasAppState(nextProps.appState as AppState),
     ) && isShallowEqual(prevProps.renderConfig, nextProps.renderConfig)
   );
 };

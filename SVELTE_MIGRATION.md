@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Shared viewport culling and static canvas invalidation — 2026-12-04
+- Extracted original render-list filtering, edited-text exclusion, viewport culling and highlighted-frame draw-order policies into framework-independent functions. React Renderer and Svelte both use these functions. Full relationship maps remain available for offscreen objects; only visible objects are painted.
+- Native static canvas now keys invalidation on the original StaticCanvas state projection (plus grid config, document/images, dimensions and explicit invalidations), rather than all AppState. Native text editing hides the previous canvas text while retaining the original document until commit. Imported geometry that fails culling falls back to the guarded original renderer.
+- Added source-level regression fixtures for culling, text exclusion and static-state projection. No tests/build/typecheck/browser benchmarks run; performance improvement is architectural, not yet measured.
+
 ## Localized shell and native feedback — 2026-12-04
 - Room and snapshot controls, presence, errors, document status messages and remaining common native property/gesture hints now use the original i18n engine. Custom native strings have English/Russian translations and the usual English fallback in other locales. Locale changes do not replace user-entered room names.
 - Collaboration disclosure exposes expanded/controls semantics and connection status. Local and room persistence behavior is unchanged.

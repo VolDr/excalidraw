@@ -11,10 +11,10 @@
 
   import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
-  import { ARROWHEAD_CHOICES, getArrowheadForPicker } from "@excalidraw/element";
+  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -1907,6 +1907,11 @@
   let roughCanvas: ReturnType<typeof rough.canvas> | null = null;
   let mapElements: readonly ExcalidrawElement[] | null = null;
   let mapPreview: ExcalidrawElement | null = null;
+  let mapEditingTextId: string | null = null;
+  let visibilityKey: readonly unknown[] | null = null;
+  let renderableMap = new Map() as StaticSceneRenderConfig["elementsMap"];
+  const sameRenderKey = (previous: readonly unknown[] | null, next: readonly unknown[]) =>
+    previous !== null && previous.length === next.length && next.every((value, i) => Object.is(value, previous[i]));
   let visibleElements: StaticSceneRenderConfig["visibleElements"] = [];
   let allElementsMap = new Map() as StaticSceneRenderConfig["allElementsMap"];
 
@@ -1948,17 +1953,47 @@
       ? stagedArrow.document : null;
     const renderElements = staged?.elements ?? scene.elements;
     const rawPreview = staged ? null : preview;
-    if (mapElements !== renderElements || mapPreview !== rawPreview) {
+    const editingTextId = textEditor?.id ?? null;
+    const elementsChanged = mapElements !== renderElements || mapPreview !== rawPreview;
+    if (elementsChanged) {
       mapElements = renderElements;
       mapPreview = rawPreview;
-      visibleElements = [
-        ...renderElements,
-        ...(rawPreview ? [rawPreview] : []),
-      ].filter(isNonDeletedElement);
-      allElementsMap = new Map(visibleElements.map((element) => [element.id, element])) as StaticSceneRenderConfig["allElementsMap"];
+      const all = [...renderElements, ...(rawPreview ? [rawPreview] : [])].filter(isNonDeletedElement);
+      allElementsMap = new Map(all.map(element => [element.id, element])) as StaticSceneRenderConfig["allElementsMap"];
     }
-    const nextKey = [renderElements, scene.files, rawPreview, appState, theme, pixelWidth, pixelHeight, dpr, staticInvalidation];
-    if (!staticKey || nextKey.some((value, index) => value !== staticKey![index])) {
+    if (elementsChanged || mapEditingTextId !== editingTextId) {
+      mapEditingTextId = editingTextId;
+      const editing = editingTextId ? allElementsMap.get(editingTextId) : null;
+      renderableMap = getRenderableElementsMap({
+        elements: [...allElementsMap.values()],
+        editingTextElement: editing?.type === "text" ? editing : null,
+        // The native draft is in this canvas, not React's separate new-element canvas.
+        newElement: null,
+      }).elementsMap;
+    }
+    const selectedElements = selectedIds.flatMap(id => {
+      const element = allElementsMap.get(id);
+      return element ? [element] : [];
+    });
+    const target = appState.selectedElementsAreBeingDragged ? appState.frameToHighlight : null;
+    const nextVisibilityKey = [renderableMap, appState.zoom, appState.scrollX, appState.scrollY,
+      appState.offsetLeft, appState.offsetTop, w, h, target, target ? appState.selectedElementIds : null];
+    if (!sameRenderKey(visibilityKey, nextVisibilityKey)) {
+      try {
+        visibleElements = getVisibleCanvasElements({ ...appState, width: w, height: h, elementsMap: renderableMap });
+        if (target && getCommonFrameId(selectedElements) !== target.id) {
+          visibleElements = sortSelectedElementsIntoHighlightedFrame({ visibleElements, selectedElements, frameToHighlight: target });
+        }
+      } catch {
+        // Imported malformed geometry must not blank otherwise renderable data.
+        visibleElements = [...renderableMap.values()];
+      }
+      visibilityKey = nextVisibilityKey;
+    }
+    const staticState = getStaticCanvasAppState(appState);
+    const nextKey = [renderableMap, allElementsMap, visibleElements, scene.files,
+      ...Object.values(staticState), appState.gridModeEnabled, theme, pixelWidth, pixelHeight, dpr, staticInvalidation];
+    if (!sameRenderKey(staticKey, nextKey)) {
       const renderImages: StaticSceneRenderConfig["renderConfig"]["imageCache"] = new Map();
       for (const element of visibleElements) {
         if (element.type !== "image" || !element.fileId) continue;
@@ -1981,11 +2016,11 @@
       renderStaticScene({
         canvas,
         rc: roughCanvas ??= rough.canvas(canvas),
-        elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
-        allElementsMap: allElementsMap as StaticSceneRenderConfig["allElementsMap"],
+        elementsMap: renderableMap,
+        allElementsMap,
         visibleElements,
         scale: dpr,
-        appState,
+        appState: staticState,
         renderConfig: {
           canvasBackgroundColor: appState.viewBackgroundColor,
           scale: dpr,
@@ -2030,10 +2065,6 @@
         remoteConfig.remoteSelectedElementIds.set(id, clients);
       }
     }
-    const selectedElements = selectedIds.flatMap((id) => {
-      const element = allElementsMap.get(id);
-      return element ? [element] : [];
-    });
     const editorInterface = currentEditorInterface();
     const linearState = appState.selectedLinearElement ??
       (tool === "selection" && selectedId && !appState.viewModeEnabled ? nativeFocusEditor(scene, selectedId) : null);
@@ -2044,7 +2075,7 @@
     renderInteractiveScene({
       app: { state: interactiveState, bindModeHandler: null, lastPointerMoveEvent, lastPointerMoveCoords },
       canvas: overlayCanvas,
-      elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
+      elementsMap: renderableMap,
       visibleElements,
       selectedElements,
       allElementsMap,
@@ -2196,6 +2227,7 @@
     stagedArrow;
     bindingFeedback;
     focusHover;
+    textEditor?.id;
     selectedIds;
     marquee;
     lassoPoints;
