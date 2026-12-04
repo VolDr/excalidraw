@@ -4,12 +4,12 @@
   import EmbedLinkDialog from "./EmbedLinkDialog.svelte";
   import NativeModal from "./NativeModal.svelte";
   import NativeContextMenu from "./NativeContextMenu.svelte";
-  import { canEditNativeEmbed, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
+  import { canEditNativeEmbed, canActivateNativeEmbed, nativeEmbedClip, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
@@ -477,17 +477,19 @@
   let redoAvailable = $state(false);
   let imageError = $state("");
   let actionError = $state("");
-  let embedDraft = $state.raw<{ source: SceneFile; draft: ExcalidrawEmbeddableElement; editing: boolean; epoch: number } | null>(null);
+  let embedDraft = $state.raw<{ source: SceneFile; draft: ExcalidrawEmbeddableElement; editing: boolean; epoch: number; start?: Point } | null>(null);
   let activeEmbed = $state.raw<{ id: string; link: string; epoch: number } | null>(null);
   let selectedEmbed = $derived(durableScene.elements.find(el => el.id === selectedId && el.type === "embeddable" && !el.isDeleted));
   let activeEmbedElement = $derived(activeEmbed && activeEmbed.epoch === documentEpoch
-    ? durableScene.elements.find(el => el.id === activeEmbed?.id && el.type === "embeddable" && !el.isDeleted && !el.frameId && el.link === activeEmbed?.link) : undefined);
+    ? durableScene.elements.find(el => el.id === activeEmbed?.id && el.type === "embeddable" && canActivateNativeEmbed(durableScene, el) && el.link === activeEmbed?.link) : undefined);
   let activeEmbedData = $derived(activeEmbedElement ? resolveNativeEmbed(activeEmbedElement.link) : null);
 
-  function openEmbedEditor(draft: ExcalidrawEmbeddableElement, editing: boolean, source = durableScene) {
+  let activeEmbedClip = $derived(activeEmbedElement ? nativeEmbedClip(durableScene, activeEmbedElement, appState) : null);
+
+  function openEmbedEditor(draft: ExcalidrawEmbeddableElement, editing: boolean, source = durableScene, start?: Point) {
     if (source !== durableScene || appState.viewModeEnabled || textEditor || (editing && !canEditNativeEmbed(source, draft))) return;
     activeEmbed = null;
-    embedDraft = { source, draft, editing, epoch: documentEpoch };
+    embedDraft = { source, draft, editing, epoch: documentEpoch, start };
   }
   function saveEmbedLink(raw: string): boolean {
     const pending = embedDraft;
@@ -496,7 +498,9 @@
       return false;
     }
     try {
-      const next = commitNativeEmbed(pending.source, pending.draft, raw, pending.editing);
+      const next = commitNativeEmbed(pending.source, pending.draft, raw, pending.editing, {
+        state: coreController.getAppState(), start: pending.start ?? { x: pending.draft.x, y: pending.draft.y },
+      });
       if (next === pending.source) return false;
       embedDraft = null;
       commitWithSelection(pending.source, next, [pending.draft.id]);
@@ -505,7 +509,7 @@
     } catch { return false; }
   }
   function activateEmbed(element: ExcalidrawElement) {
-    if (element.type !== "embeddable" || element.isDeleted || element.frameId || !element.link ||
+    if (!canActivateNativeEmbed(durableScene, element) || !element.link ||
         gesture || multiDraft || textEditor || !resolveNativeEmbed(element.link)) return;
     activeEmbed = { id: element.id, link: element.link, epoch: documentEpoch };
   }
@@ -2857,7 +2861,7 @@
       finishDrawing();
       if (next !== g.original && !locked) void beginText({ x: note.x + 16, y: note.y + 16 }, undefined, note.id);
     } else if (g.action === "draw" && preview?.type === "embeddable") {
-      openEmbedEditor(preview, false, g.original);
+      openEmbedEditor(preview, false, g.original, g.start);
       setTool("selection");
     } else if (g.action === "draw" && preview) {
       if ((tool === "line" || tool === "arrow") && g.draft &&
@@ -3406,7 +3410,7 @@
     {/if}
     {#if selectedEmbed}
       {#if canEditNativeEmbed(durableScene, selectedEmbed)}<button onclick={() => selectedEmbed?.type === "embeddable" && openEmbedEditor(selectedEmbed, true)}>{t("labels.link.editEmbed")}</button>{/if}
-      {#if selectedEmbed.link && !selectedEmbed.frameId && resolveNativeEmbed(selectedEmbed.link)}
+      {#if selectedEmbed.link && canActivateNativeEmbed(durableScene, selectedEmbed) && resolveNativeEmbed(selectedEmbed.link)}
         <button onclick={() => selectedEmbed && activateEmbed(selectedEmbed)}>{t("buttons.embeddableInteractionButton")}</button>
       {/if}
     {:else if styleTarget && selectedIds.length === 1}
@@ -3810,8 +3814,15 @@
     <canvas bind:this={canvas}></canvas>
     <canvas class="interactive-canvas" bind:this={overlayCanvas} aria-hidden="true"></canvas>
     {#if activeEmbedElement && activeEmbedData && !gesture && !embedDraft}
+      <div class="native-embed-clip" class:clipped={!!activeEmbedClip}
+        style:left={activeEmbedClip ? (activeEmbedClip.x * zoom + pan.x) + "px" : "0px"}
+        style:top={activeEmbedClip ? (activeEmbedClip.y * zoom + pan.y) + "px" : "0px"}
+        style:width={activeEmbedClip ? (activeEmbedClip.width * zoom) + "px" : "100%"}
+        style:height={activeEmbedClip ? (activeEmbedClip.height * zoom) + "px" : "100%"}
+        style:border-radius={activeEmbedClip ? FRAME_STYLE.radius + "px" : undefined}>
       <div class="native-embed" role="group" aria-label={t("toolBar.embeddable")}
-        style:left={(activeEmbedElement.x * zoom + pan.x) + "px"} style:top={(activeEmbedElement.y * zoom + pan.y) + "px"}
+        style:left={((activeEmbedElement.x - (activeEmbedClip?.x ?? 0)) * zoom + (activeEmbedClip ? 0 : pan.x)) + "px"}
+        style:top={((activeEmbedElement.y - (activeEmbedClip?.y ?? 0)) * zoom + (activeEmbedClip ? 0 : pan.y)) + "px"}
         style:width={Math.max(1, activeEmbedElement.width * zoom) + "px"} style:height={Math.max(1, activeEmbedElement.height * zoom) + "px"}
         style:transform={"rotate(" + activeEmbedElement.angle + "rad)"}
         onpointerdown={(event) => event.stopPropagation()} ondblclick={(event) => event.stopPropagation()}>
@@ -3821,8 +3832,11 @@
             srcdoc={activeEmbedData.data.type === "document" ? activeEmbedData.data.srcdoc(theme) : undefined}
             referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-popups allow-presentation" allowfullscreen></iframe>
         {/key}
-        <button class="embed-close" aria-label={t("buttons.close")} onclick={closeActiveEmbed}>×</button>
       </div>
+      </div>
+      <button class="embed-close" aria-label={t("buttons.close")}
+        onpointerdown={(event) => event.stopPropagation()} ondblclick={(event) => event.stopPropagation()}
+        onclick={closeActiveEmbed}>×</button>
     {/if}
     {#if textEditor}
       <textarea
@@ -3855,9 +3869,11 @@
 </div>
 
 <style>
-  .native-embed { position: absolute; z-index: 3; background: var(--native-surface, white); border: 1px solid #9995; }
+  .native-embed-clip { position: absolute; z-index: 3; pointer-events: none; }
+  .native-embed-clip.clipped { overflow: hidden; }
+  .native-embed { position: absolute; pointer-events: auto; background: var(--native-surface, white); border: 1px solid #9995; }
   .native-embed iframe { display: block; width: 100%; height: 100%; border: 0; }
-  .embed-close { position: absolute; right: 0; top: -34px; min-width: 32px; min-height: 32px; border: 1px solid #9995; border-radius: 6px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); cursor: pointer; }
+  .embed-close { position: absolute; inset-inline-end: 12px; top: 12px; z-index: 4; min-width: 32px; min-height: 32px; border: 1px solid #9995; border-radius: 6px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); cursor: pointer; }
   .native-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 85%; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #000a; color: white; font-size: 12px; text-align: center; }
   .native-stats { position: absolute; inset-inline-end: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }
   .native-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 13px; }

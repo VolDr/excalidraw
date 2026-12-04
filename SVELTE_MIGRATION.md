@@ -1,5 +1,13 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — framed embeds follow-up (2026-12-04)
+
+Baseline: `a34cb5a1f2a3a6f7f2cde65542cf9d42c9f67a52`. Source changes, runtime verification pending.
+
+- Native embed creation uses the shared original Scene insertion and frame ownership path, with the actual pointer-down position retained through the URL dialog. Editing a valid direct frame child preserves its identity and frame ID.
+- Explicitly activated allowlisted embeds inside valid frames use a viewport-aligned DOM clipping container with the original frame corner radius. The inner embed may rotate independently. Frame rendering/clipping toggles, pan and zoom update the container; malformed frame references do not activate. The close control remains accessible outside the clipping container. URL allowlist and iframe sandbox privileges are unchanged.
+- Regression fixtures cover creation, edits, clipping flags and malformed membership. Arbitrary nested imported frames, passive embed rendering, exact overlay z-order and browser/device acceptance remain incomplete. React production entry/fallback unchanged. No tests, build, typecheck or CI manually executed.
+
 ## SVELTE-FINAL-PARITY — creation, frame ownership and history entry follow-up (2026-12-04)
 
 Baseline: `e72e74e6e2a2a17cf56dfcdb3519c24f4489ec32`. Source implementation
