@@ -1,143 +1,70 @@
 import {
-  addElementsToFrame,
-  isCursorInFrame,
-  isElementInFrame,
-  removeElementsFromFrame,
+  applyFrameDropToSelection, canMutateCoreSelection, CaptureUpdateAction,
+  getCommonFrameId, isBoundToContainer, isFrameLikeElement, getCoreGraphDefects,
 } from "@excalidraw/element";
-
-import type { ExcalidrawElement, ExcalidrawFrameElement } from "@excalidraw/element/types";
+import { DocumentActionTransaction, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import type { AppState } from "@excalidraw/excalidraw/types";
-
-import { nativeElementsMap } from "./coreAdapter";
-import { isSafeNativeFrameChild } from "./frameMove";
-import { editableSelection } from "./groups";
-import { isNativeShape } from "./scene";
-
+import type { ExcalidrawElement } from "@excalidraw/element/types";
+import { frameAtNativePoint } from "./creation";
 import type { Point, SceneFile } from "./scene";
 
-const independent = (scene: SceneFile, item: ExcalidrawElement) =>
-  !item.isDeleted && !item.locked && isNativeShape(item) &&
-  item.type !== "frame" &&
-  !item.groupIds.length && !item.boundElements?.length &&
-  (item.type !== "text" || !item.containerId) &&
-  (item.type !== "line" && item.type !== "arrow" ||
-    (!item.startBinding && !item.endBinding)) &&
-  !scene.elements.some((other) =>
-    !other.isDeleted && other.id !== item.id &&
-    (other.type === "text" && other.containerId === item.id ||
-      other.type === "arrow" &&
-      (other.startBinding?.elementId === item.id ||
-        other.endBinding?.elementId === item.id) ||
-      other.boundElements?.some((ref) => ref.id === item.id)
-    )
-  );
-
-/**
- * Reproduce the React editor's frame drop path for a single independent root:
- * getTopLayerFrameAtSceneCoords -> isElementInFrame -> addElementsToFrame or
- * removeElementsFromFrame. Geometry, overlap, membership and fractional-index
- * reordering all remain owned by the original Excalidraw functions.
- *
- * Groups and connected arrows deliberately remain read-only on frame drops
- * until the original multi-selection drop semantics can be ported as a unit.
- */
-export const reconcileNativeFrameDrop = (
-  source: SceneFile,
-  moved: SceneFile,
-  ids: readonly string[],
-  pointer: Point,
-): SceneFile => {
-  if (source === moved || ids.length !== 1 ||
-      ![pointer.x, pointer.y].every(Number.isFinite) ||
-      source.elements.length !== moved.elements.length) return moved;
-
-  const id = ids[0];
-  const old = source.elements.find((el) => el.id === id);
-  const root = moved.elements.find((el) => el.id === id);
-  if (!old || !root || old.type !== root.type ||
-      !independent(source, old) ||
-      (old.frameId &&
-        !isSafeNativeFrameChild(source, old)) ||
-      editableSelection(source, [id]).length !== 1) return moved;
-
-  // No cross-frame move if another editor-side mutation happened during drag.
-  if (moved.elements.some((el, i) => el.id !== id &&
-      el !== source.elements[i])) return moved;
-  const map = nativeElementsMap(moved);
-  const frames = moved.elements.filter((el): el is ExcalidrawFrameElement =>
-    el.type === "frame" && !el.isDeleted && !el.locked &&
-    !el.frameId && !el.groupIds.length
-  );
-  let target: ExcalidrawFrameElement | null = null;
-  for (let i = frames.length - 1; i >= 0; i--) {
-    if (isCursorInFrame(pointer, frames[i], map)) {
-      target = frames[i];
-      break;
-    }
-  }
-  const state = {
-    selectedElementIds: { [id]: true },
-    selectedGroupIds: {},
-    selectedElementsAreBeingDragged: true,
-    frameToHighlight: target,
-    editingGroupId: null,
-  } as unknown as AppState;
-  try {
-    const withinTarget = !!target && isElementInFrame(
-      root, map, state, { targetFrame: target },
-    );
-    const oldFrame = old.frameId
-      ? moved.elements.find((el) => el.id === old.frameId) : null;
-    const stillInOld = !!oldFrame && oldFrame.type === "frame" &&
-      isElementInFrame(root, map, state, { targetFrame: oldFrame });
-
-    if ((!target || !withinTarget) && (!old.frameId || stillInOld)) {
-      return moved;
-    }
-    const destination = target && withinTarget ? target.id : null;
-    if (destination === root.frameId) return moved;
-
-    const copied = moved.elements.map((el) => structuredClone(el));
-    const byId = new Map(copied.map((el) => [el.id, el]));
-    const child = byId.get(id);
-    if (!child) return moved;
-    let result = copied;
-    if (destination) {
-      const frame = byId.get(destination);
-      if (!frame || frame.type !== "frame") return moved;
-      result = addElementsToFrame(copied, [child], frame);
-    } else {
-      removeElementsFromFrame(new Set([child]), byId);
-    }
-    if (result.length !== moved.elements.length ||
-        new Set(result.map((el) => el.id)).size !== moved.elements.length) {
-      return moved;
-    }
-    const after = result.find((el) => el.id === id);
-    if (!after || after.frameId !== destination) return moved;
-    const originalById = new Map(moved.elements.map((el) => [el.id, el]));
-    for (const el of result) {
-      const initial = originalById.get(el.id);
-      if (!initial || el.type !== initial.type ||
-          el.isDeleted !== initial.isDeleted ||
-          JSON.stringify(el.groupIds) !== JSON.stringify(initial.groupIds) ||
-          JSON.stringify(el.boundElements) !== JSON.stringify(initial.boundElements) ||
-          (el.id !== id && (
-            el.frameId !== initial.frameId ||
-            el.x !== initial.x || el.y !== initial.y ||
-            el.width !== initial.width || el.height !== initial.height ||
-            el.angle !== initial.angle
-          ))) return moved;
-    }
-    return {
-      ...moved,
-      elements: result.map((el) => {
-        const previous = originalById.get(el.id);
-        return previous && JSON.stringify(previous) === JSON.stringify(el)
-          ? previous : el;
-      }),
-    };
-  } catch {
-    return moved;
-  }
+const stable = (el: ExcalidrawElement) => {
+  const { frameId, index, version, versionNonce, updated, ...rest } = el;
+  return JSON.stringify(rest);
 };
+
+/** Original complete-selection drop semantics, including grouped elements and
+ * attached captions. Geometry and relationships outside frame membership
+ * must remain identical to the validated drag preview. */
+export function reconcileNativeFrameDrop(source: SceneFile, moved: SceneFile,
+  ids: readonly string[], pointer: Point, editorState?: AppState): SceneFile {
+  if (source === moved || !ids.length || ![pointer.x, pointer.y].every(Number.isFinite) ||
+      source.elements.length !== moved.elements.length || editorState?.editingGroupId) return moved;
+  const byId = new Map(moved.elements.map(el => [el.id, el]));
+  const selected = new Set(ids);
+  if (byId.size !== moved.elements.length || ids.some(id => {
+    const el = byId.get(id);
+    return !el || el.isDeleted || el.locked || isFrameLikeElement(el) || isBoundToContainer(el);
+  })) return moved;
+
+  // Without an active editing group, every outer group must be selected as
+  // a complete unit. Do not silently detach a subset of a group.
+  const groups = new Set(ids.flatMap(id => byId.get(id)!.groupIds.slice(-1)));
+  const selectedGroupIds = Object.fromEntries([...groups].map(id => [id, true]));
+  if (!canMutateCoreSelection(moved.elements, ids, selectedGroupIds)) return moved;
+  const allowed = new Set(ids);
+  for (const el of moved.elements) {
+    if (!el.isDeleted && el.type === "text" && el.containerId && selected.has(el.containerId)) allowed.add(el.id);
+  }
+  const state = { ...(editorState ?? getDefaultAppState()),
+    selectedElementIds: Object.fromEntries(ids.map(id => [id, true])),
+    selectedGroupIds, editingGroupId: null, selectedElementsAreBeingDragged: true,
+  } as AppState;
+  const tx = new DocumentActionTransaction(moved.elements, state);
+  try {
+    const core = tx.scene;
+    const roots = core.getSelectedElements(state);
+    const target = frameAtNativePoint(core, pointer, state,
+      Object.fromEntries([...allowed].map(id => [id,true])), getCommonFrameId(roots));
+    if (target && selected.has(target.id)) return moved;
+    applyFrameDropToSelection(core, { ...state, frameToHighlight: target }, target);
+    const elements = tx.adopt("finalize", {
+      elements: core.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    if (elements === moved.elements) return moved;
+    for (const el of elements) {
+      const old = byId.get(el.id);
+      if (!old || stable(old) !== stable(el) || (old.frameId !== el.frameId && !allowed.has(el.id))) return moved;
+      if (old.frameId !== el.frameId && ((old.frameId && byId.get(old.frameId)?.locked) ||
+          (el.frameId && byId.get(el.frameId)?.locked))) return moved;
+      if (old.locked && old.index !== el.index) return moved;
+      if (el.type === "text" && el.containerId && allowed.has(el.id)) {
+        const owner = elements.find(item => item.id === el.containerId);
+        if (!owner || owner.frameId !== el.frameId) return moved;
+      }
+    }
+    const beforeDefects = getCoreGraphDefects(moved.elements);
+    if ([...getCoreGraphDefects(elements)].some(key => !beforeDefects.has(key))) return moved;
+    return { ...moved, elements: [...elements] };
+  } catch { return moved; } finally { tx.destroy(); }
+}
