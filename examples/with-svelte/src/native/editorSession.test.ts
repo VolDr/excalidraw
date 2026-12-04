@@ -272,3 +272,26 @@ describe("shared grid drag", () => {
     }
   });
 });
+
+describe("bounded editor session history", () => {
+  for (const collaborative of [false, true]) {
+    it(`limits both history modes without discarding the newest edit (room=${collaborative})`, () => {
+      const empty = blankScene();
+      const shape = createShape("rectangle", { x: 0, y: 0 }, { x: 80, y: 60 });
+      const original = indexInsertedNativeElements(empty, { ...empty, elements: [shape] });
+      const session = new CoreEditorSession(original, {}, { collaborative });
+      try {
+        for (let i = 0; i < 102; i++) {
+          const prior = session.document;
+          session.commit(prior, session.previewDragDocument(prior, [shape.id], 1, 0));
+        }
+        let count = 0;
+        while (session.canUndo && count < 105) { session.undo(); count++; }
+        expect(count).toBe(100);
+        expect(session.document.elements.find(el => el.id === shape.id)?.x).toBe(2);
+        expect(session.canUndo).toBe(false);
+        expect(session.canRedo).toBe(true);
+      } finally { session.destroy(); }
+    });
+  }
+});

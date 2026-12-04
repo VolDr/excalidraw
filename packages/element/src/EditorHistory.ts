@@ -1,13 +1,13 @@
 import { ElementsDelta, AppStateDelta } from "./delta";
 import { HistoryDelta } from "./History";
-import { getObservedAppState } from "./store";
+import { getObservedAppState, StoreSnapshot } from "./store";
+import { HistoryStacks } from "./HistoryStacks";
 import { newElementWith } from "./mutateElement";
 import type { AppState } from "@excalidraw/excalidraw/types";
 import { validateFractionalIndices } from "./fractionalIndex";
 
 import type {
   ExcalidrawElement,
-  OrderedExcalidrawElement,
   SceneElementsMap,
 } from "./types";
 
@@ -51,24 +51,28 @@ const validIndices = (elements: readonly ExcalidrawElement[]) => {
 const calculateCoreDelta = (
   previous: CoreEditorDocumentLike,
   next: CoreEditorDocumentLike,
-): ElementsDelta | null => {
-  if (
-    !validIndices(previous.elements) ||
-    !validIndices(next.elements) ||
-    new Set(previous.elements.map(el => el.id)).size !== previous.elements.length ||
-    new Set(next.elements.map(el => el.id)).size !== next.elements.length
-  ) {
-    return null;
+  state?: CoreHistoryStateTransition,
+): HistoryDelta | null => {
+  const before = state ? structuredClone(getObservedAppState(state.before)) : StoreSnapshot.empty().appState;
+  const after = state ? structuredClone(getObservedAppState(state.after)) : before;
+  const valid = validIndices(previous.elements) && validIndices(next.elements) &&
+    new Set(previous.elements.map(el => el.id)).size === previous.elements.length &&
+    new Set(next.elements.map(el => el.id)).size === next.elements.length;
+  if (valid) {
+    try {
+      // Same calculation entry point as the original Store. File snapshots
+      // only supply the missing payload and exact-target verification.
+      const delta = HistoryDelta.calculate(
+        StoreSnapshot.create(toElementsMap(previous.elements), before),
+        StoreSnapshot.create(toElementsMap(next.elements), after, {
+          didElementsChange: true, didAppStateChange: !!state,
+        }),
+      );
+      return delta.isEmpty() ? null : delta;
+    } catch { /* malformed imported elements retain their snapshot fallback */ }
   }
-  try {
-    const delta = ElementsDelta.calculate(
-      toElementsMap(previous.elements) as Map<string, OrderedExcalidrawElement>,
-      toElementsMap(next.elements) as Map<string, OrderedExcalidrawElement>,
-    );
-    return delta.isEmpty() ? null : delta;
-  } catch {
-    return null;
-  }
+  const stateDelta = state ? AppStateDelta.calculate(before, after) : AppStateDelta.empty();
+  return stateDelta.isEmpty() ? null : HistoryDelta.create(ElementsDelta.empty(), stateDelta) as HistoryDelta;
 };
 
 const normalizeNested = (value: unknown): unknown => {
@@ -195,9 +199,9 @@ function restoreHistoryState<TDoc extends CoreEditorDocumentLike>(
 export class CoreEditorHistory<
   TDoc extends CoreEditorDocumentLike = CoreEditorDocumentLike
 > {
-  private past: HistoryEntry<TDoc>[] = [];
-  private future: HistoryEntry<TDoc>[] = [];
+  private readonly stacks = new HistoryStacks<HistoryEntry<TDoc>>(MAX_UNDO);
   private elementSnapshots = new WeakMap<ExcalidrawElement, ExcalidrawElement>();
+  private metadataSnapshot: { source: Record<string, unknown>; copy: Record<string, unknown> } | null = null;
 
   /** Session documents use immutable element identities; the legacy public
    * one-argument history API still defensively clones arbitrary input. */
@@ -218,17 +222,27 @@ export class CoreEditorHistory<
   private snapshot(document: TDoc, immutable = this.options.immutableInputs): TDoc {
     if (!immutable) return structuredClone(document);
     const elements = this.snapshotElements(document.elements, true);
-    // Clone all non-element fields (including files and extension data).
-    // Only privately owned element snapshots are shared between entries.
-    return { ...structuredClone({ ...document, elements: [] }), elements } as TDoc;
+    // Share privately owned metadata snapshots when immutable inputs retain
+    // their fields (the common case for geometry gestures on image-rich files).
+    // Restore paths always clone the private payload before exposing it.
+    const { elements: _elements, ...fields } = document;
+    const source = fields as Record<string, unknown>;
+    const previous = this.metadataSnapshot;
+    const keys = Object.keys(source);
+    if (!previous || keys.length !== Object.keys(previous.source).length ||
+        keys.some(key => !Object.prototype.hasOwnProperty.call(previous.source, key) ||
+          !Object.is(source[key], previous.source[key]))) {
+      this.metadataSnapshot = { source, copy: structuredClone(source) };
+    }
+    return { ...this.metadataSnapshot!.copy, elements } as TDoc;
   }
 
   get canUndo() {
-    return this.past.length > 0;
+    return this.stacks.canUndo;
   }
 
   get canRedo() {
-    return this.future.length > 0;
+    return this.stacks.canRedo;
   }
 
   commit(previous: TDoc, next?: TDoc, state?: CoreHistoryStateTransition) {
@@ -236,11 +250,8 @@ export class CoreEditorHistory<
       return;
     }
     const snapshot = this.snapshot(previous, !!next && this.options.immutableInputs);
-    const elementsDelta = next ? calculateCoreDelta(snapshot, { elements: this.snapshotElements(next.elements) }) : null;
-    const stateDelta = state ? AppStateDelta.calculate(structuredClone(getObservedAppState(state.before)), structuredClone(getObservedAppState(state.after))) : AppStateDelta.empty();
-    const delta = elementsDelta || !stateDelta.isEmpty()
-      ? HistoryDelta.create(elementsDelta ?? ElementsDelta.empty(), stateDelta) as HistoryDelta : null;
-    this.past.push({
+    const delta = next ? calculateCoreDelta(snapshot, { elements: this.snapshotElements(next.elements) }, state) : null;
+    this.stacks.record({
       snapshot,
       transactional: !!next && !!this.options.immutableInputs,
       // Preserve the legacy one-argument snapshot API for existing editor
@@ -250,18 +261,15 @@ export class CoreEditorHistory<
       // clone the entire embedded image dictionary a second time here.
       delta,
     });
-    if (this.past.length > MAX_UNDO) {
-      this.past.shift();
-    }
-    this.future = [];
+    // File payload edits (including metadata-only edits) invalidate redo.
   }
 
   undo(current: TDoc, replay?: CoreHistoryStateReplay): TDoc {
-    const entry = this.past.pop();
+    const entry = this.stacks.pop("undo");
     if (!entry) {
       return current;
     }
-    this.future.push({
+    this.stacks.pushOpposite("undo", {
       snapshot: this.snapshot(current),
       delta: entry.delta,
       transactional: entry.transactional,
@@ -272,11 +280,11 @@ export class CoreEditorHistory<
   }
 
   redo(current: TDoc, replay?: CoreHistoryStateReplay): TDoc {
-    const entry = this.future.pop();
+    const entry = this.stacks.pop("redo");
     if (!entry) {
       return current;
     }
-    this.past.push({
+    this.stacks.pushOpposite("redo", {
       snapshot: this.snapshot(current),
       delta: entry.delta,
       transactional: entry.transactional,
@@ -287,8 +295,8 @@ export class CoreEditorHistory<
   }
 
   clear() {
-    this.past = [];
-    this.future = [];
+    this.stacks.clear();
     this.elementSnapshots = new WeakMap();
+    this.metadataSnapshot = null;
   }
 }

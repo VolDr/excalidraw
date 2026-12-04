@@ -1,5 +1,14 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — shared history calculation and stacks (2026-12-04)
+
+Baseline: `02c58f13e58317feb8d864a4e3efc88ee311db3f`. Source implementation; runtime acceptance remains pending.
+
+- Original Store history and file history now use one generic bounded undo/redo stack policy. Svelte sessions use the same 100-entry cap in both modes; original React History callers retain their existing default capacity and public array interface.
+- Both history modes calculate valid element and observed AppState changes through HistoryDelta.calculate/StoreSnapshot and replay via the same original delta policy. File history retains exact-target checks and the lossless malformed-import/metadata fallback; collaborative replay preserves peer state and the room file union instead of restoring old full snapshots.
+- Immutable file sessions reuse private metadata/file snapshots across geometry-only edits, while undo/redo returns detached payloads. Legacy mutable-input history remains defensively cloned. Metadata-only file edits remain undoable.
+- Regression fixtures cover capacity, metadata-only undo, file payload isolation and prior room peer-edit preservation. Tests, build, typecheck and CI have not been manually executed. The distinct file fallback and peer-preserving replay policies are intentional; complete browser/two-peer history acceptance and point-level state coverage remain open.
+
 ## SVELTE-FINAL-PARITY — binding feedback and staged arrow creation (2026-12-04)
 
 Baseline: `08c402d88b193ac6fdb23b748230bc948563ca49`. Source implementation; runtime acceptance remains pending.

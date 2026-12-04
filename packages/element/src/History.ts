@@ -1,4 +1,5 @@
 import { Emitter } from "@excalidraw/common";
+import { HistoryStacks, type HistoryDirection } from "./HistoryStacks";
 
 import {
   CaptureUpdateAction,
@@ -95,22 +96,27 @@ export class History {
     [HistoryChangedEvent]
   >();
 
-  public readonly undoStack: HistoryDelta[] = [];
-  public readonly redoStack: HistoryDelta[] = [];
+  private readonly stacks: HistoryStacks<HistoryDelta>;
+  public readonly undoStack: HistoryDelta[];
+  public readonly redoStack: HistoryDelta[];
 
   public get isUndoStackEmpty() {
-    return this.undoStack.length === 0;
+    return !this.stacks.canUndo;
   }
 
   public get isRedoStackEmpty() {
-    return this.redoStack.length === 0;
+    return !this.stacks.canRedo;
   }
 
-  constructor(private readonly store: Store) {}
+  constructor(private readonly store: Store, options: { maxEntries?: number } = {}) {
+    this.stacks = new HistoryStacks(options.maxEntries);
+    // Keep the original public arrays for existing React consumers.
+    this.undoStack = this.stacks.past;
+    this.redoStack = this.stacks.future;
+  }
 
   public clear() {
-    this.undoStack.length = 0;
-    this.redoStack.length = 0;
+    this.stacks.clear();
   }
 
   /**
@@ -125,14 +131,8 @@ export class History {
     // construct history entry, so once it's emitted, it's not recorded again
     const historyDelta = HistoryDelta.inverse(delta);
 
-    this.undoStack.push(historyDelta);
-
-    if (!historyDelta.elements.isEmpty()) {
-      // don't reset redo stack on local appState changes,
-      // as a simple click (unselect) could lead to losing all the redo entries
-      // only reset on non empty elements changes!
-      this.redoStack.length = 0;
-    }
+    // A selection-only update does not invalidate redo.
+    this.stacks.record(historyDelta, !historyDelta.elements.isEmpty());
 
     this.onHistoryChangedEmitter.trigger(
       new HistoryChangedEvent(this.isUndoStackEmpty, this.isRedoStackEmpty),
@@ -140,33 +140,22 @@ export class History {
   }
 
   public undo(elements: SceneElementsMap, appState: AppState) {
-    return this.perform(
-      elements,
-      appState,
-      () => History.pop(this.undoStack),
-      (entry: HistoryDelta) => History.push(this.redoStack, entry),
-    );
+    return this.perform(elements, appState, "undo");
   }
 
   public redo(elements: SceneElementsMap, appState: AppState) {
-    return this.perform(
-      elements,
-      appState,
-      () => History.pop(this.redoStack),
-      (entry: HistoryDelta) => History.push(this.undoStack, entry),
-    );
+    return this.perform(elements, appState, "redo");
   }
 
   private perform(
     elements: SceneElementsMap,
     appState: AppState,
-    pop: () => HistoryDelta | null,
-    push: (entry: HistoryDelta) => void,
+    direction: HistoryDirection,
   ): [SceneElementsMap, AppState] | void {
     try {
-      let historyDelta = pop();
+      let historyDelta = this.stacks.pop(direction);
 
-      if (historyDelta === null) {
+      if (!historyDelta) {
         return;
       }
 
@@ -211,14 +200,14 @@ export class History {
 
           prevSnapshot = nextSnapshot;
         } finally {
-          push(historyDelta);
+          this.stacks.pushOpposite(direction, HistoryDelta.inverse(historyDelta));
         }
 
         if (containsVisibleChange) {
           break;
         }
 
-        historyDelta = pop();
+        historyDelta = this.stacks.pop(direction);
       }
 
       return [nextElements, nextAppState];
@@ -231,22 +220,4 @@ export class History {
     }
   }
 
-  private static pop(stack: HistoryDelta[]): HistoryDelta | null {
-    if (!stack.length) {
-      return null;
-    }
-
-    const entry = stack.pop();
-
-    if (entry !== undefined) {
-      return entry;
-    }
-
-    return null;
-  }
-
-  private static push(stack: HistoryDelta[], entry: HistoryDelta) {
-    const inversedEntry = HistoryDelta.inverse(entry);
-    return stack.push(inversedEntry);
-  }
 }

@@ -3,6 +3,7 @@ import { blankScene, createShape } from "./scene";
 import { indexInsertedNativeElements } from "./ordering";
 import { updateNativeElement } from "./coreAdapter";
 import { SceneHistory } from "./history";
+import { CoreEditorHistory } from "@excalidraw/element";
 
 const withOneShape = () => {
   const empty = blankScene();
@@ -63,5 +64,28 @@ describe("Svelte history with original Excalidraw ElementsDelta", () => {
     expect(history.canRedo).toBe(false);
     history.clear();
     expect(history.canUndo).toBe(false);
+  });
+});
+
+describe("immutable file history payloads", () => {
+  it("restores isolated metadata and files across geometry edits and metadata-only edits", () => {
+    const source = { ...withOneShape(), files: { image: { dataURL: "image-payload" } }, appState: { name: "original" } };
+    const history = new CoreEditorHistory<typeof source>({ immutableInputs: true });
+    const first = { ...source, elements: [updateNativeElement(source.elements[0], { x: 25 })] };
+    const second = { ...first, elements: [updateNativeElement(first.elements[0], { x: 40 })] };
+    const third = { ...second, appState: { name: "changed" } };
+    history.commit(source, first);
+    history.commit(first, second);
+    history.commit(second, third);
+    const undoneMeta = history.undo(third);
+    expect(undoneMeta.appState.name).toBe("original");
+    const undoneSecond = history.undo(undoneMeta);
+    expect(undoneSecond.elements[0].x).toBe(25);
+    undoneSecond.files.image.dataURL = "consumer mutation";
+    // The returned document never owns the private history payload.
+    const undoneFirst = history.undo(undoneSecond);
+    expect(undoneFirst.files.image.dataURL).toBe("image-payload");
+    expect(undoneFirst.elements[0].x).toBe(source.elements[0].x);
+    expect(history.canRedo).toBe(true);
   });
 });

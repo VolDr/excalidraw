@@ -338,7 +338,7 @@ export class CoreEditorSession<
         get state() { return session.controller.getAppState(); },
         scene: { getElementsMapIncludingDeleted: () => session.documentMap(session.currentDocument) },
       });
-      const history = new History(store);
+      const history = new History(store, { maxEntries: 100 });
       const unsubscribe = store.onDurableIncrementEmitter.on((increment) => history.record(increment.delta));
       this.collaborative = { store, history, unsubscribe };
       this.synchronizeCollaborativeDocument(document);
@@ -990,11 +990,10 @@ export class CoreEditorSession<
     const indexed = indexCoreInsertedElements(previous, next);
     if (this.collaborative) {
       this.synchronizeCollaborativeDocument(previous, transition?.before);
-      const { store, history } = this.collaborative;
+      const { store } = this.collaborative;
       store.scheduleCapture();
       store.commit(this.documentMap(indexed), transition?.after ?? this.controller.getAppState());
-      // Match the native editor\'s bounded undo policy without cloning scenes.
-      if (history.undoStack.length > 100) history.undoStack.shift();
+      // History owns the same bounded stack policy as lossless file history.
     } else {
       this.history.commit(previous, indexed, transition);
     }
