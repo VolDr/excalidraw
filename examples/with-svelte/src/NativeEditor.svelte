@@ -9,7 +9,7 @@
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
@@ -185,6 +185,7 @@
     else actions.execute(name, undefined, "contextMenu");
   }
   let selectionPanelOpen = $state(true);
+  let frameNameInput = $state<HTMLInputElement>();
   let libraryError = $state("");
   let libraryInput: HTMLInputElement;
 
@@ -3274,6 +3275,40 @@
       return;
     }
     if (appState.viewModeEnabled) return;
+    // Match the original Enter gesture without bypassing native mutation
+    // eligibility, including reciprocal labels and complete selection units.
+    if (event.key === "Enter" && !event.altKey && selectedId && tool === "selection") {
+      const source = durableScene;
+      const hit = source.elements.find(el => el.id === selectedId && !el.isDeleted && !el.locked);
+      if (hit) {
+        if (cmd || hit.type === "line") {
+          if ((hit.type === "line" || hit.type === "arrow" && !hit.elbowed) &&
+              canEditLinearInDocument(source, hit)) {
+            event.preventDefault();
+            actions.execute("toggleLinearEditor");
+            return;
+          }
+        } else if (hit.type === "text" && hit.containerId === null && hit.angle === 0) {
+          event.preventDefault();
+          void beginText({ x: hit.x, y: hit.y }, hit);
+          return;
+        } else if (selectedFrame?.id === hit.id && !appState.zenModeEnabled) {
+          event.preventDefault();
+          selectionPanelOpen = true;
+          void tick().then(() => {
+            if (durableScene === source && selectedId === hit.id && !appState.viewModeEnabled) {
+              frameNameInput?.focus();
+              frameNameInput?.select();
+            }
+          });
+          return;
+        } else if (nativeCaptionTarget(source, hit) !== undefined) {
+          event.preventDefault();
+          void beginCaption(hit);
+          return;
+        }
+      }
+    }
     if (cmd && event.key.toLowerCase() === "d") {
       event.preventDefault();
       // Consume the browser shortcut even when the shared action declined it.
@@ -3309,9 +3344,14 @@
       ArrowLeft: { x: -1, y: 0 },
       ArrowRight: { x: 1, y: 0 },
     };
-    if (!cmd && selectedIds.length && nudges[event.key]) {
+    if (!cmd && !event.altKey && selectedIds.length && nudges[event.key]) {
       event.preventDefault();
-      const multiplier = event.shiftKey ? 10 : 1;
+      const grid = effectiveGrid(event);
+      // Original keyboard nudge: grid step by default, one unit with Shift
+      // on a grid; otherwise the original normal/large translate amounts.
+      const multiplier = grid
+        ? event.shiftKey ? ELEMENT_TRANSLATE_AMOUNT : grid
+        : event.shiftKey ? ELEMENT_SHIFT_TRANSLATE_AMOUNT : ELEMENT_TRANSLATE_AMOUNT;
       const offset = nudges[event.key];
       const next = editorSession.previewDragDocument(
         scene, selectedIds,
@@ -3598,6 +3638,7 @@
       <label>
         {t("labels.name")}
         <input type="text"
+          bind:this={frameNameInput}
           aria-label={t("labels.name")}
           value={selectedFrame.name ?? ""}
           onchange={(event) => {
