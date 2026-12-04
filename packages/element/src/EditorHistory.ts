@@ -20,9 +20,8 @@ const MAX_UNDO = 100;
 
 type HistoryEntry<TDoc extends CoreEditorDocumentLike> = {
   snapshot: TDoc;
-  /** Excalidraw's original forward element delta, when safely applicable. */
-  delta: ElementsDelta | null;
-  stateDelta: AppStateDelta | null;
+  /** Same HistoryDelta type as Store/History; snapshots retain file payloads. */
+  delta: HistoryDelta | null;
   transactional: boolean;
 };
 
@@ -176,8 +175,8 @@ function restoreSnapshot<TDoc extends CoreEditorDocumentLike>(current: TDoc, ent
 function restoreHistoryState<TDoc extends CoreEditorDocumentLike>(
   entry: HistoryEntry<TDoc>, next: TDoc, direction: "undo" | "redo", replay?: CoreHistoryStateReplay,
 ) {
-  if (!replay || !entry.stateDelta) return;
-  const delta = direction === "undo" ? entry.stateDelta.inverse() : entry.stateDelta;
+  if (!replay || !entry.delta || entry.delta.appState.isEmpty()) return;
+  const delta = direction === "undo" ? HistoryDelta.inverse(entry.delta).appState : entry.delta.appState;
   try {
     const [state] = delta.applyTo(replay.current, toElementsMap(next.elements));
     replay.restore(state);
@@ -237,16 +236,19 @@ export class CoreEditorHistory<
       return;
     }
     const snapshot = this.snapshot(previous, !!next && this.options.immutableInputs);
+    const elementsDelta = next ? calculateCoreDelta(snapshot, { elements: this.snapshotElements(next.elements) }) : null;
+    const stateDelta = state ? AppStateDelta.calculate(structuredClone(getObservedAppState(state.before)), structuredClone(getObservedAppState(state.after))) : AppStateDelta.empty();
+    const delta = elementsDelta || !stateDelta.isEmpty()
+      ? HistoryDelta.create(elementsDelta ?? ElementsDelta.empty(), stateDelta) as HistoryDelta : null;
     this.past.push({
       snapshot,
       transactional: !!next && !!this.options.immutableInputs,
-      stateDelta: state ? AppStateDelta.calculate(structuredClone(getObservedAppState(state.before)), structuredClone(getObservedAppState(state.after))) : null,
       // Preserve the legacy one-argument snapshot API for existing editor
       // integrations. A two-argument transaction uses original ElementsDelta;
       // one-argument callers safely use the full snapshot undo path.
       // Element deltas do not read appState/files. In particular, do not
       // clone the entire embedded image dictionary a second time here.
-      delta: next ? calculateCoreDelta(snapshot, { elements: this.snapshotElements(next.elements) }) : null,
+      delta,
     });
     if (this.past.length > MAX_UNDO) {
       this.past.shift();
@@ -262,10 +264,9 @@ export class CoreEditorHistory<
     this.future.push({
       snapshot: this.snapshot(current),
       delta: entry.delta,
-      stateDelta: entry.stateDelta,
       transactional: entry.transactional,
     });
-    const next = applyCoreDelta(current, entry.snapshot, entry.delta, "undo", this.options.immutableInputs) ?? restoreSnapshot(current, entry);
+    const next = applyCoreDelta(current, entry.snapshot, entry.delta?.elements ?? null, "undo", this.options.immutableInputs) ?? restoreSnapshot(current, entry);
     restoreHistoryState(entry, next, "undo", replay);
     return next;
   }
@@ -278,10 +279,9 @@ export class CoreEditorHistory<
     this.past.push({
       snapshot: this.snapshot(current),
       delta: entry.delta,
-      stateDelta: entry.stateDelta,
       transactional: entry.transactional,
     });
-    const next = applyCoreDelta(current, entry.snapshot, entry.delta, "redo", this.options.immutableInputs) ?? restoreSnapshot(current, entry);
+    const next = applyCoreDelta(current, entry.snapshot, entry.delta?.elements ?? null, "redo", this.options.immutableInputs) ?? restoreSnapshot(current, entry);
     restoreHistoryState(entry, next, "redo", replay);
     return next;
   }
