@@ -26,7 +26,7 @@
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
-  import { reconcileNativeFrameDrop } from "./native/frameDrop";
+  import { previewNativeFrameDrop, reconcileNativeFrameDrop } from "./native/frameDrop";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
   import {
     createNativeFrameWithCore,
@@ -972,6 +972,11 @@
   let snapLines: SnapLine[] = [];
   function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
   function clearSnapping() { snapSession = null; showSnapLines([]); }
+  function clearFrameDrag() {
+    if (appState.frameToHighlight || appState.selectedElementsAreBeingDragged) {
+      coreController.setAppState({ frameToHighlight: null, selectedElementsAreBeingDragged: false });
+    }
+  }
   function drawingPoint(point: Point, event: PointerEvent) {
     if (!["rectangle", "ellipse", "diamond", "frame", "stickynote"].includes(tool)) return tool === "elbow" ? point : snapPoint(point, event);
     if (effectiveGrid(event)) { showSnapLines([]); return snapPoint(point, event); }
@@ -1013,6 +1018,7 @@
       const activePointer = gesture?.pointerId;
       cancelStatsDrag(false);
       clearSnapping();
+      clearFrameDrag();
       paletteOpen = false;
       exportOpen = false;
       helpOpen = false;
@@ -2574,6 +2580,7 @@
     // not accidentally commit the previous non-zero preview.
     if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment", "crop"].includes(g.action)) {
       applyGesturePreview(g, g.pointBaseline ?? g.original);
+      if (g.action === "move") clearFrameDrag();
       showSnapLines([]);
       return;
     }
@@ -2638,6 +2645,11 @@
         );
         showSnapLines(next === g.original ? [] : snap.snapLines);
         applyGesturePreview(g, next);
+        const frameDrag = previewNativeFrameDrop(g.original, next, g.ids, point, coreController.getAppState());
+        if (frameDrag.frameToHighlight !== appState.frameToHighlight ||
+            frameDrag.selectedElementsAreBeingDragged !== appState.selectedElementsAreBeingDragged) {
+          coreController.setAppState(frameDrag);
+        }
       }
     } else if (g.action === "transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
@@ -2785,6 +2797,8 @@
     }
     // Pointer-up may be delivered without a final move, e.g. on touch/pen.
     pointerMove(event, false);
+    // Transient drag state must never be part of the durable history entry.
+    if (g.action === "move") clearFrameDrag();
     if (viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
     }
@@ -2907,6 +2921,7 @@
   function cancelActiveGesture() {
     cancelMultiDraft();
     clearSnapping();
+    clearFrameDrag();
     const g = gesture;
     if (!g) return;
     if (

@@ -6,14 +6,16 @@ import {
 } from "@excalidraw/element";
 import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { DocumentActionTransaction } from "@excalidraw/excalidraw/headless";
-import type { Scene } from "@excalidraw/element";
+import type { FrameHitTestScene } from "@excalidraw/element";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
 import type { Point, SceneFile } from "./scene";
 
 /** Unlike selection hit-testing, a locked or unsupported object can occlude
  * a frame. Use original element geometry without filtering such objects. */
-export function frameAtNativePoint(core: Scene, at: Point, state: AppState,
+export function frameAtNativePoint(core: FrameHitTestScene & {
+  getNonDeletedElements(): readonly ExcalidrawElement[];
+}, at: Point, state: AppState,
   exclude: AppState["selectedElementIds"] = {}, currentFrameId?: string | null) {
   return getTopLayerFrameAtPoint(core, at, () =>
     core.getNonDeletedElements().findLast(el => !exclude[el.id] && hitElementItself({

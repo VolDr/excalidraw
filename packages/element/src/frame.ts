@@ -1043,8 +1043,14 @@ export const frameAndChildrenSelectedTogether = (
 
 /** Frame ownership follows the original editor's z-order and occlusion
  * rules. Hosts supply their hit test; the rule itself is framework-neutral. */
+export type FrameHitTestScene = {
+  getNonDeletedFramesLikes(): readonly NonDeleted<ExcalidrawFrameLikeElement>[];
+  getNonDeletedElementsMap(): ElementsMap;
+  getElementIndex(id: string): number;
+};
+
 export function getTopLayerFrameAtPoint(
-  scene: Scene, point: { x: number; y: number },
+  scene: FrameHitTestScene, point: { x: number; y: number },
   hitTest: () => ExcalidrawElement | null | undefined,
   opts?: { excludeElementIds?: AppState["selectedElementIds"]; currentFrameId?: ExcalidrawElement["frameId"] },
 ) {

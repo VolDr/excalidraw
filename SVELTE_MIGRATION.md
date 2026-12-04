@@ -1,5 +1,14 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — live frame drop feedback (2026-12-04)
+
+Baseline: `47fa36fd584d583dc2abd1605b2505c057f6a9db`. Source implementation; runtime acceptance remains pending.
+
+- Native complete-selection drag preview and final drop use one frame target resolver, with the original core frame z-order and hit/occlusion policy. The resolver reads the moved snapshot without allocating a second Scene on each pointer move.
+- The native host supplies the original transient AppState fields to the existing static and interactive renderers for frame clipping and highlights. Pointer-up clears them before history capture; return to origin, cancellation, touch promotion and document/interaction replacement also clear them.
+- Locked frame ownership, invalid selections, frame roots and active group editing remain conservatively guarded. Final graph and protected-element validation is unchanged; feedback is not a guarantee that every imported graph can be committed.
+- Regression fixtures cover target agreement, preview immutability, no-op and locked target. Tests, build and typecheck were not executed. Remaining: full editing-group extraction, exact draw-time binding suggestions, history/storage unification, passive embeds and runtime acceptance.
+
 ## SVELTE-FINAL-PARITY — framed embeds follow-up (2026-12-04)
 
 Baseline: `a34cb5a1f2a3a6f7f2cde65542cf9d42c9f67a52`. Source changes, runtime verification pending.
