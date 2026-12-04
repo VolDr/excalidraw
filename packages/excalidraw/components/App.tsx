@@ -200,6 +200,7 @@ import {
   doBoundsIntersect,
   isPointInElement,
   getSnapOutlineMidPoint,
+  getBindingHoverSuggestion,
   handleFocusPointDrag,
   handleFocusPointHover,
   handleFocusPointPointerUp,
@@ -6904,25 +6905,12 @@ class App extends React.Component<AppProps, AppState> {
         const arrow = {
           elbowed: this.state.currentItemArrowType === ARROW_TYPE.elbow,
         };
-        const hoveredElement = getHoveredElementForBinding(
-          globalPoint,
-          this.scene.getNonDeletedElements(),
-          elementsMap,
-          this.state.zoom,
+        const suggestion = getBindingHoverSuggestion(
+          globalPoint, this.scene.getNonDeletedElements(), elementsMap,
+          this.state.zoom, arrow, true,
         );
-        if (hoveredElement) {
-          this.setState({
-            suggestedBinding: {
-              element: hoveredElement,
-              midPoint: getSnapOutlineMidPoint(
-                globalPoint,
-                hoveredElement,
-                elementsMap,
-                this.state.zoom,
-                arrow,
-              ),
-            },
-          });
+        if (suggestion) {
+          this.setState({ suggestedBinding: suggestion });
         } else if (this.state.suggestedBinding) {
           this.setState({
             suggestedBinding: null,

@@ -28,6 +28,7 @@
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
+  import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft } from "./native/bindingFeedback";
   import {
     createNativeFrameWithCore,
     nativeFrameFromDrag,
@@ -313,6 +314,7 @@
     const state = coreController.getAppState();
     if (state.viewModeEnabled && nextTool !== "hand" && nextTool !== "laser") return;
     if (multiDraft && nextTool !== tool) finishMultiDraft(false);
+    clearBindingFeedback();
     const nextType = nextTool === "elbow" ? "arrow" : nextTool;
     // Switching away from an arrow must not reset its current routing mode.
     const routing = arrowType ?? (nextTool === "elbow" ? "elbow" : nextTool === "arrow" && !toggle && state.currentItemArrowType === "elbow" ? "round" : state.currentItemArrowType);
@@ -414,6 +416,29 @@
     ),
   );
   let preview = $state.raw<ExcalidrawElement | null>(null);
+  let bindingFeedback = $state.raw<AppState["suggestedBinding"]>(null);
+  let stagedArrow = $state.raw<{ raw: ExcalidrawElement; source: SceneFile; document: SceneFile } | null>(null);
+  function setBindingFeedback(next: AppState["suggestedBinding"]) {
+    if (bindingFeedback?.element === next?.element &&
+        bindingFeedback?.midPoint?.[0] === next?.midPoint?.[0] &&
+        bindingFeedback?.midPoint?.[1] === next?.midPoint?.[1]) return;
+    bindingFeedback = next;
+  }
+  function clearBindingFeedback() {
+    setBindingFeedback(null);
+    stagedArrow = null;
+  }
+  function updateArrowDraftFeedback(source: SceneFile, raw: ExcalidrawElement, start: Point,
+    end: Point, event: PointerEvent, enabled = bindingEnabled(event)) {
+    if (raw.type !== "arrow") { clearBindingFeedback(); return; }
+    const state = coreController.getAppState();
+    const result = stageNativeArrowDraft(source, raw, state, {
+      start, end, elbowed: tool === "elbow", bindingEnabled: enabled,
+      angleLocked: shouldRotateWithDiscreteAngle(event), altKey: event.altKey, gridSize: effectiveGrid(event),
+    });
+    stagedArrow = result.document === source ? null : { raw, source, document: result.document };
+    setBindingFeedback(result.suggestion);
+  }
   type MultiDraft = { original: SceneFile; template: ExcalidrawElement; points: Point[]; binding: boolean };
   let multiDraft = $state.raw<MultiDraft | null>(null);
   let multiFinishedAt = -Infinity;
@@ -422,6 +447,7 @@
     if (!multiDraft) return;
     multiDraft = null;
     preview = null;
+    clearBindingFeedback();
   }
 
   function finishMultiDraft(returnToSelection = true) {
@@ -430,6 +456,7 @@
     multiDraft = null;
     preview = null;
     multiFinishedAt = performance.now();
+    clearBindingFeedback();
     if (draft.original === durableScene) {
       const element = finalizeLinearDraft(draft.template, draft.points, appState.zoom.value);
       if (element) {
@@ -442,11 +469,14 @@
     if (returnToSelection) finishDrawing();
   }
 
-  function previewMultiDraft(point?: Point) {
+  function previewMultiDraft(point?: Point, event?: PointerEvent) {
     const draft = multiDraft;
     if (!draft) return;
     const points = point && draft.points.length < 128 ? [...draft.points, point] : draft.points;
     preview = buildLinearDraft(draft.template, points);
+    if (preview?.type === "arrow" && point && event) {
+      updateArrowDraftFeedback(draft.original, preview, points[0], point, event, draft.binding && bindingEnabled(event));
+    } else clearBindingFeedback();
   }
 
   function addMultiPoint(point: Point, binding: boolean) {
@@ -463,7 +493,10 @@
     const candidate = buildLinearDraft(draft.template, points);
     if ((candidate?.type === "line" && points.length >= 4 && isPathALoop(candidate.points, zoom)) || points.length >= 128) {
       finishMultiDraft();
-    } else preview = candidate;
+    } else {
+      preview = candidate;
+      clearBindingFeedback();
+    }
   }
   let marquee = $state<{ start: Point; end: Point } | null>(null);
   let lassoPoints = $state<Point[]>([]);
@@ -971,7 +1004,7 @@
   let snapSession: NativeSnapSession | null = null;
   let snapLines: SnapLine[] = [];
   function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
-  function clearSnapping() { snapSession = null; showSnapLines([]); }
+  function clearSnapping() { snapSession = null; showSnapLines([]); clearBindingFeedback(); }
   function clearFrameDrag() {
     if (appState.frameToHighlight || appState.selectedElementsAreBeingDragged) {
       coreController.setAppState({ frameToHighlight: null, selectedElementsAreBeingDragged: false });
@@ -1892,16 +1925,20 @@
       overlayCanvas.width = pixelWidth;
       overlayCanvas.height = pixelHeight;
     }
-    if (mapElements !== scene.elements || mapPreview !== preview) {
-      mapElements = scene.elements;
-      mapPreview = preview;
+    const staged = stagedArrow && stagedArrow.raw === preview && stagedArrow.source.elements === scene.elements
+      ? stagedArrow.document : null;
+    const renderElements = staged?.elements ?? scene.elements;
+    const rawPreview = staged ? null : preview;
+    if (mapElements !== renderElements || mapPreview !== rawPreview) {
+      mapElements = renderElements;
+      mapPreview = rawPreview;
       visibleElements = [
-        ...scene.elements,
-        ...(preview ? [preview] : []),
+        ...renderElements,
+        ...(rawPreview ? [rawPreview] : []),
       ].filter(isNonDeletedElement);
       allElementsMap = new Map(visibleElements.map((element) => [element.id, element])) as StaticSceneRenderConfig["allElementsMap"];
     }
-    const nextKey = [scene.elements, scene.files, preview, appState, theme, pixelWidth, pixelHeight, dpr, staticInvalidation];
+    const nextKey = [renderElements, scene.files, rawPreview, appState, theme, pixelWidth, pixelHeight, dpr, staticInvalidation];
     if (!staticKey || nextKey.some((value, index) => value !== staticKey![index])) {
       const renderImages: StaticSceneRenderConfig["renderConfig"]["imageCache"] = new Map();
       for (const element of visibleElements) {
@@ -1979,15 +2016,17 @@
       return element ? [element] : [];
     });
     const editorInterface = currentEditorInterface();
+    const interactiveState = { ...appState, snapLines, suggestedBinding: bindingFeedback,
+      isBindingEnabled: appState.bindingPreference !== "disabled" && (bindingFeedback ? true : appState.isBindingEnabled) };
     renderInteractiveScene({
-      app: { state: appState, bindModeHandler: null, lastPointerMoveEvent, lastPointerMoveCoords },
+      app: { state: interactiveState, bindModeHandler: null, lastPointerMoveEvent, lastPointerMoveCoords },
       canvas: overlayCanvas,
       elementsMap: allElementsMap as StaticSceneRenderConfig["elementsMap"],
       visibleElements,
       selectedElements,
       allElementsMap,
       scale: dpr,
-      appState: { ...appState, snapLines },
+      appState: interactiveState,
       renderConfig: remoteConfig,
       editorInterface,
       callback: () => undefined,
@@ -2131,6 +2170,8 @@
     appState;
     roomCursors;
     preview;
+    stagedArrow;
+    bindingFeedback;
     selectedIds;
     marquee;
     lassoPoints;
@@ -2554,11 +2595,14 @@
     if (publish && (!gesture || gesture.pointerId === event.pointerId)) publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
     if (!g || g.pointerId !== event.pointerId) {
-      if (!g && multiDraft) previewMultiDraft(drawingPoint(getPoint(event), event));
+      if (!g && multiDraft) previewMultiDraft(drawingPoint(getPoint(event), event), event);
+      else if (!g && (tool === "arrow" || tool === "elbow") && !appState.viewModeEnabled && bindingEnabled(event)) {
+        setBindingFeedback(nativeBindingHover(scene, getPoint(event), appState, tool === "elbow", bindingSnapping(event).midpoint));
+      } else if (!g) clearBindingFeedback();
       return;
     }
     if (g.action === "multi") {
-      previewMultiDraft(drawingPoint(getPoint(event), event));
+      previewMultiDraft(drawingPoint(getPoint(event), event), event);
       return;
     }
     if (g.action === "pan") {
@@ -2581,6 +2625,7 @@
     if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment", "crop"].includes(g.action)) {
       applyGesturePreview(g, g.pointBaseline ?? g.original);
       if (g.action === "move") clearFrameDrag();
+      if (g.action === "endpoint") clearBindingFeedback();
       showSnapLines([]);
       return;
     }
@@ -2691,6 +2736,12 @@
             ? dragLinearPoints(g.pointBaseline ?? g.original, g.id, g.pointIndices ?? [g.pointIndex], g.pointIndex, g.start, point, effectiveGrid(event), shouldRotateWithDiscreteAngle(event), editorSession, { enabled: bindingEnabled(event), altKey: event.altKey })
             : g.original;
         applyGesturePreview(g, next);
+        const indices = g.pointIndices ?? (g.pointIndex === null ? [] : [g.pointIndex]);
+        const startMoved = g.endpoint === "start" || (!g.endpoint && indices.includes(0));
+        const endMoved = g.endpoint === "end" || (!g.endpoint && element?.type === "arrow" && indices.includes(element.points.length - 1));
+        setBindingFeedback(next !== g.original && bindingEnabled(event) && startMoved !== endMoved
+          ? nativeBoundEndpointFeedback(next, g.id, startMoved ? "start" : "end", point, appState, bindingSnapping(event).midpoint)
+          : null);
       }
     } else if (g.action === "point-select") {
       const prior = g.priorLinearSelection;
@@ -2749,6 +2800,7 @@
         seed: g.draft.seed,
         versionNonce: g.draft.versionNonce,
       };
+      if (preview.type === "arrow") updateArrowDraftFeedback(g.original, preview, g.start, point, event);
     }
   }
 
@@ -2897,14 +2949,15 @@
       }
       if (Math.max(preview.width, preview.height) >= 3 / zoom) {
         let element = preview;
-        if (tool === "elbow") {
+        const staged = stagedArrow?.raw === preview && stagedArrow.source === g.original ? stagedArrow.document : null;
+        if (tool === "elbow" && !staged) {
           const plain = { ...g.original, elements: [...g.original.elements, preview] };
           const routed = convertArrowToElbow(plain, preview.id);
           const arrow = routed !== plain && routed.elements.find(el => el.id === preview!.id);
           if (!arrow) { clearSnapping(); preview = null; gesture = null; return; }
           element = arrow;
         }
-        const next = insertNativeCreatedElement(g.original, element, coreController.getAppState(), {
+        const next = staged ?? insertNativeCreatedElement(g.original, element, coreController.getAppState(), {
           start: g.start, end: getPoint(event), bindingEnabled: bindingEnabled(event),
           angleLocked: shouldRotateWithDiscreteAngle(event), altKey: event.altKey, gridSize: effectiveGrid(event),
         });
@@ -3819,6 +3872,7 @@
     bind:this={viewport}
     onpointerdown={pointerDown}
     onpointermove={pointerMove}
+    onpointerleave={() => { if (!gesture && !multiDraft) clearBindingFeedback(); }}
     onpointerup={pointerUp}
     onpointercancel={pointerCancel}
     onlostpointercapture={(event) => {

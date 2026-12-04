@@ -1,5 +1,14 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — binding feedback and staged arrow creation (2026-12-04)
+
+Baseline: `08c402d88b193ac6fdb23b748230bc948563ca49`. Source implementation; runtime acceptance remains pending.
+
+- React arrow-tool hover and Svelte use the same read-only core target/occlusion/midpoint resolver. Native uses cached immutable snapshot maps rather than constructing a Scene for idle hover.
+- Native ordinary arrow drafts near bindables and elbow drafts use the same guarded insertion/binding transaction as final creation; the renderer previews the staged document, and pointer-up adopts it rather than running a different solver. Ordinary unbound draft geometry remains on the cheap path. Click-built arrows preview their temporary end without committing it.
+- Endpoint drag feedback is derived from the accepted transaction, not guessed independently. Both-end drags, binding-disable modifiers and rejected transactions suppress feedback. Midpoint feedback obeys grid and angle modifiers.
+- Transient feedback stays out of document/history and is cleared by cancellation, finalization, tool switches and interaction replacement. Original renderer draws the highlight. Exact original focus-point gestures, existing arrow reorder during binding, and browser/runtime parity remain open. No tests, typecheck, build or CI manually executed.
+
 ## SVELTE-FINAL-PARITY — edited group frame transfer (2026-12-04)
 
 Baseline: `7c0dea6d5a4fb81e73fe7e0454f801d896eff653`. Source implementation, runtime acceptance pending.
