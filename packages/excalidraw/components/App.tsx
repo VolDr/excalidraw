@@ -154,7 +154,8 @@ import {
   isValidTextContainer,
   redrawTextBoundingBox,
   hasBoundingBox,
-  getFrameChildrenInsertionIndex,
+  getTopLayerFrameAtPoint,
+  insertElementsWithFrameOrder,
   isCursorInFrame,
   addElementsToFrame,
   replaceAllElementsInFrame,
@@ -6690,67 +6691,9 @@ class App extends React.Component<AppProps, AppState> {
       currentFrameId?: ExcalidrawElement["frameId"];
     },
   ) => {
-    const elementsMap = this.scene.getNonDeletedElementsMap();
-    const framesUnderCursor = this.scene
-      .getNonDeletedFramesLikes()
-      .filter(
-        (frame) =>
-          !frame.locked && isCursorInFrame(sceneCoords, frame, elementsMap),
-      );
-
-    if (!framesUnderCursor.length) {
-      return null;
-    }
-
-    const topLayerFrame = framesUnderCursor.at(-1)!;
-
-    const hitElement = this.getElementsAtPosition(
-      sceneCoords.x,
-      sceneCoords.y,
-      {
-        includeLockedElements: true,
-      },
-    ).findLast((element) => !opts?.excludeElementIds?.[element.id]);
-
-    if (hitElement) {
-      if (
-        isFrameLikeElement(hitElement) &&
-        // case: we're hitting a locked frame itself (frame's outline
-        // or later its bg once implemented)
-        !hitElement.locked
-      ) {
-        return topLayerFrame;
-      }
-
-      const hitElementIndex = this.scene.getElementIndex(hitElement.id);
-      const topLayerFrameIndex = this.scene.getElementIndex(topLayerFrame.id);
-
-      if (
-        hitElementIndex !== -1 &&
-        topLayerFrameIndex !== -1 &&
-        hitElementIndex <= topLayerFrameIndex
-      ) {
-        return topLayerFrame;
-      }
-
-      // to support a case of dragging a pre-existing frame child underneath
-      // a non-frame element covering the cursor
-      const currentFrame = opts?.currentFrameId
-        ? framesUnderCursor.find((frame) => frame.id === opts.currentFrameId) ??
-          null
-        : null;
-
-      if (currentFrame) {
-        return currentFrame;
-      }
-
-      return hitElement.frameId
-        ? framesUnderCursor.find((frame) => frame.id === hitElement.frameId) ??
-            null
-        : null;
-    }
-
-    return topLayerFrame;
+    return getTopLayerFrameAtPoint(this.scene, sceneCoords, () =>
+      this.getElementsAtPosition(sceneCoords.x, sceneCoords.y, { includeLockedElements: true })
+        .findLast(element => !opts?.excludeElementIds?.[element.id]), opts);
   };
 
   updateFrameToHighlight = (frameToHighlight: AppState["frameToHighlight"]) => {
@@ -6785,33 +6728,7 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   public insertNewElements = (elements: readonly ExcalidrawElement[]) => {
-    if (!elements.length) {
-      return;
-    }
-
-    const chunkedElements: ExcalidrawElement[][] = [];
-
-    for (const element of elements) {
-      const currentChunk = chunkedElements[chunkedElements.length - 1];
-
-      if (currentChunk?.[0].frameId === element.frameId) {
-        currentChunk.push(element);
-      } else {
-        chunkedElements.push([element]);
-      }
-    }
-
-    for (const chunk of chunkedElements) {
-      const frameId = chunk[0].frameId;
-
-      const insertionIndex = frameId
-        ? getFrameChildrenInsertionIndex(
-            this.scene.getElementsIncludingDeleted(),
-            frameId,
-          )
-        : null;
-      this.scene.insertElementsAtIndex(chunk, insertionIndex);
-    }
+    insertElementsWithFrameOrder(this.scene, elements);
   };
 
   public insertNewElement = (element: ExcalidrawElement) => {
