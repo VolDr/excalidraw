@@ -1,5 +1,5 @@
 import {
-  WS_EVENTS, WS_SUBTYPES, getDefaultAppState, getSyncableElements,
+  t, WS_EVENTS, WS_SUBTYPES, getDefaultAppState, getSyncableElements,
   encodeCollaborationMessage, decodeCollaborationMessage, reconcileCollaborationScene,
   restoreElements, getCollaborationLink,
 } from "@excalidraw/excalidraw/headless";
@@ -147,7 +147,7 @@ export class NativeRoom {
     if (this.stopped || this.socket) return;
     const url = import.meta.env.VITE_APP_WS_SERVER_URL;
     if (!url || !import.meta.env.VITE_APP_FIREBASE_CONFIG) {
-      throw new Error("Сервер совместного редактирования не настроен.");
+      throw new Error(t("native.roomUnconfigured"));
     }
     const socket = io(url, { transports: ["websocket", "polling"], autoConnect: false });
     this.socket = socket;
@@ -392,7 +392,7 @@ export class NativeRoom {
     const activeElements = scene.elements.filter((element) => !element.isDeleted);
     const result = await this.fileManager.saveFiles({ elements: activeElements, files: scene.files as BinaryFiles });
     if (this.stopped || this.socket !== socket || !socket.connected || socket.id !== connectionId) return;
-    if (result.erroredFiles.size) throw new Error("Не удалось сохранить изображения комнаты.");
+    if (result.erroredFiles.size) throw new Error(t("native.roomImagesFailed"));
     const latest = this.options.getScene();
     const elements = latest.elements.map((element) => this.fileManager.shouldUpdateImageElementStatus(element)
       ? newElementWith(element, { status: "saved" }) : element);
@@ -521,7 +521,7 @@ export class NativeRoom {
     if (this.publishTimer !== null) clearTimeout(this.publishTimer);
     this.publishTimer = null;
     await this.enqueue(() => this.publish(true));
-    if (this.dirty) throw new Error("Изменения комнаты ещё не сохранены. Сохраните файл или восстановите соединение.");
+    if (this.dirty) throw new Error(t("native.roomUnsaved"));
   }
 
   close() {

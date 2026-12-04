@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Localized shell and native feedback — 2026-12-04
+- Room and snapshot controls, presence, errors, document status messages and remaining common native property/gesture hints now use the original i18n engine. Custom native strings have English/Russian translations and the usual English fallback in other locales. Locale changes do not replace user-entered room names.
+- Collaboration disclosure exposes expanded/controls semantics and connection status. Local and room persistence behavior is unchanged.
+- This is source-level coverage, not a full translation audit of third-party errors or device acceptance. Tests, build and typecheck remain deferred.
+
 ## Native navigation and touch input follow-up — 2026-12-04
 - View-only mode now permits pointer panning without activating a mutation tool. Space/primary-button and middle-button temporary pan preserve the selected tool; window blur releases held navigation keys and cancels interrupted gestures.
 - Wheel and pinch share original MIN_ZOOM/MAX_ZOOM bounds. Wheel line/page units are normalized; Shift+wheel pans horizontally. Wheel changes cannot invalidate an active editing gesture's coordinate baseline.

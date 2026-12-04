@@ -49,7 +49,7 @@
   let privateScene: SceneFile | null = null;
   let roomLink = $state("");
   let joinLink = $state("");
-  let username = $state("Участник");
+  let username = $state("");
   let roomState = $state<RoomState>("disconnected");
   let roomReady = $state(false);
   let roomBusy = $state(false);
@@ -79,7 +79,7 @@
       } catch (error) {
         if (!alive) return;
         storage = null;
-        storageStatus = error instanceof Error ? error.message : "Автосохранение недоступно.";
+        storageStatus = error instanceof Error ? error.message : t("native.storageUnavailable");
       } finally {
         if (alive) ready = true;
       }
@@ -109,7 +109,7 @@
     void storage.save({ scene: committedScene, theme, library }).then(() => {
       storageStatus = "";
     }, (error) => {
-      storageStatus = error instanceof Error ? error.message : "Ошибка автосохранения.";
+      storageStatus = error instanceof Error ? error.message : t("native.storageFailed");
     });
   }
 
@@ -158,7 +158,7 @@
         const module = await loadFullEditor();
         FullEditor = module.default;
       } catch (error) {
-        status = error instanceof Error ? error.message : "Не удалось загрузить полный редактор.";
+        status = error instanceof Error ? error.message : t("native.fullLoadFailed");
         mode = "native";
       }
     }
@@ -172,14 +172,14 @@
       const link = creating
         ? await generateCollaborationLinkData()
         : getCollaborationLinkData(new URL(joinLink, location.href).href);
-      if (!link) throw new Error("Введите действительную ссылку на комнату Excalidraw.");
+      if (!link) throw new Error(t("native.invalidRoom"));
       privateScene = committedScene;
       scene = committedScene = creating ? createRoomScene(privateScene) : blankScene();
       documentEpoch++;
       roomReady = false;
       roomState = "connecting";
       const client = new NativeRoom({
-        link, creating, username: username.trim() || "Участник",
+        link, creating, username: username.trim() || t("native.participant"),
         getScene: () => committedScene,
         onScene: (next, cancelPreview) => {
           if (room !== client) return;
@@ -214,13 +214,13 @@
       followedId = null;
       followedViewport = null;
       documentEpoch++;
-      status = error instanceof Error ? error.message : "Не удалось открыть комнату.";
+      status = error instanceof Error ? error.message : t("native.roomOpenFailed");
     } finally { roomBusy = false; }
   }
 
   async function leaveRoom(force = false) {
     if (!room || roomBusy || fileBusy) return;
-    if (force && !confirm("Выйти без сохранения изменений комнаты? Локальный файл можно скачать перед выходом.")) return;
+    if (force && !confirm(t("native.discardRoom"))) return;
     roomBusy = true;
     try {
       scene = committedScene;
@@ -238,15 +238,15 @@
       documentEpoch++;
       history.replaceState(null, "", location.pathname + location.search);
       persistWorkspace();
-      status = "Личная рабочая область восстановлена.";
+      status = t("native.workspaceRestored");
     } catch (error) {
-      status = error instanceof Error ? error.message : "Не удалось завершить сеанс.";
+      status = error instanceof Error ? error.message : t("native.roomCloseFailed");
     } finally { roomBusy = false; }
   }
 
   async function copyRoomLink() {
-    try { await navigator.clipboard.writeText(roomLink); status = "Ссылка комнаты скопирована."; }
-    catch { status = "Скопируйте ссылку комнаты из поля вручную."; }
+    try { await navigator.clipboard.writeText(roomLink); status = t("native.roomLinkCopied"); }
+    catch { status = t("native.copyRoomManually"); }
   }
 
   async function shareSnapshot() {
@@ -255,29 +255,29 @@
     try {
       const { publishEncryptedSnapshot } = await import("./native/shareSnapshot");
       snapshotLink = await publishEncryptedSnapshot(committedScene);
-      status = "Зашифрованная ссылка создана.";
+      status = t("native.snapshotCreated");
     } catch (error) {
-      status = error instanceof Error ? error.message : "Не удалось создать ссылку.";
+      status = error instanceof Error ? error.message : t("native.snapshotFailed");
     } finally { snapshotBusy = false; }
   }
 
   async function importSnapshot() {
     if (!ready || room || roomBusy || snapshotBusy || fileBusy) return;
-    if (committedScene.elements.some(isNonDeletedElement) && !confirm("Заменить текущий рисунок содержимым ссылки? Сначала сохраните файл, если он нужен.")) return;
+    if (committedScene.elements.some(isNonDeletedElement) && !confirm(t("native.replaceWithSnapshot"))) return;
     snapshotBusy = true;
     const before = committedScene;
     try {
       const { openEncryptedSnapshot } = await import("./native/shareSnapshot");
       const next = await openEncryptedSnapshot(snapshotInput);
       // Do not replace edits made while the network request was pending.
-      if (room || roomBusy || committedScene !== before || scene !== committedScene) throw new Error("Рисунок изменился во время загрузки. Откройте ссылку повторно.");
+      if (room || roomBusy || committedScene !== before || scene !== committedScene) throw new Error(t("native.snapshotChanged"));
       scene = committedScene = next;
       activeFileHandle = null;
       documentEpoch++;
       persistWorkspace();
-      status = "Зашифрованный рисунок открыт.";
+      status = t("native.snapshotOpened");
     } catch (error) {
-      status = error instanceof Error ? error.message : "Не удалось открыть ссылку.";
+      status = error instanceof Error ? error.message : t("native.snapshotOpenFailed");
     } finally { snapshotBusy = false; }
   }
 
@@ -325,9 +325,9 @@
         });
       }
       if (!room && epoch === documentEpoch) activeFileHandle = saved && getFileHandleType(saved) ? saved : null;
-      status = snapshot === committedScene ? "Файл сохранён." : "Сохранён снимок; рисунок уже изменился.";
+      status = snapshot === committedScene ? t("toast.fileSaved") : t("native.snapshotSaved");
     } catch (error) {
-      if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : "Не удалось сохранить файл.";
+      if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : t("native.saveFailed");
     } finally { fileBusy = false; }
   }
 
@@ -381,9 +381,9 @@
           "drawing.svg",
         );
       }
-      status = `Экспорт ${format.toUpperCase()} выполнен.`;
+      status = t("native.exportComplete", { format: format.toUpperCase() });
     } catch (error) {
-      status = error instanceof Error ? error.message : "Не удалось экспортировать изображение.";
+      status = error instanceof Error ? error.message : t("native.exportFailed");
     } finally {
       exportingImage = false;
     }
@@ -403,15 +403,15 @@
       const blob = mime === file.type ? file : new Blob([file], { type: mime });
       const imported = parseScene(await parseFileContents(blob));
       if (room || roomBusy || epoch !== documentEpoch || committedScene !== before || scene !== committedScene) {
-        throw new Error("Рисунок изменился во время импорта. Откройте файл повторно.");
+        throw new Error(t("native.importChanged"));
       }
       scene = committedScene = imported;
       activeFileHandle = file.handle && getFileHandleType(file.handle) ? file.handle : null;
       persistWorkspace();
       documentEpoch++;
-      status = `Открыт файл: ${file.name}`;
+      status = t("native.fileOpened", { name: file.name });
     } catch (error) {
-      if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : "Ошибка импорта.";
+      if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : t("native.importFailed");
     } finally { fileBusy = false; }
   }
 
@@ -422,7 +422,7 @@
     <div class="identity">
       <strong>Excalidraw <span class="subtitle">/ Svelte 5</span></strong>
       <span class="indicator">
-        {mode === "native" ? "Нативный Canvas" : "Полный редактор (React)"}
+        {mode === "native" ? t("native.nativeEditor") : t("native.compatibilityEditor")}
       </span>
     </div>
 
@@ -437,18 +437,18 @@
         <button disabled={!ready || roomBusy || fileBusy} onclick={() => void saveFile()}>{t("buttons.save")} · {activeFileHandle.name}</button>
       {/if}
       <button disabled={!ready || fileBusy || (!!roomLink && !roomReady)} onclick={() => void saveFile(undefined, true)}>{t("buttons.saveAs")}</button>
-      <button disabled={exportingImage} onclick={() => void exportImage("png")} title="Оригинальный экспорт Excalidraw в PNG">
+      <button disabled={exportingImage} onclick={() => void exportImage("png")} title={t("buttons.exportImage")}>
         PNG
       </button>
-      <button disabled={exportingImage} onclick={() => void exportImage("svg")} title="Оригинальный экспорт Excalidraw в SVG">
+      <button disabled={exportingImage} onclick={() => void exportImage("svg")} title={t("buttons.exportImage")}>
         SVG
       </button>
       <button onclick={toggleTheme}>
         {theme === "light" ? t("buttons.darkMode") : t("buttons.lightMode")}
       </button>
-      <button disabled={!ready || mode !== "native"} onclick={() => shareOpen = !shareOpen}>{t("labels.liveCollaboration")}</button>
+      <button disabled={!ready || mode !== "native"} aria-expanded={shareOpen} aria-controls={shareOpen ? "native-share-panel" : undefined} onclick={() => shareOpen = !shareOpen}>{t("labels.liveCollaboration")}</button>
       {#if hasFullEditor}
-      <div class="mode-buttons" role="group" aria-label="Выбор редактора">
+      <div class="mode-buttons" role="group" aria-label={t("native.editorChoice")}>
         <button
           class:chosen={mode === "native"}
           aria-pressed={mode === "native"}
@@ -462,7 +462,7 @@
           aria-pressed={mode === "full"}
           onclick={() => switchMode("full")}
         >
-          Полный
+          {t("native.fullEditor")}
         </button>
       </div>
       {/if}
@@ -470,34 +470,34 @@
   </header>
 
   {#if shareOpen}
-    <section class="share-panel" aria-label="Совместное редактирование">
+    <section id="native-share-panel" class="share-panel" aria-label={t("labels.liveCollaboration")}>
       {#if roomLink}
-        <p>Комната: {roomState === "active" ? "подключена" : roomState === "connecting" ? "подключение" : "нет соединения"} · участников: {roomPresence.length + 1}</p>
+        <p role="status">{t("native.roomSummary", { state: t(roomState === "active" ? "native.connected" : roomState === "connecting" ? "native.connecting" : "native.disconnected"), count: roomPresence.length + 1 })}</p>
         {#if roomPresence.length}
-          <ul aria-label="Участники комнаты">
+          <ul aria-label={t("labels.collaborators")}>
             {#each roomPresence as member (member.socketId)}
-              <li>{member.username || "Участник"} — {member.userState === "active" ? "активен" : member.userState === "idle" ? "неактивен" : member.userState === "away" ? "отошёл" : "статус неизвестен"}
-                <button disabled={roomState !== "active"} aria-pressed={followedId === member.socketId} onclick={() => room?.follow(followedId === member.socketId ? null : member.socketId)}>{followedId === member.socketId ? "Перестать следовать" : "Следовать"}</button>
+              <li>{member.username || t("native.participant")} — {member.userState === "active" ? t("native.active") : member.userState === "idle" ? t("native.idle") : member.userState === "away" ? t("native.away") : t("native.unknownPresence")}
+                <button disabled={roomState !== "active"} aria-pressed={followedId === member.socketId} onclick={() => room?.follow(followedId === member.socketId ? null : member.socketId)}>{followedId === member.socketId ? t("native.unfollow") : t("native.follow")}</button>
               </li>
             {/each}
           </ul>
         {/if}
-        <label>Ссылка с ключом <input readonly value={roomLink} /></label>
+        <label>{t("native.roomKeyLink")} <input readonly value={roomLink} /></label>
         <button onclick={copyRoomLink}>{t("buttons.copyLink")}</button>
-        <button disabled={roomBusy} onclick={() => void leaveRoom()}>Выйти и сохранить комнату</button>
-        <button disabled={roomBusy} onclick={() => void leaveRoom(true)}>Выйти без сохранения</button>
+        <button disabled={roomBusy} onclick={() => void leaveRoom()}>{t("native.leaveAndSave")}</button>
+        <button disabled={roomBusy} onclick={() => void leaveRoom(true)}>{t("native.leaveWithoutSave")}</button>
       {:else}
-        <p>Новая комната передаёт текущий рисунок приглашённым участникам. При входе личная рабочая область остаётся отдельно.</p>
-        <label>Имя <input bind:value={username} maxlength="64" /></label>
+        <p>{t("native.roomIntro")}</p>
+        <label>{t("labels.yourName")} <input bind:value={username} placeholder={t("native.participant")} maxlength="64" /></label>
         <button disabled={roomBusy || !ready} onclick={() => void startRoom(true)}>{t("buttons.createNewRoom")}</button>
-        <label>Ссылка на комнату <input bind:value={joinLink} placeholder="https://…/#room=…" /></label>
-        <button disabled={roomBusy || !ready || !joinLink.trim()} onclick={() => void startRoom(false)}>Войти</button>
+        <label>{t("native.roomLink")} <input bind:value={joinLink} placeholder="https://…/#room=…" /></label>
+        <button disabled={roomBusy || !ready || !joinLink.trim()} onclick={() => void startRoom(false)}>{t("native.joinRoom")}</button>
       {/if}
-      <button disabled={snapshotBusy || !ready || (!!roomLink && !roomReady)} onclick={() => void shareSnapshot()}>Создать ссылку на снимок</button>
-      {#if snapshotLink}<label>Зашифрованная ссылка <input readonly value={snapshotLink} /></label>{/if}
+      <button disabled={snapshotBusy || !ready || (!!roomLink && !roomReady)} onclick={() => void shareSnapshot()}>{t("native.createSnapshot")}</button>
+      {#if snapshotLink}<label>{t("native.encryptedLink")} <input readonly value={snapshotLink} /></label>{/if}
       {#if !roomLink}
-        <label>Открыть снимок <input bind:value={snapshotInput} placeholder="https://…/#json=…" /></label>
-        <button disabled={snapshotBusy || !snapshotInput.trim() || !ready} onclick={() => void importSnapshot()}>Открыть снимок</button>
+        <label>{t("native.openSnapshot")} <input bind:value={snapshotInput} placeholder="https://…/#json=…" /></label>
+        <button disabled={snapshotBusy || !snapshotInput.trim() || !ready} onclick={() => void importSnapshot()}>{t("native.openSnapshot")}</button>
       {/if}
     </section>
   {/if}
@@ -506,7 +506,7 @@
     {#if !ready}
       <p class="loading">{t("labels.loadingScene")}</p>
     {:else if roomLink && !roomReady}
-      <p class="loading">Загрузка зашифрованной комнаты…</p>
+      <p class="loading">{t("native.loadingRoom")}</p>
     {:else if !hasFullEditor || mode === "native"}
       {#key roomLink}
       <NativeEditor
@@ -542,7 +542,7 @@
         />
       {/key}
     {:else}
-      <p class="loading">Загрузка полного редактора…</p>
+      <p class="loading">{t("native.loadingCompatibility")}</p>
     {/if}
   </main>
 

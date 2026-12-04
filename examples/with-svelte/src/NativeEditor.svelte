@@ -697,8 +697,8 @@
     if (appState.croppingElementId) return t("hints.leaveCropEditor", { shortcut_1: "Enter", shortcut_2: "Esc" });
     if (tool === "embeddable") return t("hints.embeddable");
     if (tool === "freedraw") return t("hints.freeDraw");
-    if (tool === "text") return "Нажмите на холст, чтобы ввести текст.";
-    if (tool === "selection" && selectedIds.length === 0) return "Перемещайте холст средней кнопкой мыши или инструментом «Рука»." ;
+    if (tool === "text") return t("native.textHint");
+    if (tool === "selection" && selectedIds.length === 0) return t("native.panHint") ;
     return "";
   });
   let searchOpen = $state(false);
@@ -943,20 +943,20 @@
     imageError = "";
     if (!NATIVE_IMAGE_TYPES.some((type) => type === file.type) ||
         file.size > 12 * 1024 * 1024) {
-      imageError = "Допустимы PNG, JPEG, GIF и WebP размером до 12 МБ.";
+      imageError = t("native.imageLimit");
       return;
     }
     try {
       const dataURL = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onerror = () => reject(new Error("Не удалось прочитать изображение."));
+        reader.onerror = () => reject(new Error(t("native.imageReadFailed")));
         reader.onload = () => resolve(String(reader.result));
         reader.readAsDataURL(file);
       });
       const decoded = await new Promise<HTMLImageElement>((resolve, reject) => {
         const image = new Image();
         image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error("Не удалось открыть изображение."));
+        image.onerror = () => reject(new Error(t("native.imageDecodeFailed")));
         image.src = dataURL;
       });
       if (!editorAlive || epoch !== documentEpoch || appState.viewModeEnabled || gesture || textEditor) return;
@@ -973,11 +973,11 @@
       );
       const withFiles = { ...source, files: result.scene.files };
       const next = insertNativeCreatedElement(withFiles, result.element, coreController.getAppState(), { start: center });
-      if (next === withFiles) throw new Error("Не удалось вставить изображение в сцену.");
+      if (next === withFiles) throw new Error(t("native.imageInsertFailed"));
       commitWithSelection(source, next, [result.element.id]);
       setTool("selection");
     } catch (error) {
-      imageError = error instanceof Error ? error.message : "Ошибка загрузки изображения.";
+      imageError = error instanceof Error ? error.message : t("native.imageLoadFailed");
     }
   }
 
@@ -1131,7 +1131,7 @@
         case "copyText": void copyRendered("text"); break;
       }
     },
-    confirmClear: () => window.confirm("Очистить весь рисунок? Это действие можно отменить."),
+    confirmClear: () => window.confirm(t("alerts.clearReset")),
     changeTheme: next => onThemeChange?.(next),
     canExecute: (name, document, state) => {
       const ids = Object.keys(state.selectedElementIds).filter((id) => state.selectedElementIds[id]);
@@ -1409,7 +1409,7 @@
     const file = Array.from(event.dataTransfer.files)
       .find((item) => NATIVE_IMAGE_TYPES.some((type) => type === item.type));
     if (!file) {
-      imageError = "Перетащите поддерживаемое растровое изображение.";
+      imageError = t("native.dropRaster");
       return;
     }
     const rect = viewport.getBoundingClientRect();
@@ -1436,7 +1436,7 @@
       }));
       libraryError = "";
     } catch (error) {
-      libraryError = error instanceof Error ? error.message : "Не удалось открыть библиотеку.";
+      libraryError = error instanceof Error ? error.message : t("errors.importLibraryError");
     }
   }
 
@@ -1456,7 +1456,7 @@
     if (!onLibraryChange || gesture || textEditor) return;
     const payload = copyNativeSelection(scene, selectedIds, editorSession);
     if (!payload) {
-      libraryError = "Выделение не поддерживается библиотекой.";
+      libraryError = t("native.librarySelectionUnsupported");
       return;
     }
     const items = (JSON.parse(payload) as { elements: ExcalidrawElement[] }).elements;
@@ -1466,7 +1466,7 @@
       return;
     }
     if (items.some((element) => element.type === "image" || element.isDeleted)) {
-      libraryError = "Библиотека не поддерживает встроенные изображения.";
+      libraryError = t("native.libraryImagesUnsupported");
       return;
     }
     const item: LibraryItem = {
@@ -1485,7 +1485,7 @@
       type: "excalidraw/clipboard", elements: item.elements, files: {},
     }), 0);
     if (!result.ids.length) {
-      libraryError = "Состав элемента библиотеки пока не поддерживается.";
+      libraryError = t("native.libraryItemUnsupported");
       return;
     }
     const previousIds = new Set(scene.elements.map((element) => element.id));
@@ -1537,7 +1537,7 @@
       try {
         await Fonts.loadElementsFonts(typographyTargets.map(el => ({ ...el, fontFamily: change.value })));
       } catch {
-        if (request === typographyRequest) actionError = "Не удалось загрузить шрифт.";
+        if (request === typographyRequest) actionError = t("native.fontFailed");
         return;
       }
       if (!editorAlive || request !== typographyRequest || source !== durableScene || selection !== selectedIds.join("\0") ||
@@ -3445,7 +3445,7 @@
     {#if recoverableLinks}
       <button
         onclick={repairImportedBindings}
-        title="Явно восстановить недостающие обратные ссылки импортированных стрелок через оригинальное ядро; действие можно отменить"
+        title={t("native.repairHint")}
       >{t("native.repairBindings", { count: recoverableLinks })}</button>
     {/if}
     <button onclick={() => fitView("all")} title="Shift+1">{t("helpDialog.zoomToFit")}</button>
@@ -3499,9 +3499,9 @@
         title={t("labels.arrowtype_elbowed")}
       >{t("labels.arrowtype_elbowed")}</button>
     {/if}
-    <button disabled={!selectedIds.length} onclick={duplicate} title="Дублировать (Ctrl+D)">{t("labels.duplicateSelection")}</button>
-    <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title="Группировать (Ctrl+G)">{t("labels.group")}</button>
-    <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title="Разгруппировать (Ctrl+Shift+G)">{t("labels.ungroup")}</button>
+    <button disabled={!selectedIds.length} onclick={duplicate} title={t("labels.duplicateSelection")}>{t("labels.duplicateSelection")}</button>
+    <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title={t("labels.group")}>{t("labels.group")}</button>
+    <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title={t("labels.ungroup")}>{t("labels.ungroup")}</button>
     {#if editingGroupId}
       <button
         onclick={() => {
@@ -3509,7 +3509,7 @@
           setEditingGroupId(parent.editingGroupId);
           setSelectedIds(parent.selectedIds);
         }}
-        title="Вернуться на уровень выше (Esc)"
+        title={t("native.exitGroup")}
       >{t("native.exitGroup")}</button>
       <span class="zoom" title={editingGroupId}>{t("native.groupEditing")}</span>
     {:else if selectedIds.length && scene.elements.some((element) =>
@@ -3555,10 +3555,10 @@
     {/if}
     {#if layerAvailable}
       <div class="native-layer-controls" role="group" aria-label={t("labels.layers")}>
-        <button onclick={() => moveLayer("bottom")} title="На задний план (Ctrl+Shift+[)">⇤</button>
-        <button onclick={() => moveLayer("back")} title="На один слой назад (Ctrl+[)">←</button>
-        <button onclick={() => moveLayer("forward")} title="На один слой вперед (Ctrl+])">→</button>
-        <button onclick={() => moveLayer("top")} title="На передний план (Ctrl+Shift+])">⇥</button>
+        <button onclick={() => moveLayer("bottom")} title={t("labels.sendToBack")}>⇤</button>
+        <button onclick={() => moveLayer("back")} title={t("labels.sendBackward")}>←</button>
+        <button onclick={() => moveLayer("forward")} title={t("labels.bringForward")}>→</button>
+        <button onclick={() => moveLayer("top")} title={t("labels.bringToFront")}>⇥</button>
       </div>
     {/if}
     {#if selectedIds.length}
@@ -3787,9 +3787,9 @@
         </label>
       </div>
     {/if}
-    {#if selectedIds.length > 1}<span class="zoom">Выделено: {selectedIds.length}</span>{/if}
+    {#if selectedIds.length > 1}<span class="zoom">{t("native.selectedCount", { count: selectedIds.length })}</span>{/if}
     {#if selectedId && scene.elements.some(el => el.id === selectedId && coreElbowSegmentHandles(scene, el, appState).length)}
-      <span class="zoom">Elbow: тяните сегмент; Alt+клик снимает фиксацию</span>
+      <span class="zoom">{t("native.elbowHint")}</span>
     {/if}
     {#if selectedId && scene.elements.some(el => el.id === selectedId && !el.isDeleted && !el.locked && el.type !== "embeddable" && isNativeShape(el))}
       <button onclick={() => actions.execute("linkToElement")}>{t("labels.linkToElement")}</button>
@@ -3805,10 +3805,10 @@
       {:else}
         <button onclick={() => actions.execute("toggleLinearEditor")}>{t("labels.lineEditor.edit")}</button>
       {/if}
-      <span class="zoom">Alt+клик: добавить точку на маркере сегмента / удалить внутренний узел</span>
+      <span class="zoom">{t("native.pointHint")}</span>
     {:else if selectedId && scene.elements.some((element) => element.id === selectedId &&
       !!coreElbowEndpoints(scene, element))}
-      <span class="zoom">Угловая стрелка: перетащите конец на фигуру для orbit-привязки</span>
+      <span class="zoom">{t("native.elbowBindHint")}</span>
     {/if}
     <button disabled={!selectedIds.length} onclick={() => fitView("selection")} title="Shift+2">{t("helpDialog.zoomToSelection")}</button>
     <button disabled={!selectedIds.length} onclick={() => actions.execute("deleteSelectedElements")}>{t("labels.delete")}</button>
