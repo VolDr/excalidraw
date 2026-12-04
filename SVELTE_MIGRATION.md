@@ -1,5 +1,12 @@
 # Svelte 5 migration strategy
 
+## Bucket eyedropper and keyboard interaction — 2026-12-04
+
+- Native bucket fill now supports a temporary Alt eyedropper: live swatch from the original static canvas (excluding selection/collaborator overlays), actual backing-store pixel coordinates, original RGB/dark-mode color conversion, and color selection through the existing bucket color action. The picking gesture cannot commit a fill. Release of Alt, Escape, blur, cancelled pointers and document replacement discard an unfinished pick; canvas read errors and off-canvas releases do not change color.
+- Enter opens eligible existing text/caption editing; Ctrl/Cmd+Enter and Enter on a line enter the existing guarded linear editor. Enter on an eligible frame focuses its native name field. Existing restrictions on rotated standalone text, unsupported imported geometry, elbow point editing and view-only mutation are retained.
+- Selection keyboard nudging uses original normal/large translation constants and effective grid step (Shift uses the normal increment on a grid). PageUp/PageDown and Shift variants navigate the viewport vertically/horizontally without document history; they work in view mode and stop following a collaborator. Active editing gestures retain their coordinate baseline.
+- These are native host interaction ports using existing core operations. The original React editor is unchanged. Full eyedropper panel/selected-element preview parity, exact frame-label overlay editing, and browser/device acceptance remain open. Tests, build, typecheck and CI were not manually run.
+
 ## Shared wheel navigation — 2026-12-04
 - Extracted original wheel gesture classification and zoom curve/anchoring from the React host. Both hosts now use shared mouse, trackpad, modifiers and middle-button behavior. Native preference is device-local, not document/room state.
 - Native middle-button zoom rebases the active pan anchor without creating document history or losing the original cancel baseline. Camera changes remain blocked during document edits.
