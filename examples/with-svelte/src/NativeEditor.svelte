@@ -26,7 +26,7 @@
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
-  import { previewNativeFrameDrop, reconcileNativeFrameDrop } from "./native/frameDrop";
+  import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
   import {
     createNativeFrameWithCore,
@@ -2814,14 +2814,23 @@
       g.changed
     ) {
       // The move was previewed in-place; record the *original* scene once.
-      const next = g.action === "move" && !editingGroupId
-        ? reconcileNativeFrameDrop(
-            g.original, g.latest, g.ids, getPoint(event), coreController.getAppState(),
-          )
-        : g.latest;
-      const after = coreController.getAppState();
-      const before = { ...after, selectedElementIds: Object.fromEntries(g.initialSelection.map(id => [id, true] as const)), selectedLinearElement: g.priorLinearSelection ?? after.selectedLinearElement };
+      const state = coreController.getAppState();
+      const drop = g.action === "move"
+        ? reconcileNativeFrameDropWithState(g.original, g.latest, g.ids, getPoint(event), state)
+        : { scene: g.latest, editingGroupId: state.editingGroupId };
+      const next = drop.scene;
+      const before = { ...state, selectedElementIds: Object.fromEntries(g.initialSelection.map(id => [id, true] as const)), selectedLinearElement: g.priorLinearSelection ?? state.selectedLinearElement };
+      const after = drop.editingGroupId === state.editingGroupId ? state : {
+        ...state, editingGroupId: drop.editingGroupId,
+        selectedGroupIds: selectGroupsFromGivenElements(
+          next.elements.filter(el => isNonDeletedElement(el) && !!state.selectedElementIds[el.id]).filter(isNonDeletedElement),
+          { ...state, editingGroupId: drop.editingGroupId },
+        ),
+      };
       const committed = editorSession.commit(g.original, next, { before, after });
+      if (drop.editingGroupId !== state.editingGroupId) {
+        coreController.setSelection(g.ids, drop.editingGroupId, after.selectedGroupIds);
+      }
       if (committed !== g.latest) onChange(committed);
       if (committed !== g.original) onCommit?.(committed);
       refreshHistory();

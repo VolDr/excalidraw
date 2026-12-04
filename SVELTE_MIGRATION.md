@@ -1,5 +1,14 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — edited group frame transfer (2026-12-04)
+
+Baseline: `7c0dea6d5a4fb81e73fe7e0454f801d896eff653`. Source implementation, runtime acceptance pending.
+
+- Both React and Svelte finalize frame transfers through the original shared frame/group membership operation, including extraction from the actively edited group. Complete inner groups retain their ancestry; affected singleton groups dissolve without rewriting unrelated imported groups. Grouped reciprocal captions accompany their owners.
+- Native preflight checks complete child groups within the editing scope. Postflight permits only the specific group suffix removal and affected singleton cleanup, preserves identity, geometry, reciprocal relationships and metadata, and rejects changes to locked elements or unauthorized frame ownership.
+- Native drop returns the resulting editing scope alongside the document; the gesture's existing history transaction captures scope and selection before/after. Live frame preview is enabled within eligible group-editing scopes.
+- Regression coverage authored for nested extraction, retained inner groups, unrelated singleton preservation, partial child rejection and source immutability. Tests, typecheck, build and CI have not been manually executed. Arbitrary malformed/imported and locked graph combinations remain guarded; mixed frame-root selections, exact binding suggestions and full history/storage unification remain open.
+
 ## SVELTE-FINAL-PARITY — live frame drop feedback (2026-12-04)
 
 Baseline: `47fa36fd584d583dc2abd1605b2505c057f6a9db`. Source implementation; runtime acceptance remains pending.

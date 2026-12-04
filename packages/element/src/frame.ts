@@ -36,6 +36,7 @@ import {
   isFrameElement,
   isFrameLikeElement,
   isTextElement,
+  isBoundToContainer,
 } from "./typeChecks";
 
 import { getNonDeletedElements } from ".";
@@ -1085,13 +1086,65 @@ export function insertElementsWithFrameOrder(scene: Scene, elements: readonly Ex
 }
 
 
-/** Finalize a complete selection drag using the original frame membership
- * primitives. Editing within a group (which may dissolve that group) is a
- * separate host operation. The caller owns validation of protected elements. */
+/** Finalize a selection drag using the original frame membership primitives.
+ * Both hosts use the same edited-group extraction and singleton cleanup.
+ * Returns the resulting editing scope; the caller owns UI/history updates
+ * and validation of protected elements. */
 export function applyFrameDropToSelection(scene: Scene, state: AppState,
-  target: ExcalidrawFrameLikeElement | null) {
+  target: ExcalidrawFrameLikeElement | null): AppState["editingGroupId"] {
   const selected = scene.getSelectedElements(state);
   let elements = scene.getElementsMapIncludingDeleted();
+  if (state.editingGroupId) {
+    const editingGroupId = state.editingGroupId;
+    const dragState = { ...state, frameToHighlight: target };
+    const entering = !!target && !state.selectedElementIds[target.id];
+    const leaving = !target;
+    const extracted = selected.filter(el => el.groupIds.includes(editingGroupId) &&
+      (entering ? isElementInFrame(el, elements, dragState) :
+        leaving && !!el.frameId && !isElementInFrame(el, elements, dragState)));
+    if (extracted.length) {
+      const affectedGroups = new Set<string>();
+      const detached = new Map<string, ExcalidrawElement>();
+      for (const el of extracted) {
+        detached.set(el.id, el);
+        const label = getBoundTextElement(el, elements);
+        if (label && label.groupIds.includes(editingGroupId)) detached.set(label.id, label);
+      }
+      for (const el of detached.values()) {
+        const index = el.groupIds.indexOf(editingGroupId);
+        if (index < 0) continue;
+        el.groupIds.slice(index).forEach(id => affectedGroups.add(id));
+        scene.mutateElement(el, { groupIds: el.groupIds.slice(0, index) },
+          { informMutation: false, isDragging: false });
+      }
+
+      // Only groups affected by this extraction can dissolve. Count live
+      // roots, not tombstones or captions, and retain nested groups with
+      // more than one root. Never clean up unrelated imported groups.
+      const live = scene.getNonDeletedElements();
+      const counts = new Map<string, number>();
+      for (const el of live) {
+        if (isBoundToContainer(el)) continue;
+        for (const id of el.groupIds) {
+          if (affectedGroups.has(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+      }
+      for (const el of live) {
+        const groupIds = el.groupIds.filter(id => !affectedGroups.has(id) || (counts.get(id) ?? 0) >= 2);
+        if (groupIds.length !== el.groupIds.length) {
+          scene.mutateElement(el, { groupIds }, { informMutation: false, isDragging: false });
+        }
+      }
+      if (entering && target) elements = addElementsToFrame(elements, extracted, target);
+      const nextState = { ...dragState, editingGroupId: null };
+      elements = updateFrameMembershipOfSelectedElements(elements, nextState, { scene });
+      scene.replaceAllElements(elements);
+      return null;
+    }
+    elements = updateFrameMembershipOfSelectedElements(elements, dragState, { scene });
+    scene.replaceAllElements(elements);
+    return editingGroupId;
+  }
   if (target && !state.selectedElementIds[target.id]) {
     const checkedGroups = new Map<string, boolean>();
     const eligible = selected.filter(el => isElementInFrame(el, elements, state, {
@@ -1101,4 +1154,5 @@ export function applyFrameDropToSelection(scene: Scene, state: AppState,
   }
   elements = updateFrameMembershipOfSelectedElements(elements, state, { scene });
   scene.replaceAllElements(elements);
+  return null;
 }

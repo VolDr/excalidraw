@@ -11,7 +11,6 @@ import {
   viewportCoordsToSceneCoords,
 } from "@excalidraw/common";
 import {
-  addElementsToFrame,
   applyFrameDropToSelection,
   cropElement,
   dragSelectedElements,
@@ -29,7 +28,6 @@ import {
   hitElementBoundingBoxOnly,
   isBindingElement,
   isElbowArrow,
-  isElementInFrame,
   isElementInGroup,
   isEmbeddableElement,
   isFrameLikeElement,
@@ -44,7 +42,6 @@ import {
   transformElements,
   uncropElementSides,
   updateBoundElements,
-  updateFrameMembershipOfSelectedElements,
 } from "@excalidraw/element";
 import {
   pointDistance,
@@ -1067,85 +1064,12 @@ export class AppSelectionTool {
       currentFrameId: getCommonFrameId(selectedElements),
       excludeElementIds: this.app.state.selectedElementIds,
     });
-    if (!this.app.state.editingGroupId) {
-      applyFrameDropToSelection(this.app.scene, this.app.state, topLayerFrame);
-      return;
-    }
-    let nextElements = this.app.scene.getElementsMapIncludingDeleted();
-
-    const updateGroupIdsAfterEditingGroup = (elements: ExcalidrawElement[]) => {
-      if (elements.length > 0) {
-        for (const element of elements) {
-          const index = element.groupIds.indexOf(
-            this.app.state.editingGroupId!,
-          );
-
-          this.app.scene.mutateElement(
-            element,
-            {
-              groupIds: element.groupIds.slice(0, index),
-            },
-            { informMutation: false, isDragging: false },
-          );
-        }
-
-        nextElements.forEach((element) => {
-          if (
-            element.groupIds.length &&
-            getElementsInGroup(
-              nextElements,
-              element.groupIds[element.groupIds.length - 1],
-            ).length < 2
-          ) {
-            this.app.scene.mutateElement(
-              element,
-              {
-                groupIds: [],
-              },
-              { informMutation: false, isDragging: false },
-            );
-          }
-        });
-
-        this.app.setState({
-          editingGroupId: null,
-        });
-      }
-    };
-
-    if (topLayerFrame && !this.app.state.selectedElementIds[topLayerFrame.id]) {
-      const elementsToAdd = selectedElements.filter((element) =>
-        isElementInFrame(element, nextElements, this.app.state),
-      );
-
-      if (this.app.state.editingGroupId) {
-        updateGroupIdsAfterEditingGroup(elementsToAdd);
-      }
-
-      nextElements = addElementsToFrame(
-        nextElements,
-        elementsToAdd,
-        topLayerFrame,
-      );
-    } else if (!topLayerFrame) {
-      if (this.app.state.editingGroupId) {
-        const elementsToRemove = selectedElements.filter(
-          (element) =>
-            element.frameId &&
-            !isElementInFrame(element, nextElements, this.app.state),
-        );
-
-        updateGroupIdsAfterEditingGroup(elementsToRemove);
-      }
-    }
-
-    nextElements = updateFrameMembershipOfSelectedElements(
-      nextElements,
-      this.app.state,
-      this.app,
+    const editingGroupId = applyFrameDropToSelection(
+      this.app.scene, this.app.state, topLayerFrame,
     );
-
-    this.app.scene.replaceAllElements(nextElements);
+    if (editingGroupId !== this.app.state.editingGroupId) {
+      this.app.setState({ editingGroupId });
+    }
   };
 
   /**

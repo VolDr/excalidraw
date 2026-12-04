@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { blankScene, createShape } from "./scene";
 import { createNativeFrameWithCore } from "./frames";
 import { moveSelection } from "./transforms";
-import { previewNativeFrameDrop, reconcileNativeFrameDrop } from "./frameDrop";
+import { previewNativeFrameDrop, reconcileNativeFrameDrop, reconcileNativeFrameDropWithState } from "./frameDrop";
+import { groupSelection } from "./groups";
 import { getDefaultAppState } from "@excalidraw/excalidraw/headless";
 
 describe("original Excalidraw frame membership on pointer drop", () => {
@@ -58,7 +59,7 @@ describe("transient frame feedback", () => {
     expect(previewNativeFrameDrop(created.scene, created.scene, [box.id], { x: 70, y: 75 }, state)).toEqual({
       frameToHighlight: null, selectedElementsAreBeingDragged: false,
     });
-    expect(previewNativeFrameDrop(created.scene, moved, [box.id], { x: 70, y: 75 }, { ...state, editingGroupId: "group" })).toEqual({
+    expect(previewNativeFrameDrop(created.scene, moved, [box.id], { x: 70, y: 75 }, { ...state, editingGroupId: "unrelated-group" })).toEqual({
       frameToHighlight: null, selectedElementsAreBeingDragged: false,
     });
   });
@@ -70,5 +71,34 @@ describe("transient frame feedback", () => {
     const source = { ...created.scene, elements: created.scene.elements.map(el => el.id === created.frame.id ? { ...el, locked: true } : el) };
     const moved = moveSelection(source, [box.id], -200, 0);
     expect(previewNativeFrameDrop(source, moved, [box.id], { x: 70, y: 75 }, getDefaultAppState()).frameToHighlight).toBeNull();
+  });
+});
+
+describe("edited group frame transfer", () => {
+  it("extracts a complete nested child group, dissolves its singleton parent and preserves unrelated groups", () => {
+    const a = createShape("rectangle", { x: 250, y: 40 }, { x: 290, y: 80 });
+    const b = createShape("ellipse", { x: 305, y: 40 }, { x: 345, y: 80 });
+    const c = createShape("diamond", { x: 375, y: 40 }, { x: 415, y: 80 });
+    const independent = { ...createShape("rectangle", { x: 500, y: 30 }, { x: 540, y: 80 }), groupIds: ["unrelated-imported-group"] };
+    const inner = groupSelection({ ...blankScene(), elements: [a,b,c,independent] }, [a.id,b.id]);
+    const outer = groupSelection(inner.scene, [a.id,b.id,c.id]);
+    if (!inner.groupId || !outer.groupId) throw Error("Expected nested groups");
+    const created = createNativeFrameWithCore(outer.scene, { x: 10, y: 10 }, { x: 200, y: 180 });
+    if (!created) throw Error("Expected frame");
+    const state = { ...getDefaultAppState(), editingGroupId: outer.groupId };
+    const moved = moveSelection(created.scene, [a.id,b.id], -220, 0, outer.groupId);
+    const pointer = { x: 55, y: 60 };
+    expect(previewNativeFrameDrop(created.scene, moved, [a.id,b.id], pointer, state).frameToHighlight?.id).toBe(created.frame.id);
+    const result = reconcileNativeFrameDropWithState(created.scene, moved, [a.id,b.id], pointer, state);
+    expect(result.editingGroupId).toBeNull();
+    for (const id of [a.id,b.id]) {
+      const item = result.scene.elements.find(el => el.id === id);
+      expect(item?.frameId).toBe(created.frame.id);
+      expect(item?.groupIds).toEqual([inner.groupId]);
+    }
+    expect(result.scene.elements.find(el => el.id === c.id)?.groupIds).toEqual([]);
+    expect(result.scene.elements.find(el => el.id === independent.id)?.groupIds).toEqual(independent.groupIds);
+    expect(created.scene.elements.find(el => el.id === a.id)?.groupIds).toEqual([inner.groupId,outer.groupId]);
+    expect(reconcileNativeFrameDropWithState(created.scene, moved, [a.id], pointer, state).scene).toBe(moved);
   });
 });
