@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Native navigation and touch input follow-up — 2026-12-04
+- View-only mode now permits pointer panning without activating a mutation tool. Space/primary-button and middle-button temporary pan preserve the selected tool; window blur releases held navigation keys and cancels interrupted gestures.
+- Wheel and pinch share original MIN_ZOOM/MAX_ZOOM bounds. Wheel line/page units are normalized; Shift+wheel pans horizontally. Wheel changes cannot invalidate an active editing gesture's coordinate baseline.
+- Larger coarse-pointer targets and wrapping controls reduce toolbar overflow. This is source-level work, not device/browser acceptance. No tests or builds executed.
+
 ## Native arrowhead controls and localization — 2026-12-04
 - All canonical arrowhead variants (including outlines and ER cardinalities) are selectable at both ends of new arrows and valid selected ordinary/elbow arrows through the original property action. Legacy arrowhead values normalize for display; complete-selection and reciprocal graph checks remain.
 - Replaced many hardcoded Russian property, alignment, library and accessibility labels with original locale keys. Native-only strings use English/Russian entries and the existing locale fallback. Unsupported-content notices no longer promise a compatibility editor in native-only builds or collaboration.

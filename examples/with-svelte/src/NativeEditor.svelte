@@ -9,7 +9,7 @@
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import { ARROWHEAD_CHOICES, getArrowheadForPicker } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
@@ -1007,6 +1007,7 @@
     pressures: number[];
   };
   let gesture = $state.raw<Gesture | null>(null);
+  let spacePan = $state(false);
   let snapSession: NativeSnapSession | null = null;
   let snapLines: SnapLine[] = [];
   function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
@@ -1082,6 +1083,7 @@
         if (viewport?.hasPointerCapture(id)) viewport.releasePointerCapture(id);
       }
       touchPoints.clear();
+      spacePan = false;
       multiTouch = false;
       pinch = null;
       multiDraft = null;
@@ -2265,7 +2267,7 @@
     if (!pinch || !a || !b) return true;
     const distance = Math.hypot(a.x - b.x, a.y - b.y);
     const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    const nextZoom = tool === "freedraw" && appState.penMode ? pinch.state.zoom.value : Math.max(0.2, Math.min(5, pinch.state.zoom.value * distance / pinch.distance));
+    const nextZoom = tool === "freedraw" && appState.penMode ? pinch.state.zoom.value : Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinch.state.zoom.value * distance / pinch.distance));
     const next = getViewportForZoomWithScrollConstraints({
       viewportX: pinch.center.x,
       viewportY: pinch.center.y,
@@ -2304,7 +2306,19 @@
     }
     viewport.focus({ preventScroll: true });
     let start = getPoint(event);
-    if (paletteOpen || exportOpen || embedDraft || (appState.viewModeEnabled && tool !== "hand")) return;
+    if (paletteOpen || exportOpen || embedDraft) return;
+    // View mode is read-only, not navigation-disabled. Temporary pan never
+    // changes the selected tool, or starts a document mutation.
+    if (spacePan || event.button === 1 || tool === "hand" || appState.viewModeEnabled) {
+      event.preventDefault();
+      viewport.setPointerCapture(event.pointerId);
+      gesture = {
+        pointerId: event.pointerId, action: "pan", start, original: scene, latest: scene,
+        initialPan: { ...pan }, id: null, ids: [], handle: null, endpoint: null, pointIndex: null,
+        initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
+      };
+      return;
+    }
     activeEmbed = null;
     clearSnapping();
     if (multiDraft && event.button === 0) {
@@ -3073,6 +3087,11 @@
     if (paletteOpen || exportOpen || helpOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
+    if ((event.code === "Space" || event.key === " ") && !event.ctrlKey && !event.metaKey && !event.altKey && !gesture) {
+      event.preventDefault();
+      spacePan = true;
+      return;
+    }
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       const rect = viewport.getBoundingClientRect();
@@ -3224,30 +3243,53 @@
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      // A camera change during a document gesture invalidates its coordinate
+      // baseline. Ignore wheel input until that gesture finishes.
+      if (gesture || multiTouch || statsDrag || textEditor) return;
       if (followedId) onUnfollow?.();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, viewport.clientHeight) : 1;
+      const dx = event.deltaX * unit, dy = event.deltaY * unit;
+      if (![dx, dy].every(Number.isFinite)) return;
       if (event.ctrlKey || event.metaKey) {
         const bounds = viewport.getBoundingClientRect();
         const px = event.clientX - bounds.left;
         const py = event.clientY - bounds.top;
         const sx = (px - pan.x) / zoom;
         const sy = (py - pan.y) / zoom;
-        const nextZoom = Math.max(0.2, Math.min(5, zoom * Math.exp(-event.deltaY * 0.003)));
+        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * Math.exp(-dy * 0.003)));
         coreController.setViewport(nextZoom, {
           x: px - sx * nextZoom,
           y: py - sy * nextZoom,
         });
       } else {
         coreController.setViewport(zoom, {
-          x: pan.x - event.deltaX,
-          y: pan.y - event.deltaY,
+          x: pan.x - (event.shiftKey && !dx ? dy : dx),
+          y: pan.y - (event.shiftKey && !dx ? 0 : dy),
         });
       }
     };
+    const releaseSpace = (event: KeyboardEvent) => {
+      if (event.code === "Space" || event.key === " ") spacePan = false;
+    };
+    const loseWindowFocus = () => {
+      spacePan = false;
+      if (gesture) cancelActiveGesture();
+      for (const id of touchPoints.keys()) {
+        if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+      }
+      touchPoints.clear();
+      multiTouch = false;
+      pinch = null;
+    };
+    window.addEventListener("keyup", releaseSpace);
+    window.addEventListener("blur", loseWindowFocus);
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       unsubscribeLanguage();
       observer.disconnect();
       viewport.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keyup", releaseSpace);
+      window.removeEventListener("blur", loseWindowFocus);
       if (laserClearTimer !== null) clearTimeout(laserClearTimer);
       laserClearTimer = null;
       laserStroke = null;
@@ -3918,7 +3960,8 @@
   {/if}
   <div
     class="native-viewport"
-    class:hand={tool === "hand"}
+    class:hand={tool === "hand" || spacePan || appState.viewModeEnabled}
+    class:panning={gesture?.action === "pan"}
     class:text-tool={tool === "text"}
     role="application"
     tabindex="0"
@@ -4036,7 +4079,11 @@
   @media (max-width: 700px), (pointer: coarse) {
     .native-tool-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
     .native-tool-strip button { flex: 0 0 auto; white-space: nowrap; }
-    .native-toolbar button, .native-toolbar select { min-height: 40px; }
+    .native-toolbar button, .native-toolbar select { min-height: 44px; }
+    .native-toolbar input[type="color"] { min-width: 44px; min-height: 44px; }
+    .native-layout-controls, .native-style-controls, .native-typography-controls { min-width: 0; flex-wrap: wrap; }
+    .native-toolbar .zoom { white-space: normal; }
+    .native-viewport .text-input { max-width: 100%; min-width: min(180px, 100%); }
     .native-selection-actions { max-height: 24dvh; overflow: auto; align-content: flex-start; }
     .native-main-toolbar { max-height: 37dvh; }
     .native-search { top: 8px; max-height: 65dvh; overflow: auto; }
@@ -4092,6 +4139,7 @@
     outline-offset: -2px; cursor: crosshair; touch-action: none;
   }
   .native-viewport.hand { cursor: grab; }
+  .native-viewport.panning { cursor: grabbing; }
   .native-viewport.text-tool { cursor: text; }
   .native-viewport canvas { display: block; width: 100%; height: 100%; }
   .interactive-canvas { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
