@@ -12,6 +12,7 @@ import {
 } from "@excalidraw/common";
 import {
   addElementsToFrame,
+  applyFrameDropToSelection,
   cropElement,
   dragSelectedElements,
   getCommonBounds,
@@ -1066,6 +1067,10 @@ export class AppSelectionTool {
       currentFrameId: getCommonFrameId(selectedElements),
       excludeElementIds: this.app.state.selectedElementIds,
     });
+    if (!this.app.state.editingGroupId) {
+      applyFrameDropToSelection(this.app.scene, this.app.state, topLayerFrame);
+      return;
+    }
     let nextElements = this.app.scene.getElementsMapIncludingDeleted();
 
     const updateGroupIdsAfterEditingGroup = (elements: ExcalidrawElement[]) => {
