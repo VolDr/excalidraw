@@ -12,7 +12,7 @@
   import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, isCursorInFrame, convertToShape, getFrameChildrenInsertionIndex, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -27,6 +27,7 @@
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
   import { reconcileNativeFrameDrop } from "./native/frameDrop";
+  import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
   import {
     createNativeFrameWithCore,
     nativeFrameFromDrag,
@@ -55,9 +56,6 @@
     nativeImageSource,
     NATIVE_IMAGE_TYPES,
   } from "./native/images";
-  import {
-    appendNativeArrow,
-  } from "./native/bindings";
   import {
     createShape,
     createFreeDraw,
@@ -435,9 +433,7 @@
     if (draft.original === durableScene) {
       const element = finalizeLinearDraft(draft.template, draft.points, appState.zoom.value);
       if (element) {
-        const next = element.type === "arrow"
-          ? appendNativeArrow(draft.original, element, draft.points[0], draft.points[draft.points.length - 1], draft.binding, bindingSnapping())
-          : { ...draft.original, elements: [...draft.original.elements, element] };
+        const next = insertNativeCreatedElement(draft.original, element, coreController.getAppState(), { start: draft.points[0], end: draft.points.at(-1), bindingEnabled: draft.binding });
         if (next !== draft.original) {
           commit(draft.original, next);
           setSelectedIds([element.id]);
@@ -1691,8 +1687,8 @@
       }
     } else {
       const element = createText(editor.at, value, coreController.getAppState());
-      commit(scene, { ...scene, elements: [...scene.elements, element] });
-      setSelectedIds([element.id]);
+      const next = insertNativeCreatedElement(durableScene, element, coreController.getAppState(), { start: editor.at });
+      if (next !== durableScene) { commit(durableScene, next); setSelectedIds([element.id]); }
     }
     if (tool === "autoshape") setSelectedIds([]);
     else finishDrawing();
@@ -2736,8 +2732,7 @@
       const core = tx.scene;
       const element = finalizeRecognizedShape(g.points.map(p => pointFrom<GlobalPoint>(p.x,p.y)), core, tx.state,
         preview && isNonDeletedElement(preview) ? preview : null, item => {
-          const index = item.frameId ? getFrameChildrenInsertionIndex(core.getElementsIncludingDeleted(), item.frameId) : null;
-          core.insertElementsAtIndex([item], index);
+          insertElementsWithFrameOrder(core, [item]);
         });
       if (!element) return;
       const elements = tx.adopt("finalize", { elements: core.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
@@ -2754,14 +2749,7 @@
       const core = tx.scene;
       const hit = pickElement(source.elements, point, 8 / zoom);
       const coreHit = hit ? core.getNonDeletedElement(hit.id) ?? null : null;
-      const outcome = fillBucketRegion(core, tx.state, point, coreHit, () => {
-        const map = core.getNonDeletedElementsMap();
-        const frames = core.getNonDeletedFramesLikes().filter(frame => !frame.locked && isCursorInFrame(point, frame, map));
-        const top = frames.at(-1);
-        if (!top) return null;
-        if (!coreHit || coreHit.type === "frame" || coreHit.type === "magicframe" || core.getElementIndex(coreHit.id) <= core.getElementIndex(top.id)) return top.id;
-        return frames.find(frame => frame.id === coreHit.frameId)?.id ?? null;
-      });
+      const outcome = fillBucketRegion(core, tx.state, point, coreHit, () => frameAtNativePoint(core, point, tx.state)?.id ?? null);
       if (outcome === "changed") {
         const elements = tx.adopt("changeBucketFillBackgroundColor", { elements: core.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
         if (elements !== source.elements) commit(source, { ...source, elements: [...elements] });
@@ -2834,11 +2822,8 @@
         : hits);
     } else if (g.action === "free" && preview) {
       if (g.points.length > 1) {
-        commit(g.original, {
-          ...g.original,
-          elements: [...g.original.elements, preview],
-        });
-        setSelectedIds([preview.id]);
+        const next = insertNativeCreatedElement(g.original, preview, coreController.getAppState(), { start: g.start });
+        if (next !== g.original) { commit(g.original, next); setSelectedIds([preview.id]); }
         finishDrawing();
       }
     } else if (g.action === "draw" && tool === "frame" && preview) {
@@ -2857,10 +2842,10 @@
         fontFamily: appState.currentItemFontFamily,
       }));
       const locked = appState.activeTool.locked;
-      commit(g.original, { ...g.original, elements: [...g.original.elements, note] });
-      setSelectedIds([note.id]);
+      const next = insertNativeCreatedElement(g.original, note, coreController.getAppState(), { start: g.start });
+      if (next !== g.original) { commit(g.original, next); setSelectedIds([note.id]); }
       finishDrawing();
-      if (!locked) void beginText({ x: note.x + 16, y: note.y + 16 }, undefined, note.id);
+      if (next !== g.original && !locked) void beginText({ x: note.x + 16, y: note.y + 16 }, undefined, note.id);
     } else if (g.action === "draw" && preview?.type === "embeddable") {
       openEmbedEditor(preview, false, g.original);
       setTool("selection");
@@ -2874,29 +2859,19 @@
         return;
       }
       if (Math.max(preview.width, preview.height) >= 3 / zoom) {
-        const plain = { ...g.original, elements: [...g.original.elements, preview] };
-        const routed = tool === "elbow"
-          ? convertArrowToElbow(plain, preview.id)
-          : plain;
-        // Elbow routing uses the original core algorithm. Do not silently
-        // insert a normal arrow if the route was rejected.
-        const next = tool === "elbow"
-          ? routed !== plain && bindingEnabled(event)
-            ? editorSession.previewLinearDocument(
-                editorSession.previewLinearDocument(routed, preview.id, { kind: "elbow-endpoint", end: "start", pointer: g.start, bindingEnabled: true, midpoint: bindingSnapping(event).midpoint }),
-                preview.id, { kind: "elbow-endpoint", end: "end", pointer: getPoint(event), bindingEnabled: true, midpoint: bindingSnapping(event).midpoint })
-            : routed
-          : preview.type === "arrow"
-            ? appendNativeArrow(g.original, preview, g.start, snapPoint(getPoint(event), event), bindingEnabled(event), bindingSnapping(event))
-            : plain;
-        if (tool === "elbow" && routed === plain) {
-          clearSnapping();
-          preview = null;
-          gesture = null;
-          return;
+        let element = preview;
+        if (tool === "elbow") {
+          const plain = { ...g.original, elements: [...g.original.elements, preview] };
+          const routed = convertArrowToElbow(plain, preview.id);
+          const arrow = routed !== plain && routed.elements.find(el => el.id === preview!.id);
+          if (!arrow) { clearSnapping(); preview = null; gesture = null; return; }
+          element = arrow;
         }
-        commit(g.original, next);
-        setSelectedIds([preview.id]);
+        const next = insertNativeCreatedElement(g.original, element, coreController.getAppState(), {
+          start: g.start, end: getPoint(event), bindingEnabled: bindingEnabled(event),
+          angleLocked: shouldRotateWithDiscreteAngle(event), altKey: event.altKey, gridSize: effectiveGrid(event),
+        });
+        if (next !== g.original) { commit(g.original, next); setSelectedIds([element.id]); }
         finishDrawing();
       }
     }
