@@ -96,7 +96,10 @@ export class Store {
     this._snapshot = snapshot;
   }
 
-  constructor(private readonly app: App) {}
+  constructor(private readonly app: {
+    readonly state: App["state"];
+    readonly scene: Pick<App["scene"], "getElementsMapIncludingDeleted">;
+  }) {}
 
   public scheduleAction(action: CaptureUpdateActionType) {
     this.scheduledMacroActions.add(action);

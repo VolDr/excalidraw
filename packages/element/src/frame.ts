@@ -36,11 +36,12 @@ import {
   isFrameElement,
   isFrameLikeElement,
   isTextElement,
+  isBoundToContainer,
 } from "./typeChecks";
 
 import { getNonDeletedElements } from ".";
 
-import type { ExcalidrawElementsIncludingDeleted } from "./Scene";
+import type { ExcalidrawElementsIncludingDeleted, Scene } from "./Scene";
 
 import type {
   ElementsMap,
@@ -725,7 +726,7 @@ export const updateFrameMembershipOfSelectedElements = <
 >(
   allElements: T,
   appState: AppState,
-  app: AppClassProperties,
+  app: Pick<AppClassProperties, "scene">,
 ) => {
   const selectedElements = app.scene.getSelectedElements({
     selectedElementIds: appState.selectedElementIds,
@@ -1039,3 +1040,119 @@ export const frameAndChildrenSelectedTogether = (
     )
   );
 };
+
+
+/** Frame ownership follows the original editor's z-order and occlusion
+ * rules. Hosts supply their hit test; the rule itself is framework-neutral. */
+export type FrameHitTestScene = {
+  getNonDeletedFramesLikes(): readonly NonDeleted<ExcalidrawFrameLikeElement>[];
+  getNonDeletedElementsMap(): ElementsMap;
+  getElementIndex(id: string): number;
+};
+
+export function getTopLayerFrameAtPoint(
+  scene: FrameHitTestScene, point: { x: number; y: number },
+  hitTest: () => ExcalidrawElement | null | undefined,
+  opts?: { excludeElementIds?: AppState["selectedElementIds"]; currentFrameId?: ExcalidrawElement["frameId"] },
+) {
+  const frames = scene.getNonDeletedFramesLikes().filter(frame =>
+    !frame.locked &&
+    isCursorInFrame(point, frame, scene.getNonDeletedElementsMap()));
+  const top = frames.at(-1);
+  if (!top) return null;
+  const hit = hitTest();
+  if (!hit || (isFrameLikeElement(hit) && !hit.locked)) return top;
+  const hitIndex = scene.getElementIndex(hit.id);
+  const frameIndex = scene.getElementIndex(top.id);
+  if (hitIndex !== -1 && frameIndex !== -1 && hitIndex <= frameIndex) return top;
+  return frames.find(frame => frame.id === opts?.currentFrameId) ??
+    frames.find(frame => frame.id === hit.frameId) ?? null;
+}
+
+/** Preserve insertion order of contiguous frame-owned chunks. */
+export function insertElementsWithFrameOrder(scene: Scene, elements: readonly ExcalidrawElement[]) {
+  const chunks: ExcalidrawElement[][] = [];
+  for (const element of elements) {
+    const chunk = chunks.at(-1);
+    if (chunk?.[0].frameId === element.frameId && chunk) chunk.push(element);
+    else chunks.push([element]);
+  }
+  for (const chunk of chunks) {
+    const frameId = chunk[0].frameId;
+    scene.insertElementsAtIndex(chunk, frameId
+      ? getFrameChildrenInsertionIndex(scene.getElementsIncludingDeleted(), frameId)
+      : null);
+  }
+}
+
+
+/** Finalize a selection drag using the original frame membership primitives.
+ * Both hosts use the same edited-group extraction and singleton cleanup.
+ * Returns the resulting editing scope; the caller owns UI/history updates
+ * and validation of protected elements. */
+export function applyFrameDropToSelection(scene: Scene, state: AppState,
+  target: ExcalidrawFrameLikeElement | null): AppState["editingGroupId"] {
+  const selected = scene.getSelectedElements(state);
+  let elements = scene.getElementsMapIncludingDeleted();
+  if (state.editingGroupId) {
+    const editingGroupId = state.editingGroupId;
+    const dragState = { ...state, frameToHighlight: target };
+    const entering = !!target && !state.selectedElementIds[target.id];
+    const leaving = !target;
+    const extracted = selected.filter(el => el.groupIds.includes(editingGroupId) &&
+      (entering ? isElementInFrame(el, elements, dragState) :
+        leaving && !!el.frameId && !isElementInFrame(el, elements, dragState)));
+    if (extracted.length) {
+      const affectedGroups = new Set<string>();
+      const detached = new Map<string, ExcalidrawElement>();
+      for (const el of extracted) {
+        detached.set(el.id, el);
+        const label = getBoundTextElement(el, elements);
+        if (label && label.groupIds.includes(editingGroupId)) detached.set(label.id, label);
+      }
+      for (const el of detached.values()) {
+        const index = el.groupIds.indexOf(editingGroupId);
+        if (index < 0) continue;
+        el.groupIds.slice(index).forEach(id => affectedGroups.add(id));
+        scene.mutateElement(el, { groupIds: el.groupIds.slice(0, index) },
+          { informMutation: false, isDragging: false });
+      }
+
+      // Only groups affected by this extraction can dissolve. Count live
+      // roots, not tombstones or captions, and retain nested groups with
+      // more than one root. Never clean up unrelated imported groups.
+      const live = scene.getNonDeletedElements();
+      const counts = new Map<string, number>();
+      for (const el of live) {
+        if (isBoundToContainer(el)) continue;
+        for (const id of el.groupIds) {
+          if (affectedGroups.has(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+      }
+      for (const el of live) {
+        const groupIds = el.groupIds.filter(id => !affectedGroups.has(id) || (counts.get(id) ?? 0) >= 2);
+        if (groupIds.length !== el.groupIds.length) {
+          scene.mutateElement(el, { groupIds }, { informMutation: false, isDragging: false });
+        }
+      }
+      if (entering && target) elements = addElementsToFrame(elements, extracted, target);
+      const nextState = { ...dragState, editingGroupId: null };
+      elements = updateFrameMembershipOfSelectedElements(elements, nextState, { scene });
+      scene.replaceAllElements(elements);
+      return null;
+    }
+    elements = updateFrameMembershipOfSelectedElements(elements, dragState, { scene });
+    scene.replaceAllElements(elements);
+    return editingGroupId;
+  }
+  if (target && !state.selectedElementIds[target.id]) {
+    const checkedGroups = new Map<string, boolean>();
+    const eligible = selected.filter(el => isElementInFrame(el, elements, state, {
+      targetFrame: target, checkedGroups,
+    }));
+    elements = addElementsToFrame(elements, eligible, target);
+  }
+  elements = updateFrameMembershipOfSelectedElements(elements, state, { scene });
+  scene.replaceAllElements(elements);
+  return null;
+}

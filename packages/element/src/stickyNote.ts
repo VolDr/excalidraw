@@ -1,6 +1,9 @@
 import {
   DEFAULT_ELEMENT_PROPS,
   DEFAULT_STICKY_NOTE_BG,
+  DEFAULT_STICKY_NOTE_SIZE,
+  DRAGGING_THRESHOLD,
+  getGridPoint,
   MIN_FONT_SIZE,
   arrayToMap,
   STICKY_NOTE_BODY_INSET_Y,
@@ -520,6 +523,36 @@ export const getStickyNoteMinSize = ({
     ),
   };
 };
+
+/** Finalize the original click/drag geometry in both editor hosts. */
+export function getStickyNoteCreationGeometry(
+  note: Pick<ExcalidrawStickyNoteElement, "x" | "y" | "width" | "height">,
+  options: {
+    origin: { x: number; y: number };
+    originInGrid: { x: number; y: number };
+    zoom: number;
+    gridSize: Parameters<typeof getGridPoint>[2];
+    freeAspect: boolean;
+    fontSize: number;
+    fontFamily: ExcalidrawTextElement["fontFamily"];
+  },
+) {
+  const { origin, originInGrid, zoom, gridSize, freeAspect, fontSize, fontFamily } = options;
+  if (note.width * zoom < DRAGGING_THRESHOLD && note.height * zoom < DRAGGING_THRESHOLD) {
+    const size = DEFAULT_STICKY_NOTE_SIZE;
+    const [x, y] = getGridPoint(origin.x - size / 2, origin.y - size / 2, gridSize);
+    return { x, y, width: size, height: size, baseHeight: size };
+  }
+  const minSize = getStickyNoteMinSize({ fontSize, fontFamily });
+  let width = Math.max(note.width, minSize.width);
+  let height = Math.max(note.height, minSize.height);
+  if (!freeAspect) width = height = Math.max(width, height);
+  return {
+    x: note.x < originInGrid.x ? originInGrid.x - width : note.x,
+    y: note.y < originInGrid.y ? originInGrid.y - height : note.y,
+    width, height, baseHeight: height,
+  };
+}
 
 // -----------------------------------------------------------------------------
 // layout — one pure calculation, two ways of applying it

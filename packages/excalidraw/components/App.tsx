@@ -41,7 +41,6 @@ import {
   DEFAULT_COLLISION_THRESHOLD,
   ARROW_TYPE,
   DEFAULT_REDUCED_GLOBAL_ALPHA,
-  DEFAULT_STICKY_NOTE_SIZE,
   ZEN_MODE_TRANSITION_DURATION,
   isLocalLink,
   normalizeLink,
@@ -151,11 +150,12 @@ import {
   getContainerCenter,
   getContainerElement,
   getColorUpdate,
-  getStickyNoteMinSize,
+  getStickyNoteCreationGeometry,
   isValidTextContainer,
   redrawTextBoundingBox,
   hasBoundingBox,
-  getFrameChildrenInsertionIndex,
+  getTopLayerFrameAtPoint,
+  insertElementsWithFrameOrder,
   isCursorInFrame,
   addElementsToFrame,
   replaceAllElementsInFrame,
@@ -200,6 +200,7 @@ import {
   doBoundsIntersect,
   isPointInElement,
   getSnapOutlineMidPoint,
+  getBindingHoverSuggestion,
   handleFocusPointDrag,
   handleFocusPointHover,
   handleFocusPointPointerUp,
@@ -418,7 +419,8 @@ import { CursorHint, CursorHints } from "./CursorHint";
 import { MagicIcon, copyIcon, fullscreenIcon } from "./icons";
 import { AppStateObserver, type OnStateChange } from "./AppStateObserver";
 
-import { findShapeByKey, TOGGLE_TOOLS } from "./Tools";
+import { findShapeByKey } from "./Tools";
+import { resolveToolActivation } from "./toolShortcuts";
 
 import UnlockPopup from "./UnlockPopup";
 
@@ -5793,26 +5795,7 @@ class App extends React.Component<AppProps, AppState> {
       this.actionManager.executeAction(actionFinalize);
     }
 
-    const isToggleTool = TOGGLE_TOOLS.includes(tool.type);
-    const toggle = opts.toggle === true && isToggleTool;
-
-    const nextActiveTool =
-      toggle && this.state.activeTool.type === tool.type
-        ? // toggle back to the tool that was active before this one
-          updateActiveTool(this.state, {
-            ...(this.state.activeTool.lastActiveTool || {
-              type: this.state.preferredSelectionTool.type,
-            }),
-            lastActiveTool: null,
-          })
-        : isToggleTool && this.state.activeTool.type !== tool.type
-        ? // activating a toggle tool records the currently active tool so
-          // ESC and the next `toggle` activation can switch back to it
-          updateActiveTool(this.state, {
-            ...tool,
-            lastActiveTool: this.state.activeTool,
-          })
-        : updateActiveTool(this.state, tool);
+    const nextActiveTool = resolveToolActivation(this.state, tool, opts.toggle);
     if (nextActiveTool.type === "hand") {
       this.cursor.set(CURSOR_TYPE.GRAB);
     } else if (!this.pan.isSpaceHeld()) {
@@ -6709,67 +6692,9 @@ class App extends React.Component<AppProps, AppState> {
       currentFrameId?: ExcalidrawElement["frameId"];
     },
   ) => {
-    const elementsMap = this.scene.getNonDeletedElementsMap();
-    const framesUnderCursor = this.scene
-      .getNonDeletedFramesLikes()
-      .filter(
-        (frame) =>
-          !frame.locked && isCursorInFrame(sceneCoords, frame, elementsMap),
-      );
-
-    if (!framesUnderCursor.length) {
-      return null;
-    }
-
-    const topLayerFrame = framesUnderCursor.at(-1)!;
-
-    const hitElement = this.getElementsAtPosition(
-      sceneCoords.x,
-      sceneCoords.y,
-      {
-        includeLockedElements: true,
-      },
-    ).findLast((element) => !opts?.excludeElementIds?.[element.id]);
-
-    if (hitElement) {
-      if (
-        isFrameLikeElement(hitElement) &&
-        // case: we're hitting a locked frame itself (frame's outline
-        // or later its bg once implemented)
-        !hitElement.locked
-      ) {
-        return topLayerFrame;
-      }
-
-      const hitElementIndex = this.scene.getElementIndex(hitElement.id);
-      const topLayerFrameIndex = this.scene.getElementIndex(topLayerFrame.id);
-
-      if (
-        hitElementIndex !== -1 &&
-        topLayerFrameIndex !== -1 &&
-        hitElementIndex <= topLayerFrameIndex
-      ) {
-        return topLayerFrame;
-      }
-
-      // to support a case of dragging a pre-existing frame child underneath
-      // a non-frame element covering the cursor
-      const currentFrame = opts?.currentFrameId
-        ? framesUnderCursor.find((frame) => frame.id === opts.currentFrameId) ??
-          null
-        : null;
-
-      if (currentFrame) {
-        return currentFrame;
-      }
-
-      return hitElement.frameId
-        ? framesUnderCursor.find((frame) => frame.id === hitElement.frameId) ??
-            null
-        : null;
-    }
-
-    return topLayerFrame;
+    return getTopLayerFrameAtPoint(this.scene, sceneCoords, () =>
+      this.getElementsAtPosition(sceneCoords.x, sceneCoords.y, { includeLockedElements: true })
+        .findLast(element => !opts?.excludeElementIds?.[element.id]), opts);
   };
 
   updateFrameToHighlight = (frameToHighlight: AppState["frameToHighlight"]) => {
@@ -6804,33 +6729,7 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   public insertNewElements = (elements: readonly ExcalidrawElement[]) => {
-    if (!elements.length) {
-      return;
-    }
-
-    const chunkedElements: ExcalidrawElement[][] = [];
-
-    for (const element of elements) {
-      const currentChunk = chunkedElements[chunkedElements.length - 1];
-
-      if (currentChunk?.[0].frameId === element.frameId) {
-        currentChunk.push(element);
-      } else {
-        chunkedElements.push([element]);
-      }
-    }
-
-    for (const chunk of chunkedElements) {
-      const frameId = chunk[0].frameId;
-
-      const insertionIndex = frameId
-        ? getFrameChildrenInsertionIndex(
-            this.scene.getElementsIncludingDeleted(),
-            frameId,
-          )
-        : null;
-      this.scene.insertElementsAtIndex(chunk, insertionIndex);
-    }
+    insertElementsWithFrameOrder(this.scene, elements);
   };
 
   public insertNewElement = (element: ExcalidrawElement) => {
@@ -7006,25 +6905,12 @@ class App extends React.Component<AppProps, AppState> {
         const arrow = {
           elbowed: this.state.currentItemArrowType === ARROW_TYPE.elbow,
         };
-        const hoveredElement = getHoveredElementForBinding(
-          globalPoint,
-          this.scene.getNonDeletedElements(),
-          elementsMap,
-          this.state.zoom,
+        const suggestion = getBindingHoverSuggestion(
+          globalPoint, this.scene.getNonDeletedElements(), elementsMap,
+          this.state.zoom, arrow, true,
         );
-        if (hoveredElement) {
-          this.setState({
-            suggestedBinding: {
-              element: hoveredElement,
-              midPoint: getSnapOutlineMidPoint(
-                globalPoint,
-                hoveredElement,
-                elementsMap,
-                this.state.zoom,
-                arrow,
-              ),
-            },
-          });
+        if (suggestion) {
+          this.setState({ suggestedBinding: suggestion });
         } else if (this.state.suggestedBinding) {
           this.setState({
             suggestedBinding: null,
@@ -9863,63 +9749,19 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (newElement && isStickyNoteElement(newElement)) {
-        // a gesture under the drag threshold is a click: the default square,
-        // centered on the pointer. A drag keeps its size — previewed
-        // unclamped while the pointer is down — and snaps to the minimum
-        // only now, growing away from the origin corner like the drag did
-        const zoom = this.state.zoom.value;
-        const isClick =
-          newElement.width * zoom < DRAGGING_THRESHOLD &&
-          newElement.height * zoom < DRAGGING_THRESHOLD;
-        let nextGeometry;
-        if (isClick) {
-          const size = DEFAULT_STICKY_NOTE_SIZE;
-          // Snap after centering: half the default size need not be on the grid.
-          const [x, y] = getGridPoint(
-            pointerDownState.origin.x - size / 2,
-            pointerDownState.origin.y - size / 2,
-            childEvent[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-          );
-          nextGeometry = {
-            x,
-            y,
-            width: size,
-            height: size,
-          };
-        } else {
-          // one line at the current font ceiling must fit, or the note would
-          // grow on the first keystroke
-          const minSize = getStickyNoteMinSize({
-            fontSize: this.state.currentItemFontSize,
-            fontFamily: this.state.currentItemFontFamily,
-          });
-          let width = Math.max(newElement.width, minSize.width);
-          let height = Math.max(newElement.height, minSize.height);
-          if (!shouldMaintainAspectRatio(childEvent)) {
-            // a plain drag is proportional (Shift frees it); the two floors
-            // differ, so the square is kept through the snap
-            width = height = Math.max(width, height);
-          }
-          const { originInGrid } = pointerDownState;
-          nextGeometry = {
-            // a drag toward the top/left put the note's origin before the
-            // pointer origin; that far edge stays put when the size grows
-            x:
-              newElement.x < originInGrid.x
-                ? originInGrid.x - width
-                : newElement.x,
-            y:
-              newElement.y < originInGrid.y
-                ? originInGrid.y - height
-                : newElement.y,
-            width,
-            height,
-          };
-        }
+        const nextGeometry = getStickyNoteCreationGeometry(newElement, {
+          origin: pointerDownState.origin,
+          originInGrid: pointerDownState.originInGrid,
+          zoom: this.state.zoom.value,
+          gridSize: childEvent[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
+          freeAspect: shouldMaintainAspectRatio(childEvent),
+          fontSize: this.state.currentItemFontSize,
+          fontFamily: this.state.currentItemFontFamily,
+        });
 
         this.scene.mutateElement(
           newElement,
-          { ...nextGeometry, baseHeight: nextGeometry.height },
+          nextGeometry,
           { informMutation: false, isDragging: false },
         );
 

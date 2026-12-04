@@ -1,6 +1,6 @@
 import { isDarwin } from "@excalidraw/common";
 
-import { t } from "./i18n";
+import { t } from "./i18nCore";
 
 export const getShortcutKey = (shortcut: string): string =>
   shortcut

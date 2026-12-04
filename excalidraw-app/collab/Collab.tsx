@@ -1,9 +1,7 @@
 import {
   CaptureUpdateAction,
   getSceneVersion,
-  restoreElements,
   zoomToFitBounds,
-  reconcileElements,
 } from "@excalidraw/excalidraw";
 import { ErrorDialog } from "@excalidraw/excalidraw/components/ErrorDialog";
 import { APP_NAME, cloneJSON, EVENT, toBrandedType } from "@excalidraw/common";
@@ -18,7 +16,7 @@ import {
   resolvablePromise,
   throttleRAF,
 } from "@excalidraw/common";
-import { decryptData } from "@excalidraw/excalidraw/data/encryption";
+import { decodeCollaborationMessage, reconcileCollaborationScene } from "@excalidraw/excalidraw/data/collaboration";
 import { getVisibleSceneBounds } from "@excalidraw/element";
 import { newElementWith } from "@excalidraw/element";
 import { isImageElement, isInitializedImageElement } from "@excalidraw/element";
@@ -29,7 +27,6 @@ import { withBatchedUpdates } from "@excalidraw/excalidraw/reactUtils";
 import throttle from "lodash.throttle";
 import { PureComponent } from "react";
 
-import { bumpElementVersions } from "@excalidraw/excalidraw/data/restore";
 
 import type {
   ReconciledExcalidrawElement,
@@ -461,12 +458,7 @@ class Collab extends PureComponent<CollabProps, CollabState> {
     decryptionKey: string,
   ): Promise<ValueOf<SocketUpdateDataSource>> => {
     try {
-      const decrypted = await decryptData(iv, encryptedData, decryptionKey);
-
-      const decodedData = new TextDecoder("utf-8").decode(
-        new Uint8Array(decrypted),
-      );
-      return JSON.parse(decodedData);
+      return await decodeCollaborationMessage(iv, encryptedData, decryptionKey);
     } catch (error) {
       window.alert(t("alerts.decryptFailed"));
       console.error(error);
@@ -765,21 +757,7 @@ class Collab extends PureComponent<CollabProps, CollabState> {
 
     const existingElements = this.getSceneElementsIncludingDeleted();
 
-    // NOTE ideally we restore _after_ reconciliation but we can't do that
-    // as we'd regenerate even elements such as appState.newElement which would
-    // break the state
-    remoteElements = restoreElements(remoteElements, existingElements);
-
-    let reconciledElements = reconcileElements(
-      existingElements,
-      remoteElements,
-      appState,
-    );
-
-    reconciledElements = bumpElementVersions(
-      reconciledElements,
-      existingElements,
-    );
+    const reconciledElements = reconcileCollaborationScene(existingElements, remoteElements, appState);
 
     // Avoid broadcasting to the rest of the collaborators the scene
     // we just received!

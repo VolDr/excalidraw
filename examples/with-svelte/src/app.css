@@ -107,3 +107,53 @@ body,
 .loading {
   padding: 24px;
 }
+
+/* Native application chrome; the original renderer and lazy React fallback
+   retain their own styling and rendering contracts. */
+.app-shell {
+  --native-surface: #fff;
+  --native-text: #20232b;
+  --native-muted: #666;
+  --native-border: #dedee4;
+  --native-selected: #e8e7fa;
+  --native-hover: #f1f1f6;
+  color: var(--native-text);
+  background: var(--native-surface);
+  color-scheme: light;
+}
+.app-shell[data-native-theme="dark"] {
+  --native-surface: #232329;
+  --native-text: #f1f0f7;
+  --native-muted: #b7b6c4;
+  --native-border: #494852;
+  --native-selected: #3b3659;
+  --native-hover: #32323d;
+  color-scheme: dark;
+}
+.app-shell .toolbar, .app-shell .status {
+  color: var(--native-text);
+  background: var(--native-surface);
+  border-color: var(--native-border);
+}
+.app-shell .toolbar button {
+  background: var(--native-surface);
+  border-color: var(--native-border);
+}
+.app-shell .toolbar button:hover { background: var(--native-hover); }
+.app-shell .toolbar .chosen { background: var(--native-selected); }
+.app-shell .mode-buttons { background: var(--native-hover); }
+.app-shell .subtitle, .app-shell .indicator { color: var(--native-muted); }
+.app-shell button:focus-visible, .app-shell input:focus-visible, .app-shell select:focus-visible, .app-shell summary:focus-visible {
+  outline: 2px solid #8277e8;
+  outline-offset: 2px;
+}
+.app-shell .toolbar button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 700px), (pointer: coarse) {
+  .app-shell { height: 100dvh; overflow: hidden; }
+  .toolbar { padding: 6px 8px; gap: 5px; flex-wrap: nowrap; overflow: auto; }
+  .identity { flex: 0 0 auto; gap: 5px; }
+  .identity .indicator, .identity .subtitle { display: none; }
+  .actions { flex-wrap: nowrap; flex: 0 0 auto; gap: 5px; }
+  .toolbar button { min-height: 40px; white-space: nowrap; }
+  .status { max-width: calc(100vw - 24px); max-height: 20dvh; overflow: auto; right: 12px; bottom: 8px; }
+}

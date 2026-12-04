@@ -3,6 +3,7 @@ const fs = require("fs");
 const { pathToFileURL } = require("url");
 
 const { build } = require("esbuild");
+const { assertFrameworkBoundary } = require("./assertFrameworkBoundary");
 const { sassPlugin } = require("esbuild-sass-plugin");
 
 const { parseEnvVariables } = require("../packages/excalidraw/env.cjs");
@@ -60,6 +61,7 @@ const precompile = (source, sourcePath) => {
 const getConfig = (outdir) => ({
   outdir,
   bundle: true,
+  metafile: true,
   splitting: true,
   format: "esm",
   packages: "external",
@@ -107,21 +109,21 @@ function buildProd(config) {
 
 const createESMRawBuild = async () => {
   const chunksConfig = {
-    entryPoints: ["index.tsx", "**/*.chunk.ts"],
+    entryPoints: ["index.tsx", "headless.ts", "**/*.chunk.ts"],
     entryNames: "[name]",
   };
 
   // development unminified build with source maps
-  await buildDev({
+  assertFrameworkBoundary(await buildDev({
     ...getConfig("dist/dev"),
     ...chunksConfig,
-  });
+  }), "headless.ts");
 
   // production minified buld without sourcemaps
-  await buildProd({
+  assertFrameworkBoundary(await buildProd({
     ...getConfig("dist/prod"),
     ...chunksConfig,
-  });
+  }), "headless.ts");
 };
 
 (async () => {

@@ -28,7 +28,7 @@ import {
   copyTextToSystemClipboard,
 } from "../clipboard";
 
-import { t } from "../i18n";
+import { t } from "../i18nCore";
 import { getSelectedElements, isSomeElementSelected } from "../scene";
 import { exportScene, getExportConfigFromAppState } from "../scene/export";
 

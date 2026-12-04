@@ -245,6 +245,47 @@ export class LinearElementEditor {
     return null;
   }
 
+  /** Shared vertex-marquee geometry, independent of the host's UI state. */
+  static getPointsInSelection(
+    element: ExcalidrawLinearElement,
+    elementsMap: ElementsMap,
+    bounds: Bounds,
+    selectedPointsIndices: readonly number[] | null,
+    additive: boolean,
+  ): number[] {
+    const [selectionX1, selectionY1, selectionX2, selectionY2] = bounds;
+    const pointsSceneCoords = LinearElementEditor.getPointsGlobalCoordinates(
+      element,
+      elementsMap,
+    );
+
+    return pointsSceneCoords
+      .reduce((acc: number[], point, index) => {
+        if (
+          (point[0] >= selectionX1 &&
+            point[0] <= selectionX2 &&
+            point[1] >= selectionY1 &&
+            point[1] <= selectionY2) ||
+          (additive && selectedPointsIndices?.includes(index))
+        ) {
+          acc.push(index);
+        }
+
+        return acc;
+      }, [])
+      .filter((index) => {
+        if (
+          isElbowArrow(element) &&
+          index !== 0 &&
+          index !== element.points.length - 1
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+  }
+
   static handleBoxSelection(
     event: PointerEvent,
     appState: AppState,
@@ -268,35 +309,10 @@ export class LinearElementEditor {
     const [selectionX1, selectionY1, selectionX2, selectionY2] =
       getElementAbsoluteCoords(appState.selectionElement, elementsMap);
 
-    const pointsSceneCoords = LinearElementEditor.getPointsGlobalCoordinates(
-      element,
-      elementsMap,
+    const nextSelectedPoints = LinearElementEditor.getPointsInSelection(
+      element, elementsMap, [selectionX1, selectionY1, selectionX2, selectionY2],
+      selectedPointsIndices, event.shiftKey,
     );
-
-    const nextSelectedPoints = pointsSceneCoords
-      .reduce((acc: number[], point, index) => {
-        if (
-          (point[0] >= selectionX1 &&
-            point[0] <= selectionX2 &&
-            point[1] >= selectionY1 &&
-            point[1] <= selectionY2) ||
-          (event.shiftKey && selectedPointsIndices?.includes(index))
-        ) {
-          acc.push(index);
-        }
-
-        return acc;
-      }, [])
-      .filter((index) => {
-        if (
-          isElbowArrow(element) &&
-          index !== 0 &&
-          index !== element.points.length - 1
-        ) {
-          return false;
-        }
-        return true;
-      });
 
     setState({
       selectedLinearElement: {
@@ -536,35 +552,14 @@ export class LinearElementEditor {
       element.points.length - 1,
     );
 
-    // Determine if point movement should happen and how much
-    let deltaX = 0;
-    let deltaY = 0;
-    if (shouldRotateWithDiscreteAngle(event) && singlePointDragged) {
-      const [width, height] = LinearElementEditor._getShiftLockedDelta(
-        element,
-        elementsMap,
-        pivotPoint,
-        pointFrom(scenePointerX, scenePointerY),
-        event[KEYS.CTRL_OR_CMD] ? null : app.getEffectiveGridSize(),
-        customLineAngle,
-      );
-      const target = pointFrom<LocalPoint>(
-        width + pivotPoint[0],
-        height + pivotPoint[1],
-      );
-      deltaX = target[0] - draggingPoint[0];
-      deltaY = target[1] - draggingPoint[1];
-    } else {
-      const newDraggingPointPosition = LinearElementEditor.createPointAt(
-        element,
-        elementsMap,
-        scenePointerX - linearElementEditor.pointerOffset.x,
-        scenePointerY - linearElementEditor.pointerOffset.y,
-        event[KEYS.CTRL_OR_CMD] ? null : app.getEffectiveGridSize(),
-      );
-      deltaX = newDraggingPointPosition[0] - draggingPoint[0];
-      deltaY = newDraggingPointPosition[1] - draggingPoint[1];
-    }
+    const [deltaX, deltaY] = LinearElementEditor.getPointDragDelta(
+      element, elementsMap, lastClickedPoint,
+      pointFrom<GlobalPoint>(scenePointerX, scenePointerY),
+      linearElementEditor.pointerOffset,
+      event[KEYS.CTRL_OR_CMD] ? null : app.getEffectiveGridSize(),
+      shouldRotateWithDiscreteAngle(event) && singlePointDragged,
+      customLineAngle,
+    );
 
     // Apply the point movement if needed
     let suggestedBinding: AppState["suggestedBinding"] = null;
@@ -1517,6 +1512,13 @@ export class LinearElementEditor {
     );
 
     const { points } = element;
+    // The final point of a polygon is the closing copy of its first point.
+    // Duplicate the underlying vertex only once, preserving closure.
+    const closedPolygon = isLineElement(element) && element.polygon && points.length >= 4 &&
+      points[0][0] === points[points.length - 1][0] && points[0][1] === points[points.length - 1][1];
+    const selected = new Set(selectedPointsIndices.map(index =>
+      closedPolygon && index === points.length - 1 ? 0 : index,
+    ));
 
     const nextSelectedIndices: number[] = [];
 
@@ -1526,7 +1528,7 @@ export class LinearElementEditor {
       ++indexCursor;
       acc.push(p);
 
-      const isSelected = selectedPointsIndices.includes(index);
+      const isSelected = selected.has(index);
       if (isSelected) {
         const nextPoint = points[index + 1];
 
@@ -1575,7 +1577,7 @@ export class LinearElementEditor {
 
   static deletePoints(
     element: NonDeleted<ExcalidrawLinearElement>,
-    app: AppClassProperties,
+    app: Pick<AppClassProperties, "state" | "scene">,
     pointIndices: readonly number[],
   ) {
     const isUncommittedPoint =
@@ -1583,15 +1585,21 @@ export class LinearElementEditor {
       app.state.selectedLinearElement?.lastUncommittedPoint ===
         element.points[element.points.length - 1];
 
-    const nextPoints = element.points.filter((_, idx) => {
-      return !pointIndices.includes(idx);
-    });
-
     const isPolygon = isLineElement(element) && element.polygon;
+    const last = element.points.length - 1;
+    const closedPolygon = isPolygon && element.points.length >= 4 &&
+      element.points[0][0] === element.points[last][0] && element.points[0][1] === element.points[last][1];
+    const deleted = new Set(pointIndices.map(index => closedPolygon && index === last ? 0 : index));
+    const polygonVertices = closedPolygon && !isUncommittedPoint
+      ? element.points.slice(0, -1).filter((_, index) => !deleted.has(index)) : null;
+    const preservePolygon = !!polygonVertices && polygonVertices.length >= 3;
+    const nextPoints = preservePolygon
+      ? [...polygonVertices!, pointFrom<LocalPoint>(polygonVertices![0][0], polygonVertices![0][1])]
+      : element.points.filter((_, idx) => !pointIndices.includes(idx));
 
     // keep polygon intact if deleting start/end point or uncommitted point
     if (
-      isPolygon &&
+      isPolygon && !preservePolygon &&
       (isUncommittedPoint ||
         pointIndices.includes(0) ||
         pointIndices.includes(element.points.length - 1))
@@ -1802,20 +1810,11 @@ export class LinearElementEditor {
       selectedPointsIndices: linearElementEditor.selectedPointsIndices,
     };
 
-    const midpoint = LinearElementEditor.createPointAt(
-      element,
-      elementsMap,
-      pointerCoords.x,
-      pointerCoords.y,
+    LinearElementEditor.insertPointAtSegment(
+      element, scene, segmentMidpoint.index!,
+      pointFrom<GlobalPoint>(pointerCoords.x, pointerCoords.y),
       snapToGrid && !isElbowArrow(element) ? app.getEffectiveGridSize() : null,
     );
-    const points = [
-      ...element.points.slice(0, segmentMidpoint.index!),
-      midpoint,
-      ...element.points.slice(segmentMidpoint.index!),
-    ];
-
-    scene.mutateElement(element, { points });
 
     ret.pointerDownState = {
       ...linearElementEditor.initialState,
@@ -1827,6 +1826,22 @@ export class LinearElementEditor {
     };
     ret.selectedPointsIndices = [segmentMidpoint.index!];
     return ret;
+  }
+
+  /** Shared midpoint insertion without a React pointer-state adapter. */
+  static insertPointAtSegment(
+    element: NonDeleted<ExcalidrawLinearElement>,
+    scene: Scene,
+    index: number,
+    pointer: GlobalPoint,
+    gridSize: NullableGridSize,
+  ) {
+    const midpoint = LinearElementEditor.createPointAt(
+      element, scene.getNonDeletedElementsMap(), pointer[0], pointer[1], gridSize,
+    );
+    scene.mutateElement(element, {
+      points: [...element.points.slice(0, index), midpoint, ...element.points.slice(index)],
+    });
   }
 
   private static _updatePoints(
@@ -1890,6 +1905,32 @@ export class LinearElementEditor {
         y: element.y + rotatedOffset[1],
       });
     }
+  }
+
+  /** Original local-space vertex drag delta, shared by both editor hosts. */
+  static getPointDragDelta(
+    element: ExcalidrawLinearElement,
+    elementsMap: ElementsMap,
+    index: number,
+    pointer: GlobalPoint,
+    pointerOffset: { x: number; y: number },
+    gridSize: NullableGridSize,
+    angleLocked: boolean,
+    customLineAngle?: number,
+  ): LocalPoint {
+    const draggingPoint = element.points[index];
+    const pivotPoint = element.points[index === 0 ? 1 : index - 1];
+    if (angleLocked) {
+      const [width, height] = LinearElementEditor._getShiftLockedDelta(
+        element, elementsMap, pivotPoint, pointer, gridSize,
+        customLineAngle ?? determineCustomLinearAngle(pivotPoint, draggingPoint),
+      );
+      return pointFrom(width + pivotPoint[0] - draggingPoint[0], height + pivotPoint[1] - draggingPoint[1]);
+    }
+    const next = LinearElementEditor.createPointAt(
+      element, elementsMap, pointer[0] - pointerOffset.x, pointer[1] - pointerOffset.y, gridSize,
+    );
+    return pointFrom(next[0] - draggingPoint[0], next[1] - draggingPoint[1]);
   }
 
   private static _getShiftLockedDelta(

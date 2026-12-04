@@ -120,9 +120,12 @@ export const moveElement = (
   originalElementsMap: ElementsMap,
   shouldInformMutation = true,
 ) => {
+  const elementsMap = scene.getNonDeletedElementsMap();
+  const latestElement = elementsMap.get(originalElement.id);
+  if (!latestElement) return;
   if (
-    isBindingElement(originalElement) &&
-    (originalElement.startBinding || originalElement.endBinding)
+    isBindingElement(latestElement) &&
+    (latestElement.startBinding || latestElement.endBinding)
   ) {
     if (
       Math.abs(newTopLeftX - originalElement.x) < DRAGGING_THRESHOLD &&
@@ -131,14 +134,10 @@ export const moveElement = (
       return;
     }
 
-    unbindBindingElement(originalElement, "start", scene);
-    unbindBindingElement(originalElement, "end", scene);
-  }
-
-  const elementsMap = scene.getNonDeletedElementsMap();
-  const latestElement = elementsMap.get(originalElement.id);
-  if (!latestElement) {
-    return;
+    // The gesture snapshot is not the live Scene element. Detach the
+    // reciprocal links from the actual element, not the immutable baseline.
+    unbindBindingElement(latestElement, "start", scene);
+    unbindBindingElement(latestElement, "end", scene);
   }
   const [cx, cy] = [
     originalElement.x + originalElement.width / 2,

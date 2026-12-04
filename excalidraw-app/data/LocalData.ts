@@ -46,7 +46,9 @@ import { FileStatusStore } from "./fileStatusStore";
 import { Locker } from "./Locker";
 import { updateBrowserStateVersion } from "./tabSync";
 
-const filesStore = createStore("files-db", "files-store");
+import { LOCAL_FILES_DB, LOCAL_FILES_STORE, LIBRARY_DATA_KEY } from "./storageConstants";
+
+const filesStore = createStore(LOCAL_FILES_DB, LOCAL_FILES_STORE);
 
 export const localStorageQuotaExceededAtom = atom(false);
 
@@ -230,7 +232,7 @@ export class LibraryIndexedDBAdapter {
   /** IndexedDB database and store name */
   private static idb_name = STORAGE_KEYS.IDB_LIBRARY;
   /** library data store key */
-  private static key = "libraryData";
+  private static key = LIBRARY_DATA_KEY;
 
   private static store = createStore(
     `${LibraryIndexedDBAdapter.idb_name}-db`,

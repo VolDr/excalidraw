@@ -105,12 +105,12 @@ import {
 
 import type {
   AppState,
-  AppClassProperties,
   InteractiveCanvasAppState,
 } from "../types";
 import type {
   InteractiveCanvasRenderConfig,
   InteractiveSceneRenderConfig,
+  InteractiveRendererHost,
   RenderableElementsMap,
 } from "../scene/types";
 
@@ -523,7 +523,7 @@ const renderBindingHighlightForBindableElement_simple = (
 };
 
 const renderBindingHighlightForBindableElement_complex = (
-  app: AppClassProperties,
+  app: InteractiveRendererHost,
   context: CanvasRenderingContext2D,
   element: ExcalidrawBindableElement,
   allElementsMap: NonDeletedSceneElementsMap,
@@ -857,7 +857,7 @@ const renderBindingHighlightForBindableElement_complex = (
 };
 
 const renderBindingHighlightForBindableElement = (
-  app: AppClassProperties,
+  app: InteractiveRendererHost,
   context: CanvasRenderingContext2D,
   suggestedBinding: AppState["suggestedBinding"],
   allElementsMap: NonDeletedSceneElementsMap,
@@ -903,7 +903,7 @@ const renderBindingHighlightForBindableElement = (
   context.restore();
 };
 
-type ElementSelectionBorder = {
+export type ElementSelectionBorder = {
   angle: number;
   x1: number;
   y1: number;
@@ -917,7 +917,7 @@ type ElementSelectionBorder = {
   padding?: number;
 };
 
-const renderSelectionBorder = (
+export const renderSelectionBorder = (
   context: CanvasRenderingContext2D,
   appState: InteractiveCanvasAppState,
   elementProperties: ElementSelectionBorder,
@@ -1325,7 +1325,7 @@ const renderFocusPointIndicator = ({
   }
 };
 
-const renderTransformHandles = (
+export const renderTransformHandles = (
   context: CanvasRenderingContext2D,
   renderConfig: InteractiveCanvasRenderConfig,
   appState: InteractiveCanvasAppState,
@@ -1509,7 +1509,7 @@ const renderTextBox = (
  * deleting it.
  */
 const renderTextToolHover = (
-  app: AppClassProperties,
+  app: InteractiveRendererHost,
   context: CanvasRenderingContext2D,
   appState: InteractiveCanvasAppState,
   elementsMap: NonDeletedSceneElementsMap,
@@ -1695,7 +1695,7 @@ const _renderInteractiveScene = ({
 
   const activeTextElement = getActiveTextElement(selectedElements, appState);
 
-  if (activeTextElement && !activeTextElement.autoResize) {
+  if (renderConfig.renderLocalTransformHandles !== false && activeTextElement && !activeTextElement.autoResize) {
     renderResetAutoResizeHandle(
       activeTextElement,
       context,
@@ -1854,6 +1854,7 @@ const _renderInteractiveScene = ({
       selectedElements.length === 1 && isLinearElement(selectedElements[0]);
     // render selected linear element points
     if (
+      renderConfig.renderLocalTransformHandles !== false &&
       isSingleLinearElementSelected &&
       appState.selectedLinearElement?.elementId === selectedElements[0].id &&
       !selectedElements[0].locked
@@ -1974,98 +1975,100 @@ const _renderInteractiveScene = ({
         renderSelectionBorder(context, appState, selection),
       );
     }
-    // Paint resize transformHandles
-    context.save();
-    context.translate(appState.scrollX, appState.scrollY);
-
-    if (selectedElements.length === 1) {
-      context.fillStyle = getThemedColor("#fff", appState.theme);
-      const transformHandles = getTransformHandles(
-        selectedElements[0],
-        appState.zoom,
-        elementsMap,
-        "mouse", // when we render we don't know which pointer type so use mouse,
-        getOmitSidesForEditorInterface(editorInterface),
-      );
-      if (
-        !appState.viewModeEnabled &&
-        showBoundingBox &&
-        // do not show transform handles when text is being edited
-        !isTextElement(appState.editingTextElement) &&
-        // do not show transform handles when image is being cropped
-        !appState.croppingElementId
-      ) {
-        renderTransformHandles(
-          context,
-          renderConfig,
-          appState,
-          transformHandles,
-          selectedElements[0].angle,
+    if (renderConfig.renderLocalTransformHandles !== false || appState.croppingElementId) {
+      // Paint resize transformHandles
+      context.save();
+      context.translate(appState.scrollX, appState.scrollY);
+  
+      if (selectedElements.length === 1) {
+        context.fillStyle = getThemedColor("#fff", appState.theme);
+        const transformHandles = getTransformHandles(
+          selectedElements[0],
+          appState.zoom,
+          elementsMap,
+          "mouse", // when we render we don't know which pointer type so use mouse,
+          getOmitSidesForEditorInterface(editorInterface),
         );
-      }
-
-      if (appState.croppingElementId && !appState.isCropping) {
-        const croppingElement = elementsMap.get(appState.croppingElementId);
-
-        if (croppingElement && isImageElement(croppingElement)) {
-          renderCropHandles(
+        if (
+          !appState.viewModeEnabled &&
+          showBoundingBox &&
+          // do not show transform handles when text is being edited
+          !isTextElement(appState.editingTextElement) &&
+          // do not show transform handles when image is being cropped
+          !appState.croppingElementId
+        ) {
+          renderTransformHandles(
             context,
             renderConfig,
             appState,
-            croppingElement,
-            elementsMap,
+            transformHandles,
+            selectedElements[0].angle,
+          );
+        }
+  
+        if (appState.croppingElementId && !appState.isCropping) {
+          const croppingElement = elementsMap.get(appState.croppingElementId);
+  
+          if (croppingElement && isImageElement(croppingElement)) {
+            renderCropHandles(
+              context,
+              renderConfig,
+              appState,
+              croppingElement,
+              elementsMap,
+            );
+          }
+        }
+      } else if (
+        selectedElements.length > 1 &&
+        !appState.isRotating &&
+        !selectedElements.some((el) => el.locked)
+      ) {
+        const dashedLinePadding =
+          (DEFAULT_TRANSFORM_HANDLE_SPACING * 2) / appState.zoom.value;
+        context.fillStyle = getThemedColor("#fff", appState.theme);
+        const [x1, y1, x2, y2] = getCommonBounds(selectedElements, elementsMap);
+        const initialLineDash = context.getLineDash();
+        context.setLineDash([2 / appState.zoom.value]);
+        const lineWidth = context.lineWidth;
+        context.lineWidth = 1 / appState.zoom.value;
+        context.strokeStyle = selectionColor;
+        strokeRectWithRotation_simple(
+          context,
+          x1 - dashedLinePadding,
+          y1 - dashedLinePadding,
+          x2 - x1 + dashedLinePadding * 2,
+          y2 - y1 + dashedLinePadding * 2,
+          (x1 + x2) / 2,
+          (y1 + y2) / 2,
+          0,
+        );
+        context.lineWidth = lineWidth;
+        context.setLineDash(initialLineDash);
+        const transformHandles = getTransformHandlesFromCoords(
+          [x1, y1, x2, y2, (x1 + x2) / 2, (y1 + y2) / 2],
+          0 as Radians,
+          appState.zoom,
+          "mouse",
+          isFrameSelected
+            ? {
+                ...getOmitSidesForEditorInterface(editorInterface),
+                rotation: true,
+              }
+            : getOmitSidesForEditorInterface(editorInterface),
+        );
+        if (selectedElements.some((element) => !element.locked)) {
+          renderTransformHandles(
+            context,
+            renderConfig,
+            appState,
+            transformHandles,
+            0,
           );
         }
       }
-    } else if (
-      selectedElements.length > 1 &&
-      !appState.isRotating &&
-      !selectedElements.some((el) => el.locked)
-    ) {
-      const dashedLinePadding =
-        (DEFAULT_TRANSFORM_HANDLE_SPACING * 2) / appState.zoom.value;
-      context.fillStyle = getThemedColor("#fff", appState.theme);
-      const [x1, y1, x2, y2] = getCommonBounds(selectedElements, elementsMap);
-      const initialLineDash = context.getLineDash();
-      context.setLineDash([2 / appState.zoom.value]);
-      const lineWidth = context.lineWidth;
-      context.lineWidth = 1 / appState.zoom.value;
-      context.strokeStyle = selectionColor;
-      strokeRectWithRotation_simple(
-        context,
-        x1 - dashedLinePadding,
-        y1 - dashedLinePadding,
-        x2 - x1 + dashedLinePadding * 2,
-        y2 - y1 + dashedLinePadding * 2,
-        (x1 + x2) / 2,
-        (y1 + y2) / 2,
-        0,
-      );
-      context.lineWidth = lineWidth;
-      context.setLineDash(initialLineDash);
-      const transformHandles = getTransformHandlesFromCoords(
-        [x1, y1, x2, y2, (x1 + x2) / 2, (y1 + y2) / 2],
-        0 as Radians,
-        appState.zoom,
-        "mouse",
-        isFrameSelected
-          ? {
-              ...getOmitSidesForEditorInterface(editorInterface),
-              rotation: true,
-            }
-          : getOmitSidesForEditorInterface(editorInterface),
-      );
-      if (selectedElements.some((element) => !element.locked)) {
-        renderTransformHandles(
-          context,
-          renderConfig,
-          appState,
-          transformHandles,
-          0,
-        );
-      }
+      context.restore();
     }
-    context.restore();
   }
 
   appState.searchMatches?.matches.forEach(({ id, focus, matchedLines }) => {

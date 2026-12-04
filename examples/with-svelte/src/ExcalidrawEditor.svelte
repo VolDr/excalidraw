@@ -14,11 +14,12 @@
 
   type Props = {
     theme: "light" | "dark";
+    langCode: string;
     initialScene: SceneFile;
     onSceneChange: (scene: SceneFile) => void;
   };
 
-  let { theme, initialScene, onSceneChange }: Props = $props();
+  let { theme, langCode, initialScene, onSceneChange }: Props = $props();
   let container: HTMLDivElement;
   let reactRoot: Root | null = null;
 
@@ -39,18 +40,18 @@
     onSceneChange(parseScene(json));
   }
 
-  function renderEditor(currentTheme: Props["theme"]) {
+  function renderEditor(currentTheme: Props["theme"], currentLanguage: string) {
     reactRoot?.render(createElement(Excalidraw, {
       initialData,
       theme: currentTheme,
-      langCode: "ru",
+      langCode: currentLanguage,
       onChange: handleChange,
     }));
   }
 
   onMount(() => {
     reactRoot = createRoot(container);
-    renderEditor(theme);
+    renderEditor(theme, langCode);
     return () => {
       reactRoot?.unmount();
       reactRoot = null;
@@ -59,8 +60,9 @@
 
   $effect(() => {
     const nextTheme = theme;
+    const nextLanguage = langCode;
     if (reactRoot) {
-      renderEditor(nextTheme);
+      renderEditor(nextTheme, nextLanguage);
     }
   });
 </script>

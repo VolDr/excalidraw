@@ -1,18 +1,14 @@
 import {
   getCommonFrameId,
-  getFrameChildrenInsertionIndex,
   getContainerElement,
   isElementInViewport,
   isTextElement,
 } from "@excalidraw/element";
 
-import { arrayToMap, memoize, toBrandedType } from "@excalidraw/common";
+import { memoize } from "@excalidraw/common";
+import { getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame } from "./renderableElements";
 
 import type {
-  ExcalidrawElement,
-  ExcalidrawFrameLikeElement,
-  NonDeleted,
-  NonDeletedElementsMap,
   NonDeletedExcalidrawElement,
 } from "@excalidraw/element/types";
 
@@ -171,7 +167,7 @@ export class Renderer {
         }
       }
       return needsFrameReordering
-        ? this.sortSelectedElementsIntoHighlightedFrame({
+        ? sortSelectedElementsIntoHighlightedFrame({
             visibleElements: result,
             selectedElements,
             frameToHighlight,
@@ -197,118 +193,6 @@ export class Renderer {
     return set;
   }
 
-  private getVisibleCanvasElements({
-    elementsMap,
-    zoom,
-    offsetLeft,
-    offsetTop,
-    scrollX,
-    scrollY,
-    height,
-    width,
-  }: {
-    elementsMap: NonDeletedElementsMap;
-    zoom: AppState["zoom"];
-    offsetLeft: AppState["offsetLeft"];
-    offsetTop: AppState["offsetTop"];
-    scrollX: AppState["scrollX"];
-    scrollY: AppState["scrollY"];
-    height: AppState["height"];
-    width: AppState["width"];
-  }): readonly NonDeletedExcalidrawElement[] {
-    const visibleElements: NonDeletedExcalidrawElement[] = [];
-    for (const element of elementsMap.values()) {
-      if (
-        isElementInViewport(
-          element,
-          width,
-          height,
-          {
-            zoom,
-            offsetLeft,
-            offsetTop,
-            scrollX,
-            scrollY,
-          },
-          elementsMap,
-        )
-      ) {
-        visibleElements.push(element);
-      }
-    }
-    return visibleElements;
-  }
-
-  private getRenderableElementsMap({
-    elements,
-    editingTextElement,
-    newElement,
-  }: {
-    elements: readonly NonDeletedExcalidrawElement[];
-    editingTextElement: AppState["editingTextElement"];
-    newElement: AppState["newElement"];
-  }) {
-    const elementsMap = toBrandedType<RenderableElementsMap>(new Map());
-    const newElementCanvasElement = newElement?.frameId ? null : newElement;
-
-    for (const element of elements) {
-      if (newElementCanvasElement?.id === element.id) {
-        continue;
-      }
-
-      // we don't want to render text element that's being currently edited
-      // (it's rendered on remote only)
-      if (
-        !editingTextElement ||
-        editingTextElement.type !== "text" ||
-        element.id !== editingTextElement.id
-      ) {
-        elementsMap.set(element.id, element);
-      }
-    }
-    return { elementsMap, newElementCanvasElement };
-  }
-
-  private sortSelectedElementsIntoHighlightedFrame<
-    T extends ExcalidrawElement,
-  >({
-    visibleElements,
-    selectedElements,
-    frameToHighlight,
-  }: {
-    selectedElements: readonly NonDeletedExcalidrawElement[];
-    visibleElements: readonly T[];
-    frameToHighlight: NonDeleted<ExcalidrawFrameLikeElement>;
-  }): readonly T[] {
-    if (!selectedElements.length) {
-      return visibleElements;
-    }
-
-    // we assume all selected elements are eligible frame children if
-    // frameToHighlight is defined
-    const selectedElementsMap = arrayToMap(selectedElements);
-
-    // thus, all deselected elements are the ones we won't reorder
-    const deselectedElements = visibleElements.filter(
-      (element) => !selectedElementsMap.has(element.id),
-    );
-
-    const insertionIndex = getFrameChildrenInsertionIndex(
-      deselectedElements,
-      frameToHighlight.id,
-    );
-
-    if (insertionIndex === null) {
-      return visibleElements;
-    }
-
-    return [
-      ...deselectedElements.slice(0, insertionIndex),
-      ...selectedElements,
-      ...deselectedElements.slice(insertionIndex),
-    ] as readonly T[];
-  }
-
   private _getRenderableElements = memoize(
     ({
       canvasNonce,
@@ -332,13 +216,13 @@ export class Renderer {
       const elements = this.scene.getNonDeletedElements();
 
       const { elementsMap, newElementCanvasElement } =
-        this.getRenderableElementsMap({
+        getRenderableElementsMap({
           elements,
           editingTextElement,
           newElement,
         });
 
-      const visibleElements = this.getVisibleCanvasElements({
+      const visibleElements = getVisibleCanvasElements({
         elementsMap,
         zoom,
         offsetLeft,
@@ -399,7 +283,7 @@ export class Renderer {
       getCommonFrameId(opts.selectedElements) !== opts.frameToHighlight.id
     ) {
       const reorderedVisibleElements =
-        this.sortSelectedElementsIntoHighlightedFrame({
+        sortSelectedElementsIntoHighlightedFrame({
           visibleElements: ret.visibleElements,
           selectedElements: opts.selectedElements,
           frameToHighlight: opts.frameToHighlight,

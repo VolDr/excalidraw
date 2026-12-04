@@ -7,7 +7,7 @@ import {
   isPromiseLike,
 } from "@excalidraw/common";
 
-import { getRenderEnvironment } from "@excalidraw/element/renderEnvironment";
+import { getRenderEnvironment } from "@excalidraw/element";
 
 import type { ValueOf } from "@excalidraw/common/utility-types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/element/types";
@@ -31,7 +31,7 @@ import type { AppState, DataURL, LibraryItem } from "../types";
 
 import type { ImportedLibraryData } from "./types";
 
-const parseFileContents = async (blob: Blob | File): Promise<string> => {
+export const parseFileContents = async (blob: Blob | File): Promise<string> => {
   let contents: string;
 
   if (blob.type === MIME_TYPES.png) {
@@ -525,6 +525,7 @@ export const normalizeFile = async (file: File) => {
     return file;
   }
 
+  const originalHandle = file.handle;
   if (file?.name?.endsWith(".excalidrawlib")) {
     file = createFile(file, MIME_TYPES.excalidrawlib, file.name);
   } else if (file?.name?.endsWith(".excalidraw")) {
@@ -539,6 +540,8 @@ export const normalizeFile = async (file: File) => {
     }
   }
 
+  // Recreating a File to normalize its MIME must not discard the picker handle.
+  if (originalHandle && file.handle !== originalHandle) Object.assign(file, { handle: originalHandle });
   (file as any)[normalizedFileSymbol] = true;
 
   return file;

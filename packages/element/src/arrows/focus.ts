@@ -216,6 +216,7 @@ export const handleFocusPointDrag = (
   appState: AppState,
   gridSize: NullableGridSize,
   switchToInsideBinding: boolean,
+  options: { reorder?: boolean } = {},
 ) => {
   const arrow = LinearElementEditor.getElement(
     linearElementEditor.elementId,
@@ -327,7 +328,7 @@ export const handleFocusPointDrag = (
     switchToInsideBinding,
   );
 
-  if (hit && isBindingEnabled(appState)) {
+  if (hit && isBindingEnabled(appState) && options.reorder !== false) {
     moveArrowAboveBindable(
       point,
       arrow,

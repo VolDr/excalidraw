@@ -139,7 +139,7 @@ export const selectGroupsForSelectedElements = (function () {
      * supply null in cases where you don't have access to App instance and
      * you don't care about optimizing selectElements retrieval
      */
-    app: AppClassProperties | null,
+    app: Pick<AppClassProperties, "scene"> | null,
   ): Mutable<
     Pick<
       InteractiveCanvasAppState,

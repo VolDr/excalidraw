@@ -26,11 +26,11 @@ import {
   withSavedContext,
 } from "@excalidraw/element";
 
-import { getRenderEnvironment } from "@excalidraw/element/renderEnvironment";
+import { getRenderEnvironment } from "@excalidraw/element";
 
 import { getElementAbsoluteCoords } from "@excalidraw/element";
 
-import type { RenderEnvironment } from "@excalidraw/element/renderEnvironment";
+import type { RenderEnvironment } from "@excalidraw/element";
 
 import type { ElementRenderState } from "@excalidraw/element";
 
