@@ -1,11 +1,11 @@
 import { arrayToMap, findIndex, findLastIndex } from "@excalidraw/common";
 
-import { isFiniteNumber } from "@excalidraw/math";
+import { isFiniteNumber, pointFrom } from "@excalidraw/math";
 
 import type { AppState } from "@excalidraw/excalidraw/types";
 import type { GlobalPoint } from "@excalidraw/math";
 
-import { isFrameLikeElement, isTextElement } from "./typeChecks";
+import { isBindableElement, isFrameLikeElement, isTextElement } from "./typeChecks";
 import { getElementsInGroup } from "./groups";
 import { syncMovedIndices } from "./fractionalIndex";
 import { getSelectedElements } from "./selection";
@@ -184,6 +184,36 @@ export const moveArrowAboveBindable = (
   }
 
   return elements;
+};
+
+/** Only simple, same-frame arrows can be raised independently of a group or caption. */
+export const getCoreArrowRaiseTarget = (
+  elements: readonly ExcalidrawElement[],
+  id: string,
+  end: "start" | "end",
+): string | null => {
+  const index = elements.findIndex(el => el.id === id);
+  const arrow = elements[index];
+  if (arrow?.type !== "arrow" || arrow.isDeleted || arrow.locked || arrow.groupIds.length || arrow.boundElements?.length) return null;
+  const binding = end === "start" ? arrow.startBinding : arrow.endBinding;
+  if (!binding) return null;
+  const targetIndex = elements.findIndex(el => el.id === binding.elementId);
+  const target = elements[targetIndex];
+  if (targetIndex <= index || !target || target.isDeleted || target.locked ||
+      !isBindableElement(target) || isFrameLikeElement(target) || target.groupIds.length ||
+      target.boundElements?.some(ref => ref.type === "text") || target.frameId !== arrow.frameId ||
+      (isTextElement(target) && target.containerId)) return null;
+  return target.id;
+};
+
+export const raiseCoreBoundArrow = (scene: Scene, id: string, end: "start" | "end") => {
+  const targetId = getCoreArrowRaiseTarget(scene.getElementsIncludingDeleted(), id, end);
+  if (!targetId) return;
+  const arrow = scene.getNonDeletedElement(id);
+  const target = scene.getNonDeletedElement(targetId);
+  if (arrow?.type !== "arrow" || !target) return;
+  moveArrowAboveBindable(pointFrom<GlobalPoint>(arrow.x, arrow.y), arrow,
+    scene.getElementsIncludingDeleted(), scene.getNonDeletedElementsMap(), scene, target);
 };
 
 /**

@@ -28,7 +28,7 @@
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
-  import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft } from "./native/bindingFeedback";
+  import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft, nativeFocusEditor, nativeFocusPointHit } from "./native/bindingFeedback";
   import {
     createNativeFrameWithCore,
     nativeFrameFromDrag,
@@ -417,6 +417,7 @@
   );
   let preview = $state.raw<ExcalidrawElement | null>(null);
   let bindingFeedback = $state.raw<AppState["suggestedBinding"]>(null);
+  let focusHover = $state<"start" | "end" | null>(null);
   let stagedArrow = $state.raw<{ raw: ExcalidrawElement; source: SceneFile; document: SceneFile } | null>(null);
   function setBindingFeedback(next: AppState["suggestedBinding"]) {
     if (bindingFeedback?.element === next?.element &&
@@ -425,6 +426,7 @@
     bindingFeedback = next;
   }
   function clearBindingFeedback() {
+    focusHover = null;
     setBindingFeedback(null);
     stagedArrow = null;
   }
@@ -978,7 +980,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "autoshape" | "point-select";
+    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "autoshape" | "point-select";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -989,6 +991,7 @@
     crop?: { handle: TransformHandleDirection; offset: Point; width: number; height: number };
     cropPan?: { width: number; height: number; lastOffset: Point };
     endpoint: Endpoint | null;
+    focus?: { end: "start" | "end"; offset: Point };
     pointIndex: number | null;
     pointIndices?: readonly number[];
     pointBaseline?: SceneFile;
@@ -2016,7 +2019,11 @@
       return element ? [element] : [];
     });
     const editorInterface = currentEditorInterface();
+    const linearState = appState.selectedLinearElement ??
+      (tool === "selection" && selectedId && !appState.viewModeEnabled ? nativeFocusEditor(scene, selectedId) : null);
     const interactiveState = { ...appState, snapLines, suggestedBinding: bindingFeedback,
+      selectedLinearElement: linearState ? { ...linearState,
+        hoveredFocusPointBinding: focusHover, draggedFocusPointBinding: gesture?.focus?.end ?? null } : null,
       isBindingEnabled: appState.bindingPreference !== "disabled" && (bindingFeedback ? true : appState.isBindingEnabled) };
     renderInteractiveScene({
       app: { state: interactiveState, bindModeHandler: null, lastPointerMoveEvent, lastPointerMoveCoords },
@@ -2172,6 +2179,7 @@
     preview;
     stagedArrow;
     bindingFeedback;
+    focusHover;
     selectedIds;
     marquee;
     lassoPoints;
@@ -2325,6 +2333,23 @@
       finishCropMode();
     }
     const lineEditor = appState.selectedLinearElement;
+    if (tool === "selection" && event.button === 0 && !event.shiftKey && selectedId && bindingEnabled(event)) {
+      const selected = scene.elements.find(el => el.id === selectedId);
+      const hit = selected && pickLinearPoint(selected, start, 9 / zoom, scene) === null
+        ? nativeFocusPointHit(scene, selectedId, start, { ...appState, isBindingEnabled: true }) : null;
+      if (hit) {
+        event.preventDefault();
+        viewport.setPointerCapture(event.pointerId);
+        focusHover = hit.end;
+        gesture = {
+          pointerId: event.pointerId, action: "focus", start, original: scene, latest: scene,
+          initialPan: { ...pan }, id: selectedId, ids: [selectedId], handle: null,
+          endpoint: null, focus: hit, pointIndex: null, priorLinearSelection: lineEditor,
+          initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
+        };
+        return;
+      }
+    }
     if (tool === "selection" && event.button === 0 && lineEditor?.isEditing) {
       const el = scene.elements.find(item => item.id === lineEditor.elementId);
       if (el && canEditLinearInDocument(scene, el)) {
@@ -2598,6 +2623,10 @@
       if (!g && multiDraft) previewMultiDraft(drawingPoint(getPoint(event), event), event);
       else if (!g && (tool === "arrow" || tool === "elbow") && !appState.viewModeEnabled && bindingEnabled(event)) {
         setBindingFeedback(nativeBindingHover(scene, getPoint(event), appState, tool === "elbow", bindingSnapping(event).midpoint));
+      } else if (!g && tool === "selection" && selectedId && !appState.viewModeEnabled && bindingEnabled(event)) {
+        setBindingFeedback(null);
+        stagedArrow = null;
+        focusHover = nativeFocusPointHit(scene, selectedId, getPoint(event), { ...appState, isBindingEnabled: true })?.end ?? null;
       } else if (!g) clearBindingFeedback();
       return;
     }
@@ -2622,10 +2651,10 @@
     const dy = point.y - g.start.y;
     // Returning to the gesture origin must restore the original scene,
     // not accidentally commit the previous non-zero preview.
-    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "elbow-segment", "crop"].includes(g.action)) {
+    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "focus", "elbow-segment", "crop"].includes(g.action)) {
       applyGesturePreview(g, g.pointBaseline ?? g.original);
       if (g.action === "move") clearFrameDrag();
-      if (g.action === "endpoint") clearBindingFeedback();
+      if (g.action === "endpoint" || g.action === "focus") clearBindingFeedback();
       showSnapLines([]);
       return;
     }
@@ -2726,6 +2755,15 @@
         const next = editorSession.previewLinearDocument(g.original, g.id, { kind: "elbow-segment", index: g.pointIndex, pointer: point });
         applyGesturePreview(g, next);
       }
+    } else if (g.action === "focus" && g.id && g.focus) {
+      const next = editorSession.previewLinearDocument(g.original, g.id, {
+        kind: "focus-drag", end: g.focus.end, pointer: point, pointerOffset: g.focus.offset,
+        bindingEnabled: bindingEnabled(event), inside: event.altKey, gridSize: effectiveGrid(event),
+      });
+      applyGesturePreview(g, next);
+      focusHover = g.focus.end;
+      setBindingFeedback(next !== g.original && bindingEnabled(event)
+        ? nativeBoundEndpointFeedback(next, g.id, g.focus.end, point, appState, false) : null);
     } else if (g.action === "endpoint" && g.id &&
                (g.endpoint || g.pointIndex !== null)) {
       if (Math.hypot(dx, dy) > 0.2) {
@@ -2862,7 +2900,7 @@
     }
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "focus" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
       g.changed
     ) {
       // The move was previewed in-place; record the *original* scene once.
@@ -2987,7 +3025,7 @@
     const g = gesture;
     if (!g) return;
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "focus" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
       g.changed
     ) {
       onChange(g.original);

@@ -5,6 +5,7 @@ import { handleBindTextResize } from "./textElement";
 import { bindOrUnbindBindingElement, unbindBindingElement, bindBindingElement, updateBoundPoint } from "./binding";
 import { getHoveredElementForBinding } from "./collision";
 import { validateElbowPoints } from "./elbowArrow";
+import { handleFocusPointDrag, handleFocusPointPointerUp } from "./arrows/focus";
 import type { AppState, NullableGridSize } from "../../excalidraw/types";
 import type { Scene } from "./Scene";
 import type { ExcalidrawElement, ExcalidrawLinearElement, ExcalidrawElbowArrowElement, NonDeleted } from "./types";
@@ -90,6 +91,7 @@ export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indic
 type Point = { x: number; y: number };
 export type CoreLinearEdit =
   | { kind: "move"; targets: ReadonlyMap<number, Point> }
+  | { kind: "focus-drag"; end: "start" | "end"; pointer: Point; pointerOffset: Point; bindingEnabled: boolean; inside: boolean; gridSize: NullableGridSize }
   | { kind: "arrow-drag"; targets: ReadonlyMap<number, Point>; pointer: Point; bindingEnabled: boolean; angleLocked: boolean; altKey: boolean; gridSize: NullableGridSize }
   | { kind: "elbow-segment"; index: number; pointer: Point | null }
   | { kind: "elbow-endpoint"; end: "start" | "end"; pointer: Point; bindingEnabled: boolean; midpoint: boolean }
@@ -115,6 +117,28 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
   }
   const start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
   let expected: readonly GlobalPoint[] = before;
+  if (edit.kind === "focus-drag") {
+    if (element.type !== "arrow" || element.points.length !== 2 ||
+        ![edit.pointer.x, edit.pointer.y, edit.pointerOffset.x, edit.pointerOffset.y].every(Number.isFinite)) return false;
+    const binding = edit.end === "start" ? element.startBinding : element.endBinding;
+    if (!binding || scene.getNonDeletedElement(binding.elementId)?.locked) return false;
+    const editor = new LinearElementEditor(element, map);
+    const focusEditor = {
+      ...editor,
+      hoveredFocusPointBinding: edit.end,
+      draggedFocusPointBinding: edit.end,
+      pointerOffset: edit.pointerOffset,
+      initialState: { ...editor.initialState, arrowOtherEndpointInitialBinding:
+        edit.end === "start" ? element.endBinding : element.startBinding },
+    };
+    const focusState = { ...state, selectedLinearElement: focusEditor, isBindingEnabled: edit.bindingEnabled, newElement: null };
+    // Geometry and reciprocal bindings are validated before any independent order change.
+    handleFocusPointDrag(focusEditor, map, edit.pointer, scene, focusState, edit.gridSize, edit.inside, { reorder: false });
+    handleFocusPointPointerUp(focusEditor, scene);
+    if (element.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(element, scene, false);
+    return canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element) &&
+      element.points.length === 2 && LinearElementEditor.getPointsGlobalCoordinates(element, map).every(p => p.every(Number.isFinite));
+  }
   if (edit.kind === "arrow-drag") {
     if (element.type !== "arrow" || !canDragCoreLinearIndices(element, [...edit.targets.keys()]) ||
         ![edit.pointer.x, edit.pointer.y].every(Number.isFinite) ||

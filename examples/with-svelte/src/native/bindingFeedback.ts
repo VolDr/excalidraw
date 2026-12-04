@@ -1,4 +1,4 @@
-import { getBindingHoverSuggestion, getSnapOutlineMidPoint, isBindableElement, isNonDeletedElement } from "@excalidraw/element";
+import { getBindingHoverSuggestion, getSnapOutlineMidPoint, isBindableElement, isNonDeletedElement, canEditCoreLinearGraph, LinearElementEditor, handleFocusPointPointerDown } from "@excalidraw/element";
 import { getFeatureFlag } from "@excalidraw/common";
 import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
@@ -10,16 +10,47 @@ import type { Point, SceneFile } from "./scene";
 const snapshots = new WeakMap<readonly ExcalidrawElement[], {
   elements: readonly Ordered<NonDeletedExcalidrawElement>[];
   map: NonDeletedSceneElementsMap;
+  focusEditors: Map<string, LinearElementEditor | null>;
 }>();
 function bindingView(source: SceneFile) {
   let view = snapshots.get(source.elements);
   if (!view) {
     const elements = source.elements.filter(isNonDeletedElement) as readonly Ordered<NonDeletedExcalidrawElement>[];
-    view = { elements, map: new Map(elements.map(el => [el.id, el])) as NonDeletedSceneElementsMap };
+    view = { elements, map: new Map(elements.map(el => [el.id, el])) as NonDeletedSceneElementsMap, focusEditors: new Map() };
     snapshots.set(source.elements, view);
   }
   return view;
 }
+/** The original renderer receives an editor only for a valid bound arrow. */
+export function nativeFocusEditor(source: SceneFile, id: string): LinearElementEditor | null {
+  const { map, focusEditors } = bindingView(source);
+  if (focusEditors.has(id)) return focusEditors.get(id) ?? null;
+  const arrow = map.get(id);
+  let editor: LinearElementEditor | null = null;
+  if (arrow?.type === "arrow" && !arrow.elbowed && arrow.points.length === 2 &&
+      (arrow.startBinding || arrow.endBinding) && arrow.points[0][0] === 0 && arrow.points[0][1] === 0 &&
+      canEditCoreLinearGraph(source.elements, arrow)) {
+    editor = new LinearElementEditor(arrow, map);
+  }
+  focusEditors.set(id, editor);
+  return editor;
+}
+
+export function nativeFocusPointHit(source: SceneFile, id: string, at: Point, state: AppState):
+  { end: "start" | "end"; offset: Point } | null {
+  if (!state.isBindingEnabled || ![at.x, at.y].every(Number.isFinite) || !nativeFocusEditor(source, id)) return null;
+  const { map } = bindingView(source);
+  const arrow = map.get(id);
+  if (arrow?.type !== "arrow") return null;
+  try {
+    const hit = handleFocusPointPointerDown(arrow, { origin: at }, map, state);
+    if (!hit.hitFocusPoint) return null;
+    const binding = hit.hitFocusPoint === "start" ? arrow.startBinding : arrow.endBinding;
+    if (!binding || !isBindableElement(map.get(binding.elementId), false)) return null;
+    return { end: hit.hitFocusPoint, offset: hit.pointerOffset };
+  } catch { return null; }
+}
+
 export function nativeBindingHover(source: SceneFile, at: Point, state: AppState, elbowed: boolean, midpoint: boolean): AppState["suggestedBinding"] {
   if (![at.x, at.y].every(Number.isFinite)) return null;
   try {

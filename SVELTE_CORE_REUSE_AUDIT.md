@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Focus-point editing and safe binding layer order — 2026-12-04
+- Native hover/drag for existing two-point arrow focus handles uses the original core hit test, focus solver, reciprocal cleanup and renderer. The original source is preserved until the gesture commits; cancel/origin return follows existing gesture history.
+- A separately validated core ordering stage raises eligible ungrouped, caption-free arrows over their newly bound same-frame target using the original ordering function. Geometry remains accepted if the ordering stage cannot be adopted. Grouped and caption-bearing order cases are intentionally guarded.
+- React retains the original focus handler's ordering default. Regression fixtures added; execution, typecheck and browser parity remain pending.
+
 ## SVELTE-FINAL-PARITY — native-only build boundary (2026-12-04)
 
 Baseline: `32ef43db205a02c3909c5dfd44eb33d4c7f7a0bc`. Source implementation, build acceptance pending.

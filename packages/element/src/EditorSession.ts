@@ -12,6 +12,7 @@ import { History } from "./History";
 import { CoreEditorController, type CoreEditorTransactionResult } from "./EditorController";
 import { getCommonBounds } from "./bounds";
 import { editCoreLinearGraph, type CoreLinearEdit } from "./linearGraphEditing";
+import { getCoreArrowRaiseTarget, raiseCoreBoundArrow } from "./zindex";
 import { getCoreGraphDefects, isCoreGraphTransitionValid } from "./EditorGraph";
 import { newElementWith } from "./mutateElement";
 import { syncInvalidIndicesImmutable, syncMovedIndices, validateFractionalIndices } from "./fractionalIndex";
@@ -479,8 +480,35 @@ export class CoreEditorSession<
       });
       if (!valid) return original;
       const next = applyCoreDocumentTransaction(original, tx);
-      return isCoreGraphTransitionValid(original.elements, next.elements) ? next : original;
+      if (!isCoreGraphTransitionValid(original.elements, next.elements)) return original;
+      let end: "start" | "end" | null = null;
+      if (edit.kind === "focus-drag" || edit.kind === "elbow-endpoint") end = edit.end;
+      else if (edit.kind === "arrow-drag") {
+        const arrow = original.elements.find(el => el.id === id);
+        if (arrow?.type === "arrow") {
+          const startMoved = edit.targets.has(0), endMoved = edit.targets.has(arrow.points.length - 1);
+          if (startMoved !== endMoved) end = startMoved ? "start" : "end";
+        }
+      }
+      return end && next !== original ? this.previewBoundArrowOrder(next, id, end) : next;
     } catch { return original; }
+  }
+
+  private previewBoundArrowOrder(document: TDoc, id: string, end: "start" | "end"): TDoc {
+    try {
+      if (!getCoreArrowRaiseTarget(document.elements, id, end) || !hasValidDocumentOrder(document.elements)) return document;
+      const tx = this.controller.previewTransaction(document.elements, scene => raiseCoreBoundArrow(scene, id, end));
+      const next = applyCoreDocumentTransaction(document, tx, { allowReorder: true });
+      const byId = new Map(document.elements.map(el => [el.id, el]));
+      const neighbors = document.elements.filter(el => el.id !== id);
+      if (!hasValidDocumentOrder(next.elements) ||
+          next.elements.filter(el => el.id !== id).some((el, i) => el.id !== neighbors[i]?.id) ||
+          next.elements.some(el => {
+            const old = byId.get(el.id);
+            return !old || !sameElementAsideFromOrder(old, el) || ((old.locked || old.isDeleted) && old.index !== el.index);
+          })) return document;
+      return next;
+    } catch { return document; }
   }
 
   /** The host selects an eligible element; core owns style validation and revisions. */
