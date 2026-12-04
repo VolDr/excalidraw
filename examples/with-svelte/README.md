@@ -16,6 +16,20 @@ yarn start:svelte
 Open http://localhost:3007. Production candidate build: `yarn build:svelte`,
 then `yarn preview:svelte`. The original production app is not switched.
 
+For a **native-only candidate**, run from the monorepo root:
+
+```sh
+yarn build:svelte:native
+yarn preview:svelte
+```
+
+This variant excludes the React compatibility editor from the module graph.
+The command rebuilds common/element/headless packages with strict esbuild
+provenance checks, then checks every emitted native-only Vite chunk including
+lazy features. The default build still supports the lazy compatibility editor.
+The native-only command is an acceptance gate, not evidence that parity or
+runtime independence has already been verified.
+
 ## Implemented code paths
 
 - Original scene/AppState, native selection and transforms, groups, frames,

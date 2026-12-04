@@ -1,11 +1,13 @@
 const path = require("path");
 
 const { build } = require("esbuild");
+const { assertFrameworkBoundary } = require("./assertFrameworkBoundary");
 
 // contains all dependencies bundled inside
 const getConfig = (outdir) => ({
   outdir,
   bundle: true,
+  metafile: true,
   format: "esm",
   entryPoints: ["src/index.ts"],
   entryNames: "[name]",
@@ -43,10 +45,10 @@ function buildProd(config) {
 
 const createESMRawBuild = async () => {
   // development unminified build with source maps
-  await buildDev(getConfig("dist/dev"));
+  assertFrameworkBoundary(await buildDev(getConfig("dist/dev")), "src/index.ts");
 
   // production minified build without sourcemaps
-  await buildProd(getConfig("dist/prod"));
+  assertFrameworkBoundary(await buildProd(getConfig("dist/prod")), "src/index.ts");
 };
 
 (async () => {

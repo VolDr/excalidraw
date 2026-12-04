@@ -1,5 +1,13 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## SVELTE-FINAL-PARITY — native-only build boundary (2026-12-04)
+
+Baseline: `32ef43db205a02c3909c5dfd44eb33d4c7f7a0bc`. Source implementation, build acceptance pending.
+
+- `yarn build:svelte:native` rebuilds all packages under strict framework-boundary checks, then creates a Svelte candidate whose virtual fallback entry contains no React import. Standard `yarn build:svelte` still loads the compatibility editor on demand; the original production React entry is unchanged.
+- esbuild metafile inspection detects bundled React/Jotai inputs and external React entry imports in common/element/headless package graphs, including reachable lazy chunks. The Vite guard follows native static and dynamic dependencies, exempting only the explicit fallback edge in the compatibility build. The native-only build audits every emitted chunk and fails on a forbidden dependency.
+- Synthetic graph fixtures exercise bundled dependency and lazy-edge detection. The source-only path is not a verified React-free distribution: build, typecheck, browser acceptance and tests were not run in this pass. If the strict build identifies hidden dependencies they must be extracted, not suppressed.
+
 ## SVELTE-FINAL-PARITY — shared history calculation and stacks (2026-12-04)
 
 Baseline: `02c58f13e58317feb8d864a4e3efc88ee311db3f`. Source implementation; runtime acceptance remains pending.

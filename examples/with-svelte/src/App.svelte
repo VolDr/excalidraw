@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import NativeEditor from "./NativeEditor.svelte";
+  import { hasFullEditor, loadFullEditor } from "virtual:excalidraw-fallback";
   import { WorkspaceStorage } from "./native/workspaceStorage";
   import { NativeRoom, createRoomScene, prepareRoomCommit, type RoomState, type RoomCursor, type RoomPresence, type RoomViewport } from "./native/room";
   import { generateCollaborationLinkData, getCollaborationLinkData, t as translate, getLanguage, languages, setLanguage, subscribeLanguage, fileOpen, fileSave, getFileHandleType, getDefaultAppState, resaveAsImageWithScene, parseFileContents } from "@excalidraw/excalidraw/headless";
@@ -141,7 +142,7 @@
   }
 
   async function switchMode(next: "native" | "full") {
-    if (room || roomBusy || fileBusy) return;
+    if (!hasFullEditor || !loadFullEditor || room || roomBusy || fileBusy) return;
     if (next === mode) return;
     activeFileHandle = null;
     if (next === "native") {
@@ -154,7 +155,7 @@
     mode = "full";
     if (!FullEditor) {
       try {
-        const module = await import("./ExcalidrawEditor.svelte");
+        const module = await loadFullEditor();
         FullEditor = module.default;
       } catch (error) {
         status = error instanceof Error ? error.message : "Не удалось загрузить полный редактор.";
@@ -446,6 +447,7 @@
         {theme === "light" ? t("buttons.darkMode") : t("buttons.lightMode")}
       </button>
       <button disabled={!ready || mode !== "native"} onclick={() => shareOpen = !shareOpen}>{t("labels.liveCollaboration")}</button>
+      {#if hasFullEditor}
       <div class="mode-buttons" role="group" aria-label="Выбор редактора">
         <button
           class:chosen={mode === "native"}
@@ -463,6 +465,7 @@
           Полный
         </button>
       </div>
+      {/if}
     </div>
   </header>
 
@@ -504,7 +507,7 @@
       <p class="loading">{t("labels.loadingScene")}</p>
     {:else if roomLink && !roomReady}
       <p class="loading">Загрузка зашифрованной комнаты…</p>
-    {:else if mode === "native"}
+    {:else if !hasFullEditor || mode === "native"}
       {#key roomLink}
       <NativeEditor
         {scene}
