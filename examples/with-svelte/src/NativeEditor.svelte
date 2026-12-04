@@ -3195,6 +3195,21 @@
     if (paletteOpen || exportOpen || helpOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
+    if (event.key === "PageUp" || event.key === "PageDown") {
+      // Like the original editor, page navigation is a viewport action.
+      // Consume the browser key even if an isolated document gesture blocks it.
+      event.preventDefault();
+      if (gesture || textEditor || multiDraft || multiTouch) return;
+      closeBucketPicker();
+      const state = coreController.getAppState();
+      const direction = event.key === "PageUp" ? 1 : -1;
+      if (followedId) onUnfollow?.();
+      coreController.setViewport(state.zoom.value, {
+        x: state.scrollX * state.zoom.value + (event.shiftKey ? direction * viewSize.x : 0),
+        y: state.scrollY * state.zoom.value + (event.shiftKey ? 0 : direction * viewSize.y),
+      });
+      return;
+    }
     if (bucketPickerActive && event.key === "Escape") {
       event.preventDefault();
       closeBucketPicker();
@@ -4032,6 +4047,10 @@
           <dt>{t("labels.arrowtype_elbowed")}</dt><dd>{toolShortcut("elbow")}</dd>
           <dt>{t("buttons.undo")}</dt><dd>{getShortcutKey("CtrlOrCmd+Z")}</dd>
           <dt>{t("buttons.redo")}</dt><dd>{getShortcutKey("CtrlOrCmd+Shift+Z")}</dd>
+          <dt>{t("helpDialog.editText")}</dt><dd>Enter</dd>
+          <dt>{t("helpDialog.editLineArrowPoints")}</dt><dd>{getShortcutKey("Ctrl+Enter")}</dd>
+          <dt>{t("helpDialog.movePageUpDown")}</dt><dd>PageUp / PageDown</dd>
+          <dt>{t("helpDialog.movePageLeftRight")}</dt><dd>Shift+PageUp / Shift+PageDown</dd>
           <dt>{t("helpDialog.title")}</dt><dd>?</dd>
         </dl>
         <button onclick={() => helpOpen = false}>{t("buttons.close")}</button>
