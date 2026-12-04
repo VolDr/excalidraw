@@ -780,5 +780,27 @@
     "spacebar": "Space",
     "delete": "Delete",
     "mmb": "Scroll wheel"
+  },
+  "native": {
+    "arrowheadStart": "Start arrowhead",
+    "arrowheadEnd": "End arrowhead",
+    "mixed": "Mixed",
+    "exitViewMode": "Exit view mode",
+    "lassoContain": "Lasso: wrap",
+    "lassoOverlap": "Lasso: overlap",
+    "repairBindings": "Repair bindings ({{count}})",
+    "groupEditing": "Editing group",
+    "exitGroup": "Exit group",
+    "groupEnter": "Double-click to enter group",
+    "textPlaceholder": "Enter text…",
+    "unsupported": "Some elements cannot be fully edited in the native editor ({{count}}). They are preserved in the file.",
+    "compatibilityHint": "The compatibility editor is available outside live collaboration.",
+    "importLibrary": "Import library",
+    "exportLibrary": "Export library",
+    "libraryItem": "Item {{index}}",
+    "removeLibraryItem": "Remove item {{index}}",
+    "openLink": "Open link",
+    "resetCrop": "Reset crop",
+    "choose": "Choose"
   }
 }

@@ -3,6 +3,7 @@ import { getTextAnchorRatios } from "./newElement";
 import { redrawTextBoundingBox } from "./textElement";
 import { normalizeText } from "./textMeasurements";
 import { updateBoundElements } from "./binding";
+import { ARROWHEAD_CHOICES } from "./arrowheads";
 import { cropElement, getUncroppedImageElement, uncropElementSides, moveCropRegion } from "./cropElement";
 import type { TransformHandleDirection } from "./transformHandles";
 import { pointFrom, pointRotateRads } from "@excalidraw/math";
@@ -249,7 +250,7 @@ const updateCoreStyle = (
         element.elbowed ||
         element.startBinding ||
         element.endBinding ||
-        ![null, "arrow", "triangle", "bar", "circle", "diamond"].includes(
+        !ARROWHEAD_CHOICES.includes(
           change.value,
         )
       ) {

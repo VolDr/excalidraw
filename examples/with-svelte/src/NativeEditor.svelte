@@ -11,7 +11,8 @@
 
   import { FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
-  import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
+  import { ARROWHEAD_CHOICES, getArrowheadForPicker } from "@excalidraw/element";
+  import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
@@ -48,7 +49,7 @@
   import { type NativeViewportFit } from "./native/viewport";
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
   import { editNativeCaption, nativeCaptionTarget } from "./native/stickyNotes";
-  import { nativeStyleTarget, nativeStyleTargets, type NativeStyleChange } from "./native/styles";
+  import { nativeStyleTarget, nativeStyleTargets, nativeArrowheadTargets, type NativeStyleChange } from "./native/styles";
   import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
   import {
@@ -121,6 +122,7 @@
     interactionEpoch?: number;
     committedDocument?: SceneFile;
     collaborative?: boolean;
+    compatibilityEditorAvailable?: boolean;
     onChange: (scene: SceneFile) => void;
     onCommit?: (scene: SceneFile) => void;
     onSaveDocument?: (name?: string, saveAs?: boolean) => void;
@@ -136,7 +138,7 @@
     onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor, followedId = null, followedViewport = null, onUnfollow, onViewportChange }: Props = $props();
+  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, compatibilityEditorAvailable = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor, followedId = null, followedViewport = null, onUnfollow, onViewportChange }: Props = $props();
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let canvasActionsOpen = $state(false);
@@ -398,6 +400,7 @@
   let layerAvailable = $derived(canMoveNativeLayer(durableScene, selectedIds));
   let styleTargets = $derived(nativeStyleTargets(durableScene, selectedIds, editingGroupId));
   let styleTarget = $derived(styleTargets[0] ?? null);
+  let arrowheadTargets = $derived(nativeArrowheadTargets(durableScene, selectedIds, appState.selectedGroupIds));
   let typographyTargets = $derived(nativeTypographyTargets(durableScene, selectedIds, editingGroupId));
   let typographyTarget = $derived(typographyTargets[0] ?? null);
   function commonValue<T, V>(targets: readonly T[], get: (target: T) => V): V | undefined {
@@ -1195,9 +1198,10 @@
           if (name === "changeFreedrawMode") return state.activeTool.type === "freedraw";
           return true;
         }
+        if (name === "changeArrowhead") return nativeArrowheadTargets(document, ids, state.selectedGroupIds).length > 0;
         const targets = nativeStyleTargets(document, ids, state.editingGroupId);
         if (!targets.length) return false;
-        if (name === "changeArrowhead" || name === "changeArrowType") return targets.every(el => el.type === "arrow");
+        if (name === "changeArrowType") return targets.every(el => el.type === "arrow");
         if (name === "changeFreedrawMode") return targets.every(el => el.type === "freedraw");
         return true;
       }
@@ -1556,6 +1560,16 @@
       case "startArrowhead": case "endArrowhead":
         actions.execute("changeArrowhead", { position: change.key === "startArrowhead" ? "start" : "end", type: change.value }); break;
     }
+  }
+
+  function changeArrowhead(position: "start" | "end", value: string) {
+    const type = value === "none" ? null : value as Arrowhead;
+    if (ARROWHEAD_CHOICES.includes(type)) actions.execute("changeArrowhead", { position, type });
+  }
+  function arrowheadValue(position: "start" | "end") {
+    if (!selectedIds.length) return getArrowheadForPicker(position === "start" ? appState.currentItemStartArrowhead : appState.currentItemEndArrowhead) ?? "none";
+    const value = commonValue(arrowheadTargets, el => getArrowheadForPicker(position === "start" ? el.startArrowhead : el.endArrowhead));
+    return value === undefined ? "" : value ?? "none";
   }
 
   function colorForInput(value: string): string {
@@ -3259,7 +3273,7 @@
       <button onclick={() => { cancelMultiDraft(); setTool("selection"); }}>{t("buttons.cancel")}</button>
     {/if}
     {#if appState.viewModeEnabled || appState.zenModeEnabled}
-      <button onclick={() => actions.execute(appState.viewModeEnabled ? "viewMode" : "zenMode")}>{appState.viewModeEnabled ? "Выйти из просмотра" : "Выйти из Zen"}</button>
+      <button onclick={() => actions.execute(appState.viewModeEnabled ? "viewMode" : "zenMode")}>{t(appState.viewModeEnabled ? "native.exitViewMode" : "buttons.exitZenMode")}</button>
       <button onclick={() => actions.execute("zoomOut")}>−</button>
       <button onclick={() => actions.execute("zoomIn")}>+</button>
       <button onclick={() => actions.execute("zoomToFit")}>{t("helpDialog.zoomToFit")}</button>
@@ -3295,9 +3309,9 @@
     {/each}
     {#if tool === "lasso"}
       <button
-        title="Переключить стандартный режим лассо Excalidraw: полное охватывание / пересечение"
+        title={t("labels.boxSelectionMode")}
         onclick={() => { lassoMode = lassoMode === "contain" ? "overlap" : "contain"; }}
-      >{lassoMode === "contain" ? "Лассо: внутри" : "Лассо: пересечение"}</button>
+      >{t(lassoMode === "contain" ? "native.lassoContain" : "native.lassoOverlap")}</button>
     {/if}
     <input
       class="file-input"
@@ -3335,13 +3349,30 @@
         <label>{t("labels.stroke")} <input type="color" value={colorForInput(tool === "stickynote" ? appState.currentItemStickynoteStrokeColor : appState.currentItemStrokeColor)} onchange={(event) => changeStyle({ key: "strokeColor", value: event.currentTarget.value })} /></label>
         {#if ["rectangle", "diamond", "ellipse", "line", "stickynote"].includes(tool)}
           <label>{t("labels.background")} <input type="color" value={fillForInput(tool === "stickynote" ? appState.currentItemStickynoteBackgroundColor : appState.currentItemBackgroundColor)} onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value })} /></label>
-          {#if tool !== "stickynote"}<button onclick={() => changeStyle({ key: "backgroundColor", value: "transparent" })}>Без заливки</button>{/if}
+          {#if tool !== "stickynote"}<button onclick={() => changeStyle({ key: "backgroundColor", value: "transparent" })}>{t("colors.transparent")}</button>{/if}
         {/if}
         {#if tool !== "text"}
           <label>{t("labels.strokeWidth")} <select value={appState.currentItemStrokeWidthKey} onchange={(event) => actions.execute("changeStrokeWidth", event.currentTarget.value)}><option value="thin">1</option><option value="medium">2</option><option value="bold">4</option></select></label>
         {:else}
           <label>{t("labels.fontSize")} <select value={appState.currentItemFontSize} onchange={(event) => changeTypography({ key: "fontSize", value: Number(event.currentTarget.value) })}>{#each [12,16,20,24,28,36,48,64,72] as size}<option value={size}>{size}</option>{/each}</select></label>
-          <label>Шрифт <select value={appState.currentItemFontFamily} onchange={(event) => changeTypography({ key: "fontFamily", value: Number(event.currentTarget.value) as FontFamilyValues })}>{#each [FONT_FAMILY.Excalifont, FONT_FAMILY.Virgil, FONT_FAMILY.Helvetica, FONT_FAMILY.Cascadia, FONT_FAMILY.Nunito] as family}<option value={family}>{getFontFamilyString({ fontFamily: family })}</option>{/each}</select></label>
+          <label>{t("labels.fontFamily")} <select value={appState.currentItemFontFamily} onchange={(event) => changeTypography({ key: "fontFamily", value: Number(event.currentTarget.value) as FontFamilyValues })}>{#each [FONT_FAMILY.Excalifont, FONT_FAMILY.Virgil, FONT_FAMILY.Helvetica, FONT_FAMILY.Cascadia, FONT_FAMILY.Nunito] as family}<option value={family}>{getFontFamilyString({ fontFamily: family })}</option>{/each}</select></label>
+        {/if}
+        {#if tool === "arrow" || tool === "elbow"}
+        <fieldset class="native-arrowheads">
+          <legend>{t("labels.arrowheads")}</legend>
+          {#each ["start", "end"] as position}
+            <label>{t(position === "start" ? "native.arrowheadStart" : "native.arrowheadEnd")}
+              <select aria-label={t(position === "start" ? "native.arrowheadStart" : "native.arrowheadEnd")}
+                value={arrowheadValue(position as "start" | "end")}
+                onchange={(event) => changeArrowhead(position as "start" | "end", event.currentTarget.value)}>
+                <option value="" disabled>{t("native.mixed")}</option>
+                {#each ARROWHEAD_CHOICES as choice}
+                  <option value={choice ?? "none"}>{t(`labels.arrowhead_${choice ?? "none"}` as Parameters<typeof t>[0])}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
+        </fieldset>
         {/if}
         <label>{t("labels.opacity")} <input type="range" min="0" max="100" step="10" value={appState.currentItemOpacity} onchange={(event) => changeStyle({ key: "opacity", value: Number(event.currentTarget.value) })} /></label>
       </div>
@@ -3373,7 +3404,7 @@
       <button
         onclick={repairImportedBindings}
         title="Явно восстановить недостающие обратные ссылки импортированных стрелок через оригинальное ядро; действие можно отменить"
-      >Исправить связи ({recoverableLinks})</button>
+      >{t("native.repairBindings", { count: recoverableLinks })}</button>
     {/if}
     <button onclick={() => fitView("all")} title="Shift+1">{t("helpDialog.zoomToFit")}</button>
     </div>
@@ -3382,7 +3413,7 @@
     <button
       disabled={!selectedIds.length || !!editingGroupId}
       onclick={wrapSelectedInFrame}
-      title="Поместить выделение в оригинальный Excalidraw Frame"
+      title={t("labels.wrapSelectionInFrame")}
     >{t("labels.wrapSelectionInFrame")}</button>
     {#if selectedFrame}
       <label>
@@ -3399,17 +3430,17 @@
       </label>
       <button
         onclick={removeSelectedFrame}
-        title="Удалить рамку и сохранить ее содержимое"
+        title={t("labels.removeFrame")}
       >{t("labels.removeFrame")}</button>
       <button onclick={() => actions.execute("selectAllElementsInFrame")}>{t("labels.selectAllElementsInFrame")}</button>
       <button onclick={() => actions.execute("removeAllElementsFromFrame")}>{t("labels.removeAllElementsFromFrame")}</button>
     {/if}
     {#if selectedRaster}
-      <button onclick={() => flipSelectedImage("horizontal")} title="Отразить выбранное изображение по горизонтали">↔ Отразить</button>
-      <button onclick={() => flipSelectedImage("vertical")} title="Отразить выбранное изображение по вертикали">↕ Отразить</button>
+      <button onclick={() => flipSelectedImage("horizontal")} title={t("labels.flipHorizontal")}>{t("labels.flipHorizontal")}</button>
+      <button onclick={() => flipSelectedImage("vertical")} title={t("labels.flipVertical")}>{t("labels.flipVertical")}</button>
       <button aria-pressed={!!appState.croppingElementId} onclick={cropSelectedImage}>{t(appState.croppingElementId ? "helpDialog.cropFinish" : "helpDialog.cropStart")}</button>
       {#if selectedRaster.type === "image" && selectedRaster.crop}
-        <button onclick={resetSelectedCrop} title="Сбросить обрезку с оригинальной геометрией Excalidraw">Сбросить обрезку</button>
+        <button onclick={resetSelectedCrop} title={t("native.resetCrop")}>{t("native.resetCrop")}</button>
       {/if}
     {/if}
     {#if selectedId && scene.elements.some((element) =>
@@ -3423,8 +3454,8 @@
             actions.execute("changeArrowType", "elbow");
           }
         }}
-        title="Преобразовать обычную стрелку в маршрутизируемую через ядро Excalidraw"
-      >↳ Угловая стрелка</button>
+        title={t("labels.arrowtype_elbowed")}
+      >{t("labels.arrowtype_elbowed")}</button>
     {/if}
     <button disabled={!selectedIds.length} onclick={duplicate} title="Дублировать (Ctrl+D)">{t("labels.duplicateSelection")}</button>
     <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title="Группировать (Ctrl+G)">{t("labels.group")}</button>
@@ -3437,18 +3468,18 @@
           setSelectedIds(parent.selectedIds);
         }}
         title="Вернуться на уровень выше (Esc)"
-      >↑ Из группы</button>
-      <span class="zoom" title={editingGroupId}>Редактирование группы</span>
+      >{t("native.exitGroup")}</button>
+      <span class="zoom" title={editingGroupId}>{t("native.groupEditing")}</span>
     {:else if selectedIds.length && scene.elements.some((element) =>
       selectedIds.includes(element.id) && element.groupIds.length)}
-      <span class="zoom">Двойной клик: войти в группу</span>
+      <span class="zoom">{t("native.groupEnter")}</span>
     {/if}
     {#if layoutAvailable}
-      <div class="native-layout-controls" role="group" aria-label="Выравнивание элементов">
+      <div class="native-layout-controls" role="group" aria-label={t("labels.align")}>
         <label>
-          Выровнять
+          {t("labels.align")}
           <select
-            aria-label="Выравнивание выделенных фигур"
+            aria-label={t("labels.align")}
             value=""
             onchange={(event) => {
               const [axis, position] = event.currentTarget.value.split(":");
@@ -3459,29 +3490,29 @@
               event.currentTarget.value = "";
             }}
           >
-            <option value="" disabled>Выбрать</option>
-            <option value="x:start">По левому краю</option>
-            <option value="x:center">По центру по X</option>
-            <option value="x:end">По правому краю</option>
-            <option value="y:start">По верхнему краю</option>
-            <option value="y:center">По центру по Y</option>
-            <option value="y:end">По нижнему краю</option>
+            <option value="" disabled>{t("native.choose")}</option>
+            <option value="x:start">{t("labels.alignLeft")}</option>
+            <option value="x:center">{t("labels.centerHorizontally")}</option>
+            <option value="x:end">{t("labels.alignRight")}</option>
+            <option value="y:start">{t("labels.alignTop")}</option>
+            <option value="y:center">{t("labels.centerVertically")}</option>
+            <option value="y:end">{t("labels.alignBottom")}</option>
           </select>
         </label>
         {#if layoutUnits >= 3}
           <button
             onclick={() => layoutSelection({ kind: "distribute", distribution: { axis: "x", space: "between" } })}
-            title="Равномерно распределить по горизонтали"
-          >Распределить X</button>
+            title={t("labels.distributeHorizontally")}
+          >{t("labels.distributeHorizontally")}</button>
           <button
             onclick={() => layoutSelection({ kind: "distribute", distribution: { axis: "y", space: "between" } })}
-            title="Равномерно распределить по вертикали"
-          >Распределить Y</button>
+            title={t("labels.distributeVertically")}
+          >{t("labels.distributeVertically")}</button>
         {/if}
       </div>
     {/if}
     {#if layerAvailable}
-      <div class="native-layer-controls" role="group" aria-label="Порядок элементов">
+      <div class="native-layer-controls" role="group" aria-label={t("labels.layers")}>
         <button onclick={() => moveLayer("bottom")} title="На задний план (Ctrl+Shift+[)">⇤</button>
         <button onclick={() => moveLayer("back")} title="На один слой назад (Ctrl+[)">←</button>
         <button onclick={() => moveLayer("forward")} title="На один слой вперед (Ctrl+])">→</button>
@@ -3512,13 +3543,13 @@
       {#if styleTargets.every(el => ["rectangle","diamond","ellipse"].includes(el.type))}
         <label>{t("labels.shapeSwitch")}
           <select aria-label={t("labels.shapeSwitch")} value={commonValue(styleTargets, el => el.type) ?? ""} onchange={(event) => actions.execute("toggleShapeSwitch", event.currentTarget.value)}>
-            <option value="" disabled>Разные</option><option value="rectangle">{t("toolBar.rectangle")}</option><option value="diamond">{t("toolBar.diamond")}</option><option value="ellipse">{t("toolBar.ellipse")}</option>
+            <option value="" disabled>{t("native.mixed")}</option><option value="rectangle">{t("toolBar.rectangle")}</option><option value="diamond">{t("toolBar.diamond")}</option><option value="ellipse">{t("toolBar.ellipse")}</option>
           </select>
         </label>
       {:else if styleTargets.every(el => el.type === "line" || el.type === "arrow")}
         <label>{t("labels.shapeSwitch")}
           <select aria-label={t("labels.shapeSwitch")} value={commonValue(styleTargets, el => el.type === "line" ? "line" : el.roundness ? "curvedArrow" : "sharpArrow") ?? ""} onchange={(event) => actions.execute("toggleShapeSwitch", event.currentTarget.value)}>
-            <option value="" disabled>Разные</option><option value="line">{t("toolBar.line")}</option><option value="sharpArrow">Прямая стрелка</option><option value="curvedArrow">Изогнутая стрелка</option>
+            <option value="" disabled>{t("native.mixed")}</option><option value="line">{t("toolBar.line")}</option><option value="sharpArrow">{t("labels.arrowtype_sharp")}</option><option value="curvedArrow">{t("labels.arrowtype_round")}</option>
           </select>
         </label>
       {/if}
@@ -3534,18 +3565,35 @@
         {#if isCurrentDocumentLink(styleTarget.link)}
           <button onclick={() => navigateElementLink(styleTarget.link!)}>{t("elementLink.title")}</button>
         {:else}
-          <a href={styleTarget.link} target="_blank" rel="noopener noreferrer">Открыть ссылку</a>
+          <a href={styleTarget.link} target="_blank" rel="noopener noreferrer">{t("native.openLink")}</a>
         {/if}
       {/if}
     {/if}
+    {#if arrowheadTargets.length && !appState.selectedLinearElement?.isEditing}
+        <fieldset class="native-arrowheads">
+          <legend>{t("labels.arrowheads")}</legend>
+          {#each ["start", "end"] as position}
+            <label>{t(position === "start" ? "native.arrowheadStart" : "native.arrowheadEnd")}
+              <select aria-label={t(position === "start" ? "native.arrowheadStart" : "native.arrowheadEnd")}
+                value={arrowheadValue(position as "start" | "end")}
+                onchange={(event) => changeArrowhead(position as "start" | "end", event.currentTarget.value)}>
+                <option value="" disabled>{t("native.mixed")}</option>
+                {#each ARROWHEAD_CHOICES as choice}
+                  <option value={choice ?? "none"}>{t(`labels.arrowhead_${choice ?? "none"}` as Parameters<typeof t>[0])}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
+        </fieldset>
+    {/if}
     {#if styleTarget}
-      <div class="native-style-controls" role="group" aria-label="Свойства выделенного элемента">
+      <div class="native-style-controls" role="group" aria-label={t("headings.selectedShapeActions")}>
         {#if styleTargets.every(el => el.type !== "image")}
-          <label title="Цвет обводки или текста">
-            Цвет {commonValue(styleTargets, el => el.strokeColor) === undefined ? "(разные)" : ""}
+          <label title={t("labels.changeStroke")}>
+            {t("colorPicker.color")} {commonValue(styleTargets, el => el.strokeColor) === undefined ? `(${t("native.mixed")})` : ""}
             <input
               type="color"
-              aria-label="Цвет обводки"
+              aria-label={t("labels.stroke")}
               value={colorForInput(commonValue(styleTargets, el => el.strokeColor) ?? "")}
               onchange={(event) => changeStyle({ key: "strokeColor", value: event.currentTarget.value })}
             />
@@ -3553,147 +3601,115 @@
         {/if}
         {#if styleTargets.every(el => ["rectangle", "ellipse", "diamond", "line", "stickynote"].includes(el.type))}
           <label>
-            Заливка
+            {t("labels.fill")}
             <select
-              aria-label="Режим заливки"
+              aria-label={t("labels.fill")}
               value={commonValue(styleTargets, el => el.backgroundColor === "transparent" ? "none" : "color") ?? ""}
               onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value === "none" ? "transparent" : fillForInput(styleTarget.backgroundColor) })}
             >
-              {#if !styleTargets.some(el => el.type === "stickynote")}<option value="none">Без заливки</option>{/if}
-              <option value="color">Цвет</option>
+              {#if !styleTargets.some(el => el.type === "stickynote")}<option value="none">{t("colors.transparent")}</option>{/if}
+              <option value="color">{t("colorPicker.color")}</option>
             </select>
             {#if styleTargets.some(el => el.backgroundColor !== "transparent")}
               <input
                 type="color"
-                aria-label="Цвет заливки"
+                aria-label={t("labels.background")}
                 value={fillForInput(commonValue(styleTargets, el => el.backgroundColor) ?? "")}
                 onchange={(event) => changeStyle({ key: "backgroundColor", value: event.currentTarget.value })}
               />
               <select
-                aria-label="Стиль заливки"
+                aria-label={t("labels.fill")}
                 value={commonValue(styleTargets, el => el.fillStyle) ?? ""}
                 onchange={(event) => changeStyle({ key: "fillStyle", value: event.currentTarget.value as "hachure" | "cross-hatch" | "solid" | "zigzag" })}
               >
-              <option value="" disabled>Разные</option>
-                <option value="hachure">Штриховка</option>
-                <option value="cross-hatch">Сетка</option>
-                <option value="solid">Сплошная</option>
-                <option value="zigzag">Зигзаг</option>
+              <option value="" disabled>{t("native.mixed")}</option>
+                <option value="hachure">{t("labels.hachure")}</option>
+                <option value="cross-hatch">{t("labels.crossHatch")}</option>
+                <option value="solid">{t("labels.solid")}</option>
+                <option value="zigzag">{t("labels.zigzag")}</option>
               </select>
             {/if}
           </label>
         {/if}
         {#if styleTargets.every(el => el.type !== "image" && el.type !== "text")}
           <label>
-            Линия
+            {t("labels.strokeWidth")}
             <select
-              aria-label="Толщина линии"
+              aria-label={t("labels.strokeWidth")}
               value={commonStrokeWidth ?? ""}
               onchange={(event) => actions.execute("changeStrokeWidth", event.currentTarget.value)}
             >
-              <option value="" disabled>Разные</option>
+              <option value="" disabled>{t("native.mixed")}</option>
               <option value="thin">1</option>
               <option value="medium">2</option>
               <option value="bold">4</option>
             </select>
           </label>
           <label>
-            Стиль
+            {t("labels.strokeStyle")}
             <select
-              aria-label="Стиль линии"
+              aria-label={t("labels.strokeStyle")}
               value={commonValue(styleTargets, el => el.strokeStyle) ?? ""}
               onchange={(event) => changeStyle({ key: "strokeStyle", value: event.currentTarget.value as "solid" | "dashed" | "dotted" })}
             >
-              <option value="" disabled>Разные</option>
-              <option value="solid">Сплошная</option>
-              <option value="dashed">Штрих</option>
-              <option value="dotted">Точки</option>
+              <option value="" disabled>{t("native.mixed")}</option>
+              <option value="solid">{t("labels.solid")}</option>
+              <option value="dashed">{t("labels.strokeStyle_dashed")}</option>
+              <option value="dotted">{t("labels.strokeStyle_dotted")}</option>
             </select>
           </label>
           <label>
-            Эскиз
+            {t("labels.sloppiness")}
             <select
-              aria-label="Неровность линии"
+              aria-label={t("labels.sloppiness")}
               value={commonValue(styleTargets, el => el.roughness) ?? ""}
               onchange={(event) => changeStyle({ key: "roughness", value: Number(event.currentTarget.value) as 0 | 1 | 2 })}
             >
-              <option value="" disabled>Разные</option>
-              <option value="0">Нет</option>
-              <option value="1">Обычно</option>
-              <option value="2">Сильно</option>
+              <option value="" disabled>{t("native.mixed")}</option>
+              <option value="0">{t("labels.arrowhead_none")}</option>
+              <option value="1">{t("labels.normal")}</option>
+              <option value="2">{t("labels.cartoonist")}</option>
             </select>
           </label>
         {/if}
         {#if styleTargets.every(el => ["rectangle", "diamond", "line", "image", "stickynote"].includes(el.type))}
           <label>
-            Углы
+            {t("labels.edges")}
             <select
-              aria-label="Скругление углов"
+              aria-label={t("labels.edges")}
               value={commonValue(styleTargets, el => el.roundness ? "round" : "sharp") ?? ""}
               onchange={(event) => changeStyle({ key: "roundness", value: event.currentTarget.value as "round" | "sharp" })}
             >
-              <option value="" disabled>Разные</option>
-              <option value="sharp">Острые</option>
-              <option value="round">Скругленные</option>
-            </select>
-          </label>
-        {/if}
-        {#if styleTarget.type === "arrow" && styleTargets.every(el => el.type === "arrow" && !el.elbowed)}
-          <label>
-            Начало
-            <select
-              aria-label="Начальный наконечник стрелки"
-              value={commonValue(styleTargets, el => el.type === "arrow" ? el.startArrowhead ?? "none" : "none") ?? ""}
-              onchange={(event) => changeStyle({ key: "startArrowhead", value: event.currentTarget.value === "none" ? null : event.currentTarget.value as "arrow" | "triangle" | "bar" | "circle" | "diamond" })}
-            >
-              <option value="none">Нет</option>
-              <option value="arrow">Стрелка</option>
-              <option value="triangle">Треугольник</option>
-              <option value="bar">Черта</option>
-              <option value="circle">Круг</option>
-              <option value="diamond">Ромб</option>
-            </select>
-          </label>
-          <label>
-            Конец
-            <select
-              aria-label="Наконечник стрелки"
-              value={commonValue(styleTargets, el => el.type === "arrow" ? el.endArrowhead ?? "none" : "none") ?? ""}
-              onchange={(event) => changeStyle({ key: "endArrowhead", value: event.currentTarget.value === "none" ? null : event.currentTarget.value as "arrow" | "triangle" | "bar" | "circle" | "diamond" })}
-            >
-              <option value="none">Нет</option>
-              <option value="arrow">Стрелка</option>
-              <option value="triangle">Треугольник</option>
-              <option value="bar">Черта</option>
-              <option value="circle">Круг</option>
-              <option value="diamond">Ромб</option>
+              <option value="" disabled>{t("native.mixed")}</option>
+              <option value="sharp">{t("labels.sharp")}</option>
+              <option value="round">{t("labels.round")}</option>
             </select>
           </label>
         {/if}
         <label>
-          Прозрачность {commonValue(styleTargets, el => el.opacity) ?? "разная"}
+          {t("labels.opacity")} {commonValue(styleTargets, el => el.opacity) ?? t("native.mixed")}
           <input
             type="range"
             min="0"
             max="100"
             step="10"
             value={commonValue(styleTargets, el => el.opacity) ?? 100}
-            aria-label="Непрозрачность"
+            aria-label={t("labels.opacity")}
             onchange={(event) => changeStyle({ key: "opacity", value: Number(event.currentTarget.value) })}
           />
         </label>
       </div>
     {/if}
     {#if typographyTarget}
-      <div class="native-typography-controls" role="group" aria-label="Оформление текста">
+      <div class="native-typography-controls" role="group" aria-label={t("labels.fontFamily")}>
         <label>
-          Шрифт
+          {t("labels.fontFamily")}
           <select
-            aria-label="Семейство шрифта"
+            aria-label={t("labels.fontFamily")}
             value={commonValue(typographyTargets, el => el.fontFamily) ?? ""}
             onchange={(event) => changeTypography({ key: "fontFamily", value: Number(event.currentTarget.value) as FontFamilyValues })}
           >
-              <option value="" disabled>Разные</option>
+              <option value="" disabled>{t("native.mixed")}</option>
             <option value={FONT_FAMILY.Excalifont}>Excalifont</option>
             <option value={FONT_FAMILY.Virgil}>Virgil</option>
             <option value={FONT_FAMILY.Helvetica}>Helvetica</option>
@@ -3702,29 +3718,29 @@
           </select>
         </label>
         <label>
-          Размер
+          {t("labels.fontSize")}
           <select
-            aria-label="Размер шрифта"
+            aria-label={t("labels.fontSize")}
             value={commonValue(typographyTargets, el => el.fontSize) ?? ""}
             onchange={(event) => changeTypography({ key: "fontSize", value: Number(event.currentTarget.value) })}
           >
-              <option value="" disabled>Разные</option>
+              <option value="" disabled>{t("native.mixed")}</option>
             {#each [12, 16, 20, 24, 28, 36, 48, 64, 72] as size}
               <option value={size}>{size}</option>
             {/each}
           </select>
         </label>
         <label>
-          Выравнивание
+          {t("labels.textAlign")}
           <select
-            aria-label="Выравнивание текста"
+            aria-label={t("labels.textAlign")}
             value={commonValue(typographyTargets, el => el.textAlign) ?? ""}
             onchange={(event) => changeTypography({ key: "textAlign", value: event.currentTarget.value as ExcalidrawTextElement["textAlign"] })}
           >
-              <option value="" disabled>Разные</option>
-            <option value="left">Слева</option>
-            <option value="center">По центру</option>
-            <option value="right">Справа</option>
+              <option value="" disabled>{t("native.mixed")}</option>
+            <option value="left">{t("labels.left")}</option>
+            <option value="center">{t("labels.center")}</option>
+            <option value="right">{t("labels.right")}</option>
           </select>
         </label>
       </div>
@@ -3834,7 +3850,7 @@
         <span aria-live="polite">{searchPending ? "…" : searchItems.length ? (searchIndex + 1) + " / " + searchItems.length : searchQuery ? t("search.noMatch") : ""}</span>
         <button onclick={() => stepSearch(-1)} disabled={!searchItems.length}>↑</button>
         <button onclick={() => stepSearch(1)} disabled={!searchItems.length}>↓</button>
-        <button onclick={closeSearch} aria-label="Закрыть">×</button>
+        <button onclick={closeSearch} aria-label={t("buttons.close")}>×</button>
       </div>
       <div class="palette-results">
         {#each searchItems as match, index (match.element.id + ":" + match.index)}
@@ -3855,7 +3871,7 @@
     <form class="native-toolbar" onsubmit={(event) => { event.preventDefault(); saveLink(); }}>
       <input bind:this={linkInput} bind:value={linkDraft} placeholder="https://…" aria-label={t("labels.link.label")} onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLinkEditor(); } }} />
       <button type="submit">{t("buttons.save")}</button>
-      <button type="button" onclick={closeLinkEditor}>Отмена</button>
+      <button type="button" onclick={closeLinkEditor}>{t("buttons.cancel")}</button>
     </form>
   {/if}
   {#if paletteOpen}
@@ -3879,22 +3895,22 @@
   {/if}
   {#if unsupported > 0}
     <div class="warning" role="status">
-      В нативном режиме недоступно полное редактирование элементов: {unsupported}.
-      Они сохраняются в файле. Для полного редактирования доступен резервный редактор вне комнаты.
+      {t("native.unsupported", { count: unsupported })}
+      {#if compatibilityEditorAvailable}{t("native.compatibilityHint")}{/if}
     </div>
   {/if}
 
   {#if libraryOpen && !appState.viewModeEnabled && !appState.zenModeEnabled}
-    <section class="native-toolbar" aria-label="Библиотека элементов">
+    <section class="native-toolbar" aria-label={t("toolBar.library")}>
       <input class="file-input" type="file" accept=".excalidrawlib"
-        bind:this={libraryInput} onchange={importLibrary} aria-label="Импорт библиотеки" />
-      <button onclick={() => libraryInput.click()}>Импорт библиотеки</button>
-      <button disabled={!library.length} onclick={exportLibrary}>Экспорт библиотеки</button>
+        bind:this={libraryInput} onchange={importLibrary} aria-label={t("native.importLibrary")} />
+      <button onclick={() => libraryInput.click()}>{t("native.importLibrary")}</button>
+      <button disabled={!library.length} onclick={exportLibrary}>{t("native.exportLibrary")}</button>
       <button disabled={!selectedIds.length} onclick={() => actions.execute("addToLibrary")}>{t("labels.addToLibrary")}</button>
       {#each library as item, index (item.id)}
-        <div role="group" aria-label={item.name || "Элемент " + (index + 1)}>
-          <button onclick={() => insertLibraryItem(item)}>{item.name || "Элемент " + (index + 1)} ({item.elements.length})</button>
-          <button aria-label={"Удалить элемент " + (index + 1)} onclick={() => onLibraryChange?.(library.filter((entry) => entry.id !== item.id))}>×</button>
+        <div role="group" aria-label={item.name || t("native.libraryItem", { index: index + 1 })}>
+          <button onclick={() => insertLibraryItem(item)}>{item.name || t("native.libraryItem", { index: index + 1 })} ({item.elements.length})</button>
+          <button aria-label={t("native.removeLibraryItem", { index: index + 1 })} onclick={() => onLibraryChange?.(library.filter((entry) => entry.id !== item.id))}>×</button>
         </div>
       {/each}
       {#if libraryError}<span role="alert">{libraryError}</span>{/if}
@@ -3959,8 +3975,8 @@
         class="text-input"
         bind:this={textInput}
         bind:value={textEditor.value}
-        aria-label="Редактировать текст"
-        placeholder="Введите текст…"
+        aria-label={t("helpDialog.editText")}
+        placeholder={t("native.textPlaceholder")}
         style:left={(textEditor.at.x * zoom + pan.x) + "px"}
         style:top={(textEditor.at.y * zoom + pan.y) + "px"}
         style:font-size={(textEditor.fontSize * zoom) + "px"}
@@ -4015,6 +4031,8 @@
   .native-tool-strip, .native-action-strip { display: flex; gap: 6px; align-items: center; padding: 8px 12px; flex-wrap: wrap; min-width: 0; }
   .native-action-strip { border-top: 1px solid var(--native-border, #dadae2); }
   .native-action-strip[hidden] { display: none; }
+  .native-arrowheads { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; border: 0; margin: 0; padding: 0; }
+  .native-arrowheads legend { font-size: 0.8em; }
   @media (max-width: 700px), (pointer: coarse) {
     .native-tool-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
     .native-tool-strip button { flex: 0 0 auto; white-space: nowrap; }

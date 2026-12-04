@@ -981,7 +981,7 @@ export const actionChangeArrowheadCore = {
   },
 } satisfies Action<{
   position: "start" | "end";
-  type: Arrowhead;
+  type: Arrowhead | null;
 }, SceneActionHost>;
 
 export const actionChangeArrowTypeCore = {

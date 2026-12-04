@@ -516,6 +516,7 @@
         {interactionEpoch}
         committedDocument={committedScene}
         collaborative={!!roomLink}
+        compatibilityEditorAvailable={hasFullEditor && !roomLink}
         onChange={sceneChanged}
         onCommit={sceneCommitted}
         onThemeChange={(next) => { theme = next; persistWorkspace(); }}

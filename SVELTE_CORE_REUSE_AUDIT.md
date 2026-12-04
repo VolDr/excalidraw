@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Native arrowhead controls and localization — 2026-12-04
+- All canonical arrowhead variants (including outlines and ER cardinalities) are selectable at both ends of new arrows and valid selected ordinary/elbow arrows through the original property action. Legacy arrowhead values normalize for display; complete-selection and reciprocal graph checks remain.
+- Replaced many hardcoded Russian property, alignment, library and accessibility labels with original locale keys. Native-only strings use English/Russian entries and the existing locale fallback. Unsupported-content notices no longer promise a compatibility editor in native-only builds or collaboration.
+- This is not a full localization/mobile/visual acceptance result. Remaining custom hints and shell statuses still need porting; runtime tests, builds and typechecks were not executed.
+
 ## Focus-point editing and safe binding layer order — 2026-12-04
 - Native hover/drag for existing two-point arrow focus handles uses the original core hit test, focus solver, reciprocal cleanup and renderer. The original source is preserved until the gesture commits; cancel/origin return follows existing gesture history.
 - A separately validated core ordering stage raises eligible ungrouped, caption-free arrows over their newly bound same-frame target using the original ordering function. Geometry remains accepted if the ordering stage cannot be adopted. Grouped and caption-bearing order cases are intentionally guarded.

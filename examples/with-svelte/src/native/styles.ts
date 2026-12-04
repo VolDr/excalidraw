@@ -1,6 +1,6 @@
-import { CoreEditorSession, type CoreEditorStyleChange } from "@excalidraw/element";
+import { CoreEditorSession, canEditCoreLinearGraph, canEditCoreElbowGraph, canMutateCoreSelection, type CoreEditorStyleChange } from "@excalidraw/element";
 
-import type { ExcalidrawElement } from "@excalidraw/element/types";
+import type { ExcalidrawElement, ExcalidrawArrowElement } from "@excalidraw/element/types";
 
 import { editableNativeGroupSelection } from "./groupEditing";
 import { canEditIndependently, editableSelection } from "./groups";
@@ -79,4 +79,15 @@ export function nativeStyleTargets(scene: SceneFile, ids: readonly string[], edi
   return roots.length === ids.length && roots.every(el => isNativeShape(el) && !el.isDeleted && !el.locked && el.type !== "frame" && !el.frameId &&
     !el.boundElements?.length && (el.type !== "text" || !el.containerId) &&
     (el.type !== "arrow" || (!el.startBinding && !el.endBinding))) ? roots : [];
+}
+
+/** Arrowhead changes use the shared property action; do not require independent
+ * geometry when reciprocal arrow relationships are already well-formed. */
+export function nativeArrowheadTargets(scene: SceneFile, ids: readonly string[], selectedGroupIds: Record<string, boolean>): ExcalidrawArrowElement[] {
+  if (!ids.length || !canMutateCoreSelection(scene.elements, ids, selectedGroupIds)) return [];
+  const selected = new Set(ids);
+  const targets = scene.elements.filter(el => selected.has(el.id) && !el.isDeleted && !el.locked);
+  if (targets.length !== ids.length || !targets.every(el => el.type === "arrow" &&
+      (el.elbowed ? canEditCoreElbowGraph(scene.elements, el) : canEditCoreLinearGraph(scene.elements, el)))) return [];
+  return targets as ExcalidrawArrowElement[];
 }

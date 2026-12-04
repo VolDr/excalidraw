@@ -753,5 +753,27 @@
     "spacebar": "Пробел",
     "delete": "Delete",
     "mmb": "Колёсико мыши"
+  },
+  "native": {
+    "arrowheadStart": "Начальный наконечник",
+    "arrowheadEnd": "Конечный наконечник",
+    "mixed": "Разные",
+    "exitViewMode": "Выйти из просмотра",
+    "lassoContain": "Лассо: внутри",
+    "lassoOverlap": "Лассо: пересечение",
+    "repairBindings": "Исправить связи ({{count}})",
+    "groupEditing": "Редактирование группы",
+    "exitGroup": "Из группы",
+    "groupEnter": "Двойной клик: войти в группу",
+    "textPlaceholder": "Введите текст…",
+    "unsupported": "В нативном редакторе недоступно полное редактирование некоторых элементов ({{count}}). Они сохраняются в файле.",
+    "compatibilityHint": "Резервный редактор доступен вне комнаты совместной работы.",
+    "importLibrary": "Импорт библиотеки",
+    "exportLibrary": "Экспорт библиотеки",
+    "libraryItem": "Элемент {{index}}",
+    "removeLibraryItem": "Удалить элемент {{index}}",
+    "openLink": "Открыть ссылку",
+    "resetCrop": "Сбросить обрезку",
+    "choose": "Выбрать"
   }
 }
