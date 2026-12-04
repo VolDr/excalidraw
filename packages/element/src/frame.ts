@@ -40,7 +40,7 @@ import {
 
 import { getNonDeletedElements } from ".";
 
-import type { ExcalidrawElementsIncludingDeleted } from "./Scene";
+import type { ExcalidrawElementsIncludingDeleted, Scene } from "./Scene";
 
 import type {
   ElementsMap,
@@ -1039,3 +1039,41 @@ export const frameAndChildrenSelectedTogether = (
     )
   );
 };
+
+
+/** Frame ownership follows the original editor's z-order and occlusion
+ * rules. Hosts supply their hit test; the rule itself is framework-neutral. */
+export function getTopLayerFrameAtPoint(
+  scene: Scene, point: { x: number; y: number },
+  hitTest: () => ExcalidrawElement | null | undefined,
+  opts?: { excludeElementIds?: AppState["selectedElementIds"]; currentFrameId?: ExcalidrawElement["frameId"] },
+) {
+  const frames = scene.getNonDeletedFramesLikes().filter(frame =>
+    !frame.locked && !opts?.excludeElementIds?.[frame.id] &&
+    isCursorInFrame(point, frame, scene.getNonDeletedElementsMap()));
+  const top = frames.at(-1);
+  if (!top) return null;
+  const hit = hitTest();
+  if (!hit || (isFrameLikeElement(hit) && !hit.locked)) return top;
+  const hitIndex = scene.getElementIndex(hit.id);
+  const frameIndex = scene.getElementIndex(top.id);
+  if (hitIndex !== -1 && frameIndex !== -1 && hitIndex <= frameIndex) return top;
+  return frames.find(frame => frame.id === opts?.currentFrameId) ??
+    frames.find(frame => frame.id === hit.frameId) ?? null;
+}
+
+/** Preserve insertion order of contiguous frame-owned chunks. */
+export function insertElementsWithFrameOrder(scene: Scene, elements: readonly ExcalidrawElement[]) {
+  const chunks: ExcalidrawElement[][] = [];
+  for (const element of elements) {
+    const chunk = chunks.at(-1);
+    if (chunk?.[0].frameId === element.frameId && chunk) chunk.push(element);
+    else chunks.push([element]);
+  }
+  for (const chunk of chunks) {
+    const frameId = chunk[0].frameId;
+    scene.insertElementsAtIndex(chunk, frameId
+      ? getFrameChildrenInsertionIndex(scene.getElementsIncludingDeleted(), frameId)
+      : null);
+  }
+}
