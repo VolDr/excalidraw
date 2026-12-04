@@ -12,7 +12,7 @@
   import { shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import type { ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -435,8 +435,7 @@
       if (element) {
         const next = insertNativeCreatedElement(draft.original, element, coreController.getAppState(), { start: draft.points[0], end: draft.points.at(-1), bindingEnabled: draft.binding });
         if (next !== draft.original) {
-          commit(draft.original, next);
-          setSelectedIds([element.id]);
+          commitWithSelection(draft.original, next, [element.id], returnToSelection && appState.activeTool.locked ? [] : [element.id]);
         }
       }
     }
@@ -500,9 +499,8 @@
       const next = commitNativeEmbed(pending.source, pending.draft, raw, pending.editing);
       if (next === pending.source) return false;
       embedDraft = null;
-      commit(pending.source, next);
+      commitWithSelection(pending.source, next, [pending.draft.id]);
       setTool("selection");
-      setSelectedIds([pending.draft.id]);
       return true;
     } catch { return false; }
   }
@@ -924,14 +922,17 @@
         x: (viewSize.x / 2 - pan.x) / zoom,
         y: (viewSize.y / 2 - pan.y) / zoom,
       };
+      const source = durableScene;
       const result = addNativeImage(
-        scene,
+        source,
         { mimeType: file.type, dataURL },
         { width: decoded.naturalWidth, height: decoded.naturalHeight },
         center,
       );
-      commit(scene, result.scene);
-      setSelectedIds([result.element.id]);
+      const withFiles = { ...source, files: result.scene.files };
+      const next = insertNativeCreatedElement(withFiles, result.element, coreController.getAppState(), { start: center });
+      if (next === withFiles) throw new Error("Не удалось вставить изображение в сцену.");
+      commitWithSelection(source, next, [result.element.id]);
       setTool("selection");
     } catch (error) {
       imageError = error instanceof Error ? error.message : "Ошибка загрузки изображения.";
@@ -1260,6 +1261,19 @@
     return committed;
   }
 
+  /** Capture the post-operation selection in the same history entry as insertion/deletion. */
+  function commitWithSelection(previous: SceneFile, next: SceneFile, ids: readonly string[], finalIds = ids) {
+    if (previous === next) return;
+    const before = coreController.getAppState();
+    const selected = new Set(finalIds);
+    const roots = next.elements.filter(isNonDeletedElement).filter(el => selected.has(el.id) && !el.locked && !isBoundToContainer(el));
+    const selectedElementIds = Object.fromEntries(roots.map(el => [el.id, true] as const));
+    const after = { ...before, selectedElementIds, selectedGroupIds: {}, selectedLinearElement: null };
+    after.selectedGroupIds = selectGroupsFromGivenElements(roots, after);
+    commit(previous, next, { before, after });
+    setSelectedIds(ids);
+  }
+
   function copySelected(event: ClipboardEvent) {
     if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
     if (gesture || multiDraft || textEditor || !event.clipboardData) {
@@ -1287,8 +1301,7 @@
       event.preventDefault();
       lastPastedText = null;
       pasteNumber = 0;
-      commit(scene, result.scene);
-      setSelectedIds([]);
+      commitWithSelection(scene, result.scene, []);
     }
   }
 
@@ -1312,8 +1325,7 @@
       lastPastedText = encoded;
       pasteNumber = nextPasteNumber;
       event.preventDefault();
-      commit(scene, result.scene);
-      setSelectedIds(result.ids);
+      commitWithSelection(scene, result.scene, result.ids);
       setTool("selection");
       return;
     }
@@ -1325,9 +1337,9 @@
       if (typeof parsed?.type === "string" && parsed.type.startsWith("excalidraw")) return;
     } catch { /* ordinary text */ }
     const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
-    const text = createText(center, encoded);
-    commit(scene, { ...scene, elements: [...scene.elements, text] });
-    setSelectedIds([text.id]);
+    const text = createText(center, encoded, coreController.getAppState());
+    const next = insertNativeCreatedElement(durableScene, text, coreController.getAppState(), { start: center });
+    if (next !== durableScene) commitWithSelection(durableScene, next, [text.id]);
     setTool("selection");
     event.preventDefault();
   }
@@ -1430,8 +1442,7 @@
     const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
     const next = editorSession.previewDragDocument(result.scene, result.ids,
       center.x - (left + right) / 2, center.y - (top + bottom) / 2);
-    commit(scene, next);
-    setSelectedIds(result.ids);
+    commitWithSelection(scene, next, result.ids);
     setTool("selection");
     libraryError = "";
     viewport.focus({ preventScroll: true });
@@ -1688,7 +1699,7 @@
     } else {
       const element = createText(editor.at, value, coreController.getAppState());
       const next = insertNativeCreatedElement(durableScene, element, coreController.getAppState(), { start: editor.at });
-      if (next !== durableScene) { commit(durableScene, next); setSelectedIds([element.id]); }
+      if (next !== durableScene) commitWithSelection(durableScene, next, [element.id], tool === "autoshape" || appState.activeTool.locked ? [] : [element.id]);
     }
     if (tool === "autoshape") setSelectedIds([]);
     else finishDrawing();
@@ -2823,7 +2834,7 @@
     } else if (g.action === "free" && preview) {
       if (g.points.length > 1) {
         const next = insertNativeCreatedElement(g.original, preview, coreController.getAppState(), { start: g.start });
-        if (next !== g.original) { commit(g.original, next); setSelectedIds([preview.id]); }
+        if (next !== g.original) commitWithSelection(g.original, next, [preview.id], appState.activeTool.locked ? [] : [preview.id]);
         finishDrawing();
       }
     } else if (g.action === "draw" && tool === "frame" && preview) {
@@ -2831,8 +2842,7 @@
         g.original, g.start, drawingPoint(getPoint(event), event),
       );
       if (created) {
-        commit(g.original, created.scene);
-        setSelectedIds([created.frame.id]);
+        commitWithSelection(g.original, created.scene, [created.frame.id], appState.activeTool.locked ? [] : [created.frame.id]);
         finishDrawing();
       }
     } else if (g.action === "draw" && preview?.type === "stickynote") {
@@ -2843,7 +2853,7 @@
       }));
       const locked = appState.activeTool.locked;
       const next = insertNativeCreatedElement(g.original, note, coreController.getAppState(), { start: g.start });
-      if (next !== g.original) { commit(g.original, next); setSelectedIds([note.id]); }
+      if (next !== g.original) commitWithSelection(g.original, next, [note.id], locked ? [] : [note.id]);
       finishDrawing();
       if (next !== g.original && !locked) void beginText({ x: note.x + 16, y: note.y + 16 }, undefined, note.id);
     } else if (g.action === "draw" && preview?.type === "embeddable") {
@@ -2871,7 +2881,7 @@
           start: g.start, end: getPoint(event), bindingEnabled: bindingEnabled(event),
           angleLocked: shouldRotateWithDiscreteAngle(event), altKey: event.altKey, gridSize: effectiveGrid(event),
         });
-        if (next !== g.original) { commit(g.original, next); setSelectedIds([element.id]); }
+        if (next !== g.original) commitWithSelection(g.original, next, [element.id], appState.activeTool.locked ? [] : [element.id]);
         finishDrawing();
       }
     }
