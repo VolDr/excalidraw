@@ -52,6 +52,7 @@ export function reconcileNativeFrameDrop(source: SceneFile, moved: SceneFile,
       elements: core.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
     if (elements === moved.elements) return moved;
+    const afterById = new Map(elements.map(el => [el.id, el]));
     for (const el of elements) {
       const old = byId.get(el.id);
       if (!old || stable(old) !== stable(el) || (old.frameId !== el.frameId && !allowed.has(el.id))) return moved;
@@ -59,7 +60,7 @@ export function reconcileNativeFrameDrop(source: SceneFile, moved: SceneFile,
           (el.frameId && byId.get(el.frameId)?.locked))) return moved;
       if (old.locked && old.index !== el.index) return moved;
       if (el.type === "text" && el.containerId && allowed.has(el.id)) {
-        const owner = elements.find(item => item.id === el.containerId);
+        const owner = afterById.get(el.containerId);
         if (!owner || owner.frameId !== el.frameId) return moved;
       }
     }
