@@ -2787,7 +2787,7 @@
       // The move was previewed in-place; record the *original* scene once.
       const next = g.action === "move" && !editingGroupId
         ? reconcileNativeFrameDrop(
-            g.original, g.latest, g.ids, getPoint(event),
+            g.original, g.latest, g.ids, getPoint(event), coreController.getAppState(),
           )
         : g.latest;
       const after = coreController.getAppState();
