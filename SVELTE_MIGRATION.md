@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Shared wheel navigation — 2026-12-04
+- Extracted original wheel gesture classification and zoom curve/anchoring from the React host. Both hosts now use shared mouse, trackpad, modifiers and middle-button behavior. Native preference is device-local, not document/room state.
+- Native middle-button zoom rebases the active pan anchor without creating document history or losing the original cancel baseline. Camera changes remain blocked during document edits.
+- Regression fixtures authored for modifier mapping and anchor stability. Runtime verification and full constrained viewport/pinch acceptance remain pending; no tests/build/typecheck executed.
+
 ## Shared viewport culling and static canvas invalidation — 2026-12-04
 - Extracted original render-list filtering, edited-text exclusion, viewport culling and highlighted-frame draw-order policies into framework-independent functions. React Renderer and Svelte both use these functions. Full relationship maps remain available for offscreen objects; only visible objects are painted.
 - Native static canvas now keys invalidation on the original StaticCanvas state projection (plus grid config, document/images, dimensions and explicit invalidations), rather than all AppState. Native text editing hides the previous canvas text while retaining the original document until commit. Imported geometry that fails culling falls back to the guarded original renderer.

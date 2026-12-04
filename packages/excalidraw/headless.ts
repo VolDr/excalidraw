@@ -9,6 +9,7 @@ export { renderSelectionBorder, renderTransformHandles, renderInteractiveScene }
 export { snapScrollToDevicePixels } from "./renderer/helpers";
 export { renderRemoteCursors, getClientColor } from "./clients";
 export { zoomToFitBounds, DEFAULT_OVERSCROLL, getViewportForZoomWithScrollConstraints } from "./viewport";
+export { resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK } from "./wheelNavigation";
 export { exportScene } from "./scene/export";
 export { parseFileContents, loadLibraryFromBlob, getFileHandleType, isImageFileHandle } from "./data/blob";
 export { fileOpen, fileSave, nativeFileSystemSupported } from "./data/filesystem";

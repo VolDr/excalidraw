@@ -14,7 +14,7 @@
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -988,6 +988,8 @@
     original: SceneFile;
     latest: SceneFile;
     initialPan: Point;
+    initialZoom?: number;
+    panAnchor?: { screen: Point; pan: Point };
     id: string | null;
     ids: string[];
     handle: CoreHandle | null;
@@ -1861,7 +1863,7 @@
     };
   }
 
-  function getScreenPoint(event: PointerEvent): Point {
+  function getScreenPoint(event: Pick<MouseEvent, "clientX" | "clientY">): Point {
     const rect = viewport.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
@@ -2346,7 +2348,8 @@
       viewport.setPointerCapture(event.pointerId);
       gesture = {
         pointerId: event.pointerId, action: "pan", start, original: scene, latest: scene,
-        initialPan: { ...pan }, id: null, ids: [], handle: null, endpoint: null, pointIndex: null,
+        initialPan: { ...pan }, initialZoom: zoom, panAnchor: { screen: getScreenPoint(event), pan: { ...pan } },
+        id: null, ids: [], handle: null, endpoint: null, pointIndex: null,
         initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
       };
       return;
@@ -2696,13 +2699,13 @@
     }
     if (g.action === "pan") {
       const current = getScreenPoint(event);
-      const startScreen = {
+      const anchor = g.panAnchor ?? { screen: {
         x: g.start.x * zoom + g.initialPan.x,
         y: g.start.y * zoom + g.initialPan.y,
-      };
+      }, pan: g.initialPan };
       coreController.setViewport(zoom, {
-        x: g.initialPan.x + current.x - startScreen.x,
-        y: g.initialPan.y + current.y - startScreen.y,
+        x: anchor.pan.x + current.x - anchor.screen.x,
+        y: anchor.pan.y + current.y - anchor.screen.y,
       });
       return;
     }
@@ -3092,7 +3095,7 @@
     }
     if (g.priorLinearSelection) coreController.setAppState({ selectedLinearElement: g.priorLinearSelection });
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
-    if (g.action === "pan") coreController.setViewport(zoom, g.initialPan);
+    if (g.action === "pan") coreController.setViewport(g.initialZoom ?? zoom, g.initialPan);
     if (g.action === "select" || g.action === "lasso") {
       setSelectedIds(g.initialSelection);
     }
@@ -3273,31 +3276,36 @@
     // transient preview or another room's document.
     if (isCurrentDocumentLink(window.location.href)) navigateElementLink(window.location.href);
 
+    try {
+      const device = localStorage.getItem("excalidraw-svelte-input-device");
+      if (device === "mouse" || device === "trackpad") coreController.setAppState({ inputDevice: device });
+    } catch { /* optional preference */ }
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      const panGesture = gesture?.action === "pan" ? gesture : null;
+      const wheelHeld = !!(event.buttons & WHEEL_BUTTON_MASK);
       // A camera change during a document gesture invalidates its coordinate
-      // baseline. Ignore wheel input until that gesture finishes.
-      if (gesture || multiTouch || statsDrag || textEditor) return;
-      if (followedId) onUnfollow?.();
+      // baseline. Middle-button pan/zoom instead explicitly rebases its anchor.
+      if ((gesture && (!panGesture || !wheelHeld)) || multiTouch || statsDrag || textEditor) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, viewport.clientHeight) : 1;
-      const dx = event.deltaX * unit, dy = event.deltaY * unit;
-      if (![dx, dy].every(Number.isFinite)) return;
-      if (event.ctrlKey || event.metaKey) {
-        const bounds = viewport.getBoundingClientRect();
-        const px = event.clientX - bounds.left;
-        const py = event.clientY - bounds.top;
-        const sx = (px - pan.x) / zoom;
-        const sy = (py - pan.y) / zoom;
-        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * Math.exp(-dy * 0.003)));
-        coreController.setViewport(nextZoom, {
-          x: px - sx * nextZoom,
-          y: py - sy * nextZoom,
-        });
+      const state = coreController.getAppState();
+      const intent = resolveWheelNavigation({
+        deltaX: event.deltaX * unit, deltaY: event.deltaY * unit,
+        buttons: event.buttons, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey,
+      }, state.inputDevice);
+      if (!intent) return;
+      if (followedId) onUnfollow?.();
+      if (intent.kind === "zoom") {
+        const at = getScreenPoint(event);
+        const next = wheelZoomViewport({ ...state, offsetLeft: 0, offsetTop: 0 }, at.x, at.y, intent.deltaY);
+        if (!next) return;
+        const nextPan = { x: next.scrollX * next.zoom.value, y: next.scrollY * next.zoom.value };
+        coreController.setViewport(next.zoom.value, nextPan);
+        if (panGesture) panGesture.panAnchor = { screen: at, pan: nextPan };
       } else {
-        coreController.setViewport(zoom, {
-          x: pan.x - (event.shiftKey && !dx ? dy : dx),
-          y: pan.y - (event.shiftKey && !dx ? 0 : dy),
-        });
+        const nextPan = { x: state.scrollX * state.zoom.value - intent.deltaX, y: state.scrollY * state.zoom.value - intent.deltaY };
+        coreController.setViewport(state.zoom.value, nextPan);
+        if (panGesture) panGesture.panAnchor = { screen: getScreenPoint(event), pan: nextPan };
       }
     };
     const releaseSpace = (event: KeyboardEvent) => {
@@ -3463,6 +3471,16 @@
       <button onclick={() => actions.execute("clearCanvas")}>{t("labels.clearCanvas")}</button>
     {/if}
     <button aria-pressed={appState.gridModeEnabled} onclick={toggleGrid}>{t("labels.toggleGrid")}</button>
+    <label>{t("labels.inputDevice")}
+      <select value={appState.inputDevice === "mouse" ? "mouse" : "trackpad"} onchange={(event) => {
+        const inputDevice = event.currentTarget.value === "mouse" ? "mouse" : "trackpad";
+        coreController.setAppState({ inputDevice });
+        try { localStorage.setItem("excalidraw-svelte-input-device", inputDevice); } catch { /* optional preference */ }
+      }}>
+        <option value="mouse">{t("labels.inputDeviceMouse")}</option>
+        <option value="trackpad">{t("labels.inputDeviceTrackpad")}</option>
+      </select>
+    </label>
     <button aria-pressed={appState.objectsSnapModeEnabled} onclick={() => actions.execute("objectsSnapMode")}>{t("buttons.objectsSnapMode")}</button>
     <button aria-pressed={appState.bindingPreference === "enabled"} onclick={() => actions.execute("arrowBinding")}>{t("labels.arrowBinding")}</button>
     <button aria-pressed={appState.isMidpointSnappingEnabled} onclick={() => actions.execute("midpointSnapping")}>{t("labels.midpointSnapping")}</button>
