@@ -1,5 +1,23 @@
 # Svelte 5 migration strategy
 
+## SVELTE-FINAL-PARITY — creation, frame ownership and history entry follow-up (2026-12-04)
+
+Baseline: `e72e74e6e2a2a17cf56dfcdb3519c24f4489ec32`. Source implementation
+status only; runtime acceptance remains pending.
+
+| Capability | Source status | Details / remaining limits |
+| --- | --- | --- |
+| Frame target and insertion order | Shared | React and native use original frame z-order/occlusion decision and frame-child insertion helper. Native occlusion considers locked objects; host hit testing remains distinct. |
+| New shapes, lines, arrows, freehand, sticky notes, text and raster files | Extended | Guarded original Scene insertion with frame membership; file payload and image insertion committed together. Ordinary arrow creation uses original start/end binding strategy; rejected binding stage retains the inserted unbound arrow. |
+| Frame drop of complete selections | Shared | Both hosts delegate complete selection membership finalization to original add/remove/frame-overlap operations. Native verifies complete groups, bound labels, locked elements, geometry and reciprocal relationships. Editing-group extraction and mixed frame-root selections remain restricted. |
+| Undo/redo representation | Consolidated | Offline entries now hold original HistoryDelta (elements and observed appState), as room history does. Snapshot fallback retains file payload and unknown document metadata. |
+| Selection capture | Extended | Native drawing, image import, clipboard cut/paste, library insert and embed commit record the post-operation selection in the same history entry. Tool-lock final selection is accounted for. |
+| Remaining | Partial | Embedded frame activation/clipping, exact binding suggestions and z-order during drawing, live frame highlighting, full group-editing frame transfers, history stack/storage unification and runtime verification. |
+
+React production entry/fallback unchanged. No tests, build, typecheck or
+CI were manually run. Source inspection is not evidence that these
+paths compile or pass behavioral acceptance.
+
 ## SVELTE-FINAL-PARITY — routed arrows and history follow-up (2026-12-04)
 
 Baseline: `9a2b072c514beb5ba0cf2c7fe93eac1669238c52`. This ledger is a
