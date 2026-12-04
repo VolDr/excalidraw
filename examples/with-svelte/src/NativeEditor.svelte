@@ -9,7 +9,7 @@
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
@@ -313,6 +313,7 @@
   }
   function setTool(nextTool: NativeTool, toggle = false, arrowType?: AppState["currentItemArrowType"]) {
     if (statsDrag) return;
+    closeBucketPicker();
     const state = coreController.getAppState();
     if (state.viewModeEnabled && nextTool !== "hand" && nextTool !== "laser") return;
     if (multiDraft && nextTool !== tool) finishMultiDraft(false);
@@ -983,7 +984,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "autoshape" | "point-select";
+    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "bucket-pick" | "autoshape" | "point-select";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -1010,6 +1011,41 @@
   };
   let gesture = $state.raw<Gesture | null>(null);
   let spacePan = $state(false);
+  let bucketPickerActive = $state(false);
+  let bucketPickerPreview = $state<{ color: string; x: number; y: number } | null>(null);
+
+  function closeBucketPicker() {
+    bucketPickerActive = false;
+    bucketPickerPreview = null;
+    if (gesture?.action === "bucket-pick") cancelActiveGesture();
+  }
+
+  // Read the original static renderer, not the selection/cursor overlay.
+  // Backing-store dimensions include the actual (possibly fractional) DPR.
+  function sampleBucketColor(event: Pick<MouseEvent, "clientX" | "clientY">) {
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    if (!rect.width || !rect.height || !canvas.width || !canvas.height ||
+        x < 0 || y < 0 || x >= rect.width || y >= rect.height ||
+        !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    try {
+      // A pending viewport or document redraw must precede a pixel read.
+      if (frameRequest !== null) paint();
+      const px = Math.min(canvas.width - 1, Math.floor(x * canvas.width / rect.width));
+      const py = Math.min(canvas.height - 1, Math.floor(y * canvas.height / rect.height));
+      const pixel = canvas.getContext("2d")?.getImageData(px, py, 1, 1).data;
+      if (!pixel || !pixel[3]) return null;
+      return { color: rgbToHex(pixel[0], pixel[1], pixel[2]), x, y };
+    } catch {
+      // A tainted or unavailable canvas must not arm a fill or change color.
+      return null;
+    }
+  }
+  function previewBucketColor(event: Pick<MouseEvent, "clientX" | "clientY">) {
+    bucketPickerPreview = sampleBucketColor(event);
+  }
   let snapSession: NativeSnapSession | null = null;
   let snapLines: SnapLine[] = [];
   function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
@@ -1085,6 +1121,7 @@
         if (viewport?.hasPointerCapture(id)) viewport.releasePointerCapture(id);
       }
       touchPoints.clear();
+      closeBucketPicker();
       spacePan = false;
       multiTouch = false;
       pinch = null;
@@ -2354,6 +2391,18 @@
       };
       return;
     }
+    if (tool === "bucketfill" && event.button === 0 && event.altKey) {
+      event.preventDefault();
+      bucketPickerActive = true;
+      viewport.setPointerCapture(event.pointerId);
+      gesture = {
+        pointerId: event.pointerId, action: "bucket-pick", start, original: durableScene, latest: durableScene,
+        initialPan: { ...pan }, id: null, ids: [], handle: null, endpoint: null, pointIndex: null,
+        initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
+      };
+      previewBucketColor(event);
+      return;
+    }
     activeEmbed = null;
     clearSnapping();
     if (multiDraft && event.button === 0) {
@@ -2682,6 +2731,17 @@
     if (publish && (trackTouchMove(event) || multiTouch)) return;
     if (publish && (!gesture || gesture.pointerId === event.pointerId)) publishRoomCursor(event, event.buttons ? "down" : "up");
     const g = gesture;
+    if (g?.action === "bucket-pick") {
+      if (g.pointerId === event.pointerId) previewBucketColor(event);
+      return;
+    }
+    if (!g && bucketPickerActive) {
+      if (tool === "bucketfill" && !appState.viewModeEnabled && event.altKey && !spacePan) {
+        previewBucketColor(event);
+        return;
+      }
+      closeBucketPicker();
+    }
     if (!g || g.pointerId !== event.pointerId) {
       if (!g && multiDraft) previewMultiDraft(drawingPoint(getPoint(event), event), event);
       else if (!g && (tool === "arrow" || tool === "elbow") && !appState.viewModeEnabled && bindingEnabled(event)) {
@@ -2948,6 +3008,17 @@
     if (!g || g.pointerId !== event.pointerId) {
       return;
     }
+    if (g.action === "bucket-pick") {
+      const picked = bucketPickerActive && event.altKey && tool === "bucketfill" &&
+        !appState.viewModeEnabled && g.original === durableScene ? sampleBucketColor(event) : null;
+      gesture = null;
+      if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+      bucketPickerPreview = picked;
+      if (picked) actions.execute("changeBucketFillBackgroundColor", {
+        currentItemBackgroundColor: theme === "dark" ? removeDarkModeFilter(picked.color) : picked.color,
+      });
+      return;
+    }
     // Pointer-up may be delivered without a final move, e.g. on touch/pen.
     pointerMove(event, false);
     // Transient drag state must never be part of the durable history entry.
@@ -3093,6 +3164,7 @@
     ) {
       onChange(g.original);
     }
+    if (g.action === "bucket-pick") bucketPickerPreview = null;
     if (g.priorLinearSelection) coreController.setAppState({ selectedLinearElement: g.priorLinearSelection });
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (g.action === "pan") coreController.setViewport(g.initialZoom ?? zoom, g.initialPan);
@@ -3120,6 +3192,19 @@
     const target = event.target as HTMLElement;
     if (linkPicker) { if (event.key === "Escape") { event.preventDefault(); closeLinkPicker(); } return; }
     if (paletteOpen || exportOpen || helpOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
+      return;
+    }
+    if (bucketPickerActive && event.key === "Escape") {
+      event.preventDefault();
+      closeBucketPicker();
+      return;
+    }
+    if (event.key === "Alt" && !gesture && !textEditor && tool === "bucketfill" && !appState.viewModeEnabled) {
+      event.preventDefault();
+      if (!event.repeat) {
+        bucketPickerActive = true;
+        if (lastPointerMoveEvent) previewBucketColor(lastPointerMoveEvent);
+      }
       return;
     }
     if ((event.code === "Space" || event.key === " ") && !event.ctrlKey && !event.metaKey && !event.altKey && !gesture) {
@@ -3310,8 +3395,10 @@
     };
     const releaseSpace = (event: KeyboardEvent) => {
       if (event.code === "Space" || event.key === " ") spacePan = false;
+      if (event.key === "Alt") closeBucketPicker();
     };
     const loseWindowFocus = () => {
+      closeBucketPicker();
       spacePan = false;
       if (gesture) cancelActiveGesture();
       for (const id of touchPoints.keys()) {
@@ -4013,13 +4100,14 @@
     class:hand={tool === "hand" || spacePan || appState.viewModeEnabled}
     class:panning={gesture?.action === "pan"}
     class:text-tool={tool === "text"}
+    class:bucket-picker={bucketPickerActive && tool === "bucketfill" && !appState.viewModeEnabled && !spacePan}
     role="application"
     tabindex="0"
     aria-label={t("labels.drawingCanvas")}
     bind:this={viewport}
     onpointerdown={pointerDown}
     onpointermove={pointerMove}
-    onpointerleave={() => { if (!gesture && !multiDraft) clearBindingFeedback(); }}
+    onpointerleave={() => { if (!gesture && !multiDraft) { clearBindingFeedback(); bucketPickerPreview = null; } }}
     onpointerup={pointerUp}
     onpointercancel={pointerCancel}
     onlostpointercapture={(event) => {
@@ -4038,6 +4126,12 @@
   >
     <canvas bind:this={canvas}></canvas>
     <canvas class="interactive-canvas" bind:this={overlayCanvas} aria-hidden="true"></canvas>
+    {#if bucketPickerActive && tool === "bucketfill" && !appState.viewModeEnabled && bucketPickerPreview}
+      <div class="bucket-picker-preview" aria-hidden="true"
+        style:background={bucketPickerPreview.color}
+        style:left={Math.max(0, Math.min(bucketPickerPreview.x + 12, viewSize.x - 28)) + "px"}
+        style:top={Math.max(0, Math.min(bucketPickerPreview.y + 12, viewSize.y - 28)) + "px"}></div>
+    {/if}
     {#if activeEmbedElement && activeEmbedData && !gesture && !embedDraft}
       <div class="native-embed-clip" class:clipped={!!activeEmbedClip}
         style:left={activeEmbedClip ? (activeEmbedClip.x * zoom + pan.x) + "px" : "0px"}
@@ -4191,6 +4285,8 @@
   .native-viewport.hand { cursor: grab; }
   .native-viewport.panning { cursor: grabbing; }
   .native-viewport.text-tool { cursor: text; }
+  .native-viewport.bucket-picker { cursor: crosshair; }
+  .bucket-picker-preview { position: absolute; z-index: 3; pointer-events: none; width: 24px; height: 24px; border-radius: 4px; border: 1px solid white; box-shadow: 0 0 0 1px #222; }
   .native-viewport canvas { display: block; width: 100%; height: 100%; }
   .interactive-canvas { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
   .text-input {
