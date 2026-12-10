@@ -1,7 +1,7 @@
 import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { LinearElementEditor } from "./linearElementEditor";
 import { isBindableElement, isLinearElement, isElbowArrow } from "./typeChecks";
-import { handleBindTextResize } from "./textElement";
+import { getBoundTextElement, handleBindTextResize } from "./textElement";
 import { bindOrUnbindBindingElement, unbindBindingElement, bindBindingElement, updateBoundPoint } from "./binding";
 import { getHoveredElementForBinding } from "./collision";
 import { validateElbowPoints } from "./elbowArrow";
@@ -91,6 +91,7 @@ export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indic
 type Point = { x: number; y: number };
 export type CoreLinearEdit =
   | { kind: "move"; targets: ReadonlyMap<number, Point> }
+  | { kind: "label-drag"; pointer: Point; pointerOffset: Point }
   | { kind: "focus-drag"; end: "start" | "end"; pointer: Point; pointerOffset: Point; bindingEnabled: boolean; inside: boolean; gridSize: NullableGridSize }
   | { kind: "arrow-drag"; targets: ReadonlyMap<number, Point>; pointer: Point; bindingEnabled: boolean; angleLocked: boolean; altKey: boolean; gridSize: NullableGridSize }
   | { kind: "elbow-segment"; index: number; pointer: Point | null }
@@ -103,6 +104,21 @@ export type CoreLinearEdit =
 export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEdit, state: AppState): boolean {
   const element = scene.getNonDeletedElement(id);
   if (!element) return false;
+  if (edit.kind === "label-drag") {
+    if (element.type !== "arrow" ||
+        !(isElbowArrow(element) ? canEditCoreElbowGraph(scene.getElementsIncludingDeleted(), element) :
+          canEditCoreLinearGraph(scene.getElementsIncludingDeleted(), element)) ||
+        ![edit.pointer.x, edit.pointer.y, edit.pointerOffset.x, edit.pointerOffset.y].every(Number.isFinite)) return false;
+    const map = scene.getNonDeletedElementsMap();
+    const label = getBoundTextElement(element, map);
+    if (!label || label.locked) return false;
+    const before = JSON.stringify(element);
+    const editor = { ...new LinearElementEditor(element, map), pointerOffset: edit.pointerOffset };
+    const updated = LinearElementEditor.handleBoundTextDragging(editor, scene, edit.pointer.x, edit.pointer.y);
+    return !!updated && JSON.stringify(element) === before &&
+      typeof label.labelPosition === "number" && Number.isFinite(label.labelPosition) &&
+      label.labelPosition >= 0 && label.labelPosition <= 1;
+  }
   if (edit.kind === "elbow-segment" || edit.kind === "elbow-endpoint") {
     return canEditCoreElbowGraph(scene.getElementsIncludingDeleted(), element) && editCoreElbowGraph(scene, element, edit, state);
   }

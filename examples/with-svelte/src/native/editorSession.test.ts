@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { NullableGridSize } from "@excalidraw/excalidraw/types";
 
 import { blankScene, createShape } from "./scene";
+import { editDocumentCaption, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import { indexInsertedNativeElements } from "./ordering";
 
 describe("framework-independent editor session commands", () => {
@@ -294,4 +295,27 @@ describe("bounded editor session history", () => {
       } finally { session.destroy(); }
     });
   }
+});
+
+describe("complex arrow caption drag", () => {
+  it("moves only the caption along its original arrow path and undoes atomically", () => {
+    const arrow = createShape("arrow", { x: 10, y: 30 }, { x: 310, y: 30 });
+    const scene = { ...blankScene(), elements: [arrow] };
+    const original = editDocumentCaption(scene, arrow.id, "Caption", getDefaultAppState());
+    const label = original.elements.find(el => el.type === "text");
+    expect(label).toBeDefined();
+    const session = new CoreEditorSession(original);
+    try {
+      const next = session.previewLinearDocument(original, arrow.id, {
+        kind: "label-drag", pointer: { x: 235, y: 30 }, pointerOffset: { x: 0, y: 0 },
+      });
+      expect(next).not.toBe(original);
+      expect(next.elements.find(el => el.id === arrow.id)).toBe(original.elements.find(el => el.id === arrow.id));
+      expect(next.elements.find(el => el.id === label!.id)).toMatchObject({ labelPosition: 0.75 });
+      expect(session.document).toBe(original);
+      session.commit(original, next);
+      expect(session.undo().elements.find(el => el.id === label!.id)).toMatchObject({ labelPosition: label!.type === "text" ? label!.labelPosition : null });
+      expect(session.redo().elements.find(el => el.id === label!.id)).toMatchObject({ labelPosition: 0.75 });
+    } finally { session.destroy(); }
+  });
 });

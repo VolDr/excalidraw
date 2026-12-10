@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Complex arrow caption dragging — 2026-12-10
+
+- Selected ordinary and orthogonal arrow labels now use the original `LinearElementEditor.handleBoundTextDragging` inside the shared document preview transaction. The arrow geometry and bindings remain unchanged; only the reciprocal label's path position moves. Existing vertex, focus and segment handles retain precedence, and foreground hits block the label grab. Cancellation and undo/redo use the existing gesture transaction lifecycle.
+- Added source-level regression coverage for caption-only mutation and undo/redo. Tests and runtime acceptance not executed.
+
 ## Live bound text preview and commit — 2026-12-10
 
 - Caption edits now stage the original shared document caption transaction. The original static renderer sees the staged box/sticky-note/arrow geometry and suppresses only the edited label; the textarea uses the original accurate label position, typography, color and rotation. Commit adopts the exact staged graph when the source and value remain current. Empty previews retain the old edit anchor until submission.

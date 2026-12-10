@@ -32,7 +32,7 @@
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
-  import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft, nativeFocusEditor, nativeFocusPointHit } from "./native/bindingFeedback";
+  import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft, nativeFocusEditor, nativeFocusPointHit, nativeArrowLabelGrab } from "./native/bindingFeedback";
   import {
     createNativeFrameWithCore,
     nativeFrameFromDrag,
@@ -1101,7 +1101,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "text-draft" | "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "bucket-pick" | "autoshape" | "point-select";
+    action: "label-drag" | "text-draft" | "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "bucket-pick" | "autoshape" | "point-select";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -1115,6 +1115,7 @@
     cropPan?: { width: number; height: number; lastOffset: Point };
     endpoint: Endpoint | null;
     focus?: { end: "start" | "end"; offset: Point };
+    labelOffset?: Point;
     pointIndex: number | null;
     pointIndices?: readonly number[];
     pointBaseline?: SceneFile;
@@ -2624,6 +2625,27 @@
         return;
       }
     }
+    if (tool === "selection" && event.button === 0 && selectedId && !event.shiftKey && !event.altKey) {
+      const selected = scene.elements.find(el => el.id === selectedId);
+      if (selected?.type === "arrow" &&
+          !pickCoreElbowEndpoint(scene, selected, start, 9 / zoom) &&
+          pickLinearPoint(selected, start, 9 / zoom, scene) === null &&
+          pickCoreElbowSegment(scene, selected, start, 9 / zoom, appState) === null &&
+          pickLinearSegmentMidpoint(selected, start, 9 / zoom, scene, appState) === null) {
+        const offset = nativeArrowLabelGrab(scene, selectedId, start, appState);
+        if (offset) {
+          event.preventDefault();
+          viewport.setPointerCapture(event.pointerId);
+          gesture = {
+            pointerId: event.pointerId, action: "label-drag", start, original: scene, latest: scene,
+            initialPan: { ...pan }, id: selectedId, ids: [selectedId], handle: null,
+            endpoint: null, pointIndex: null, labelOffset: offset, priorLinearSelection: lineEditor,
+            initialSelection: [...selectedIds], draft: null, changed: false, points: [start], pressures: [],
+          };
+          return;
+        }
+      }
+    }
     if (tool === "selection" && event.button === 0 && lineEditor?.isEditing) {
       const el = scene.elements.find(item => item.id === lineEditor.elementId);
       if (el && canEditLinearInDocument(scene, el)) {
@@ -2949,7 +2971,7 @@
     const dy = point.y - g.start.y;
     // Returning to the gesture origin must restore the original scene,
     // not accidentally commit the previous non-zero preview.
-    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "focus", "elbow-segment", "crop"].includes(g.action)) {
+    if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "focus", "label-drag", "elbow-segment", "crop"].includes(g.action)) {
       applyGesturePreview(g, g.pointBaseline ?? g.original);
       if (g.action === "move") clearFrameDrag();
       if (g.action === "endpoint" || g.action === "focus") clearBindingFeedback();
@@ -3062,6 +3084,12 @@
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewLinearDocument(g.original, g.id, { kind: "elbow-segment", index: g.pointIndex, pointer: point });
         applyGesturePreview(g, next);
+      }
+    } else if (g.action === "label-drag" && g.id && g.labelOffset) {
+      if (Math.hypot(dx, dy) > 3 / zoom || g.changed) {
+        applyGesturePreview(g, editorSession.previewLinearDocument(g.original, g.id, {
+          kind: "label-drag", pointer: point, pointerOffset: g.labelOffset,
+        }));
       }
     } else if (g.action === "focus" && g.id && g.focus) {
       const next = editorSession.previewLinearDocument(g.original, g.id, {
@@ -3230,7 +3258,7 @@
     }
     if (g.action === "crop") coreController.setAppState({ isCropping: false });
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "focus" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "focus" || g.action === "label-drag" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
       g.changed
     ) {
       // The move was previewed in-place; record the *original* scene once.
@@ -3355,7 +3383,7 @@
     const g = gesture;
     if (!g) return;
     if (
-      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "focus" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
+      (g.action === "move" || g.action === "transform" || g.action === "group-transform" || g.action === "endpoint" || g.action === "focus" || g.action === "label-drag" || g.action === "elbow-segment" || g.action === "erase" || g.action === "frame-transform" || g.action === "crop" || g.action === "crop-move") &&
       g.changed
     ) {
       onChange(g.original);

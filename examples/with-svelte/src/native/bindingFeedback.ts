@@ -1,4 +1,4 @@
-import { getBindingHoverSuggestion, getSnapOutlineMidPoint, isBindableElement, isNonDeletedElement, canEditCoreLinearGraph, LinearElementEditor, handleFocusPointPointerDown } from "@excalidraw/element";
+import { getBindingHoverSuggestion, getSnapOutlineMidPoint, isBindableElement, isNonDeletedElement, canEditCoreLinearGraph, canEditCoreElbowGraph, getBoundTextElement, hitElementBoundText, hitElementItself, LinearElementEditor, handleFocusPointPointerDown } from "@excalidraw/element";
 import { getFeatureFlag } from "@excalidraw/common";
 import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
@@ -100,4 +100,24 @@ export function stageNativeArrowDraft(source: SceneFile, raw: ExcalidrawElement,
   if (document === source) return empty;
   return { document, suggestion: opts.bindingEnabled
     ? nativeBoundEndpointFeedback(document, element.id, "end", opts.end, state, midpoint) : null };
+}
+
+/** A label grab belongs to the selected arrow, unless a higher element
+ * owns the hit. Vertex and segment handles retain precedence in the host. */
+export function nativeArrowLabelGrab(source: SceneFile, id: string, at: Point, state: AppState): Point | null {
+  const { map, elements } = bindingView(source);
+  const arrow = map.get(id);
+  if (arrow?.type !== "arrow" ||
+      !(arrow.elbowed ? canEditCoreElbowGraph(source.elements, arrow) : canEditCoreLinearGraph(source.elements, arrow))) return null;
+  try {
+    const point = pointFrom<GlobalPoint>(at.x, at.y);
+    const label = getBoundTextElement(arrow, map);
+    if (!label || label.locked || !hitElementBoundText(point, arrow, map)) return null;
+    const index = elements.findIndex(el => el.id === arrow.id);
+    if (elements.slice(index + 1).some(el => el.id !== label.id &&
+        (hitElementItself({ point, element: el, elementsMap: map, threshold: 8 / state.zoom.value }) ||
+         hitElementBoundText(point, el, map)))) return null;
+    const { x, y } = LinearElementEditor.getBoundTextElementPosition(arrow, label, map);
+    return { x: at.x - x - label.width / 2, y: at.y - y - label.height / 2 };
+  } catch { return null; }
 }
