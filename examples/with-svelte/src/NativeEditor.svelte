@@ -50,7 +50,7 @@
   import { canMoveNativeLayer, type NativeLayerMove } from "./native/zOrder";
   import { type NativeViewportFit } from "./native/viewport";
   import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
-  import { editNativeCaption, nativeCaptionTarget } from "./native/stickyNotes";
+  import { editNativeCaption, nativeCaptionTarget, previewNativeCaption } from "./native/stickyNotes";
   import { nativeStyleTarget, nativeStyleTargets, nativeArrowheadTargets, type NativeStyleChange } from "./native/styles";
   import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
@@ -934,17 +934,36 @@
     fontFamily: FontFamilyValues;
     lineHeight: number;
     textAlign: ExcalidrawTextElement["textAlign"];
+    strokeColor: string;
+    opacity: number;
   } | null>(null);
 
   // A standalone editing overlay follows the same rotation-aware core
   // dimensions that will be adopted on submit. No document mutation on typing.
   let textWrapWidth = $derived(nativeTextWrapWidth(viewSize.x, zoom));
+  let captionPreview = $derived.by(() => {
+    if (!textEditor?.boxId || textEditor.epoch !== documentEpoch || textEditor.interaction !== interactionEpoch) return null;
+    return previewNativeCaption(durableScene, textEditor.boxId, textEditor.value, untrack(() => coreController.getAppState()));
+  });
+  let boundStandalonePreview = $derived.by(() => {
+    if (!textEditor?.id || textEditor.boxId || !textEditor.value.trim()) return null;
+    const source = durableScene;
+    const element = source.elements.find(el => el.id === textEditor?.id);
+    if (!element || element.type !== "text" || !element.boundElements?.length ||
+        element.version !== textEditor.sourceVersion || element.versionNonce !== textEditor.sourceNonce) return null;
+    return { source, document: replaceText(source, element.id, textEditor.value, textWrapWidth), value: textEditor.value };
+  });
   let standaloneTextLayout = $derived.by(() => {
+    if (textEditor?.boxId) return captionPreview?.label ? { ...captionPreview.label, autoResize: false } : null;
     if (textEditor?.endpoint) return previewNativeEndpointText(durableScene, textEditor.endpoint, textEditor.value, textWrapWidth);
     if (textEditor?.draft) return layoutNativeTextDraft(durableScene, textEditor.draft.seed, textEditor.value, textWrapWidth);
-    if (!textEditor?.id || textEditor.boxId) return null;
+    if (!textEditor?.id) return null;
     const element = durableScene.elements.find(el => el.id === textEditor?.id);
-    return element ? getNativeStandaloneTextLayout(durableScene, element, textEditor.value, textWrapWidth) : null;
+    const staged = boundStandalonePreview?.document.elements.find(el => el.id === textEditor?.id);
+    if (staged?.type === "text" && boundStandalonePreview?.document !== durableScene) return staged;
+    if (element?.type !== "text") return null;
+    const layout = getNativeStandaloneTextLayout(durableScene, element, textEditor.value, textWrapWidth);
+    return layout ? { ...element, ...layout } : null;
   });
 
   function nativeCaretLayout(): TextCaretLayout | null {
@@ -952,10 +971,10 @@
     return {
       x: standaloneTextLayout.x, y: standaloneTextLayout.y,
       width: standaloneTextLayout.width, height: standaloneTextLayout.height,
-      angle: textEditor.angle as ExcalidrawElement["angle"],
-      font: getFontString(textEditor),
-      lineHeightPx: textEditor.fontSize * textEditor.lineHeight,
-      textAlign: textEditor.textAlign,
+      angle: standaloneTextLayout.angle,
+      font: getFontString(standaloneTextLayout),
+      lineHeightPx: standaloneTextLayout.fontSize * standaloneTextLayout.lineHeight,
+      textAlign: standaloneTextLayout.textAlign,
     };
   }
   async function followNativeCaret() {
@@ -1847,7 +1866,9 @@
       fontSize: endpoint?.seed.fontSize ?? draft?.seed.fontSize ?? (existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize),
       fontFamily: endpoint?.seed.fontFamily ?? draft?.seed.fontFamily ?? (existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily),
       lineHeight: endpoint?.seed.lineHeight ?? draft?.seed.lineHeight ?? (existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily)),
-      textAlign: endpoint?.seed.textAlign ?? draft?.seed.textAlign ?? (existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign),
+      textAlign: endpoint?.seed.textAlign ?? draft?.seed.textAlign ?? (existing?.type === "text" ? existing.textAlign : boxId ? "center" : appState.currentItemTextAlign),
+      strokeColor: existing?.strokeColor ?? endpoint?.seed.strokeColor ?? draft?.seed.strokeColor ?? owner?.strokeColor ?? appState.currentItemStrokeColor,
+      opacity: existing?.opacity ?? endpoint?.seed.opacity ?? draft?.seed.opacity ?? owner?.opacity ?? appState.currentItemOpacity,
     };
     const session = textEditor;
     await tick();
@@ -1866,6 +1887,8 @@
     if (!editor) {
       return;
     }
+    const stagedCaption = editor.boxId ? captionPreview : null;
+    const stagedStandalone = boundStandalonePreview;
     textEditor = null;
     const value = editor.value;
     if (editor.epoch !== documentEpoch || editor.interaction !== interactionEpoch || appState.viewModeEnabled) return;
@@ -1877,9 +1900,10 @@
     } else if (editor.boxId) {
       const owner = durableScene.elements.find(el => el.id === editor.boxId && !el.isDeleted && !el.locked);
       if (!owner || owner.version !== editor.ownerVersion || owner.versionNonce !== editor.ownerNonce) return;
-      const next = editNativeCaption(durableScene, editor.boxId, value, coreController.getAppState());
+      const next = stagedCaption?.source === durableScene && stagedCaption.value === value
+        ? stagedCaption.document : editNativeCaption(durableScene, editor.boxId, value, coreController.getAppState());
       if (next !== durableScene) commit(durableScene, next);
-      setSelectedIds(coreController.getSelectionUnit(editor.boxId));
+      setSelectedIds(coreController.getSelectionUnit(editor.boxId, editingGroupId));
     } else if (!value.trim()) {
       if (editor.id) {
         const next = deleteNativeStandaloneText(durableScene, editor.id);
@@ -1891,7 +1915,8 @@
         existing && canEditNativeStandaloneText(durableScene, existing) &&
         value !== (existing.originalText ?? existing.text)
       ) {
-        const next = replaceText(durableScene, editor.id, value, textWrapWidth);
+        const next = stagedStandalone?.source === durableScene && stagedStandalone.value === value
+          ? stagedStandalone.document : replaceText(durableScene, editor.id, value, textWrapWidth);
         if (next !== durableScene) commit(durableScene, next);
         setSelectedIds(coreController.getSelectionUnit(editor.id, editingGroupId));
       }
@@ -1931,7 +1956,7 @@
     }
   }
 
-  async function beginCaption(owner: ExcalidrawElement) {
+  async function beginCaption(owner: ExcalidrawElement, caretPoint?: Point) {
     const label = nativeCaptionTarget(durableScene, owner);
     if (label === undefined) return;
     const map = new Map(durableScene.elements.filter(isNonDeletedElement).map(el => [el.id, el])) as ElementsMap;
@@ -1939,7 +1964,7 @@
     const width = Math.max(40, getBoundTextMaxWidth(owner, label));
     const at = positioned ? { x: positioned.x, y: positioned.y }
       : { x: owner.x + (owner.width - width) / 2, y: owner.y + owner.height / 2 - appState.currentItemFontSize / 2 };
-    await beginText(at, label ?? undefined, owner.id);
+    await beginText(at, label ?? undefined, owner.id, undefined, undefined, label ? caretPoint : undefined);
   }
 
   function doubleClick(event: MouseEvent) {
@@ -1956,7 +1981,7 @@
       const hit = event.altKey ? null : pickElement(scene.elements, at, 8 / zoom);
       if (!hit) void beginText(at);
       else if (canEditNativeStandaloneText(durableScene, hit)) void beginText({ x: hit.x, y: hit.y }, hit, null, undefined, undefined, at);
-      else if (!hit.locked) void beginCaption(hit);
+      else if (!hit.locked) void beginCaption(hit, at);
       return;
     }
     if (tool !== "selection") return;
@@ -2003,7 +2028,7 @@
       void beginText({ x: hit.x, y: hit.y }, hit, null, undefined, undefined, getPoint(event));
       return;
     }
-    void beginCaption(hit);
+    void beginCaption(hit, getPoint(event));
   }
 
   function getPoint(event: Pick<PointerEvent, "clientX" | "clientY">): Point {
@@ -2104,9 +2129,11 @@
     }
     const staged = stagedArrow && stagedArrow.raw === preview && stagedArrow.source.elements === scene.elements
       ? stagedArrow.document : null;
-    const renderElements = staged?.elements ?? scene.elements;
-    const rawPreview = staged ? null : preview;
-    const editingTextId = textEditor?.id ?? null;
+    const textStage = captionPreview?.source === durableScene ? captionPreview.document
+      : boundStandalonePreview?.source === durableScene ? boundStandalonePreview.document : null;
+    const renderElements = textStage?.elements ?? staged?.elements ?? scene.elements;
+    const rawPreview = staged || textStage ? null : preview;
+    const editingTextId = captionPreview?.hiddenId ?? textEditor?.id ?? null;
     const elementsChanged = mapElements !== renderElements || mapPreview !== rawPreview;
     if (elementsChanged) {
       mapElements = renderElements;
@@ -2381,6 +2408,8 @@
     bindingFeedback;
     focusHover;
     textEditor?.id;
+    captionPreview;
+    boundStandalonePreview;
     selectedIds;
     marquee;
     lassoPoints;
@@ -4394,11 +4423,13 @@
         placeholder={t("native.textPlaceholder")}
         style:left={((standaloneTextLayout?.x ?? textEditor.at.x) * zoom + pan.x) + "px"}
         style:top={((standaloneTextLayout?.y ?? textEditor.at.y) * zoom + pan.y) + "px"}
-        style:font-size={(textEditor.fontSize * zoom) + "px"}
-        style:font-family={getFontFamilyString({ fontFamily: textEditor.fontFamily })}
-        style:line-height={String(textEditor.lineHeight)}
-        style:text-align={textEditor.textAlign}
-        style:transform={`rotate(${textEditor.angle}rad)`}
+        style:font-size={((standaloneTextLayout?.fontSize ?? textEditor.fontSize) * zoom) + "px"}
+        style:font-family={getFontFamilyString({ fontFamily: standaloneTextLayout?.fontFamily ?? textEditor.fontFamily })}
+        style:line-height={String(standaloneTextLayout?.lineHeight ?? textEditor.lineHeight)}
+        style:text-align={standaloneTextLayout?.textAlign ?? textEditor.textAlign}
+        style:color={applyDarkModeFilter(standaloneTextLayout?.strokeColor ?? textEditor.strokeColor, theme === "dark")}
+        style:opacity={(standaloneTextLayout?.opacity ?? textEditor.opacity) / 100}
+        style:transform={`rotate(${standaloneTextLayout?.angle ?? textEditor.angle}rad)`}
         style:transform-origin={standaloneTextLayout ? `${standaloneTextLayout.width * zoom / 2}px ${standaloneTextLayout.height * zoom / 2}px` : "center"}
         style:width={standaloneTextLayout ? (Math.max(standaloneTextLayout.width, textEditor.value ? 1 : nativeTextEditorMinWidth(textEditor)) * zoom + 1 + "px") : textEditor.width === null ? undefined : (Math.max(180, textEditor.width * zoom + 8) + "px")}
         style:height={standaloneTextLayout ? (Math.max(1, standaloneTextLayout.height * zoom) + 1 + "px") : undefined}
@@ -4528,7 +4559,7 @@
   .text-input {
     position: absolute; z-index: 2; min-width: 180px; min-height: 68px;
     padding: 4px; border: 1px solid #6965db; border-radius: 3px;
-    background: #fff; color: #20232b; font-family: sans-serif;
+    background: transparent; color: var(--native-text, #20232b); font-family: sans-serif;
     line-height: 1.25; resize: both;
   }
   .native-viewport .text-input.standalone-edit {

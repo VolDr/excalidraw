@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Live bound text preview and commit — 2026-12-10
+
+- Caption edits now stage the original shared document caption transaction. The original static renderer sees the staged box/sticky-note/arrow geometry and suppresses only the edited label; the textarea uses the original accurate label position, typography, color and rotation. Commit adopts the exact staged graph when the source and value remain current. Empty previews retain the old edit anchor until submission.
+- Existing arrow-endpoint text similarly stages the original bound-arrow update while typing. The source document, undo stack, and room publication remain unchanged until submit. Caption staging restores the original WYSIWYG container-height cache after each isolated transaction.
+- Added source-level preview/growth/deletion/cache-isolation fixtures. Full runtime/browser verification and new empty caption placement before the first character remain open. No tests, builds or CI executed.
+
 ## Shared WYSIWYG caret geometry and viewport following — 2026-12-10
 
 - Extracted the original browser bidi line measurements, visual-line offset mapping and rotated caret geometry into a framework-independent shared module. React retains its original caret behavior; Svelte text-tool and double-click edits now position the caret at the clicked scene coordinate using the same functions.

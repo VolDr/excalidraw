@@ -1,7 +1,7 @@
 import {
   CaptureUpdateAction, newTextElement, normalizeText, normalizeStickyNoteFontSize,
   updateStickyNoteLayout, redrawTextBoundingBox, updateBoundElements,
-  isValidTextContainer, DEFAULT_BOUND_TEXT_LABEL_POSITION,
+  isValidTextContainer, DEFAULT_BOUND_TEXT_LABEL_POSITION, originalContainerCache,
 } from "@excalidraw/element";
 import { DocumentActionTransaction } from "./documentActionCore";
 import type { AppState } from "../types";
@@ -68,6 +68,10 @@ export function editDocumentCaption<TDoc extends CoreEditorDocumentLike>(documen
   const originalText = normalized.trim() ? normalized : "";
   if ((!label && !originalText) || label?.originalText === originalText) return document;
   const tx = new DocumentActionTransaction(document.elements, state);
+  // redrawTextBoundingBox also maintains a React WYSIWYG container cache.
+  // A speculative document transaction must not publish that host-side data.
+  const priorCache = originalContainerCache[id];
+  const savedHeight = priorCache?.height;
   try {
     const core = tx.scene;
     const owner = core.getNonDeletedElement(id);
@@ -104,6 +108,12 @@ export function editDocumentCaption<TDoc extends CoreEditorDocumentLike>(documen
     return elements === document.elements ? document : { ...document, elements: [...elements] } as TDoc;
   } catch {
     return document;
-  } finally { tx.destroy(); }
+  } finally {
+    if (priorCache && savedHeight !== undefined) {
+      priorCache.height = savedHeight;
+      originalContainerCache[id] = priorCache;
+    } else delete originalContainerCache[id];
+    tx.destroy();
+  }
 }
 
