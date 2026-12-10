@@ -14,7 +14,7 @@
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { getCoreTextBindingPair, getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -1326,9 +1326,8 @@
         (name !== "removeAllElementsFromFrame" || !document.elements.some(el => !el.isDeleted && el.frameId === roots[0].id && el.locked));
       if (name === "wrapSelectionInFrame") return !state.editingGroupId && !!nativeGraphSelection(document, ids) &&
         roots.every(el => !el.frameId && el.type !== "frame" && el.type !== "magicframe");
-      if (name === "bindText") return !state.editingGroupId && roots.length === 2 && roots.every(el => !el.locked && !el.groupIds.length && !el.frameId && !el.boundElements?.length) &&
-        roots.some(el => el.type === "text" && !el.containerId) && roots.some(isValidTextContainer);
-      if (name === "unbindText") return roots.length === 1 && !!nativeCaptionTarget(document, roots[0]);
+      if (name === "bindText") return !!nativeGraphSelection(document, ids, state.editingGroupId) && !!getCoreTextBindingPair(document.elements, ids);
+      if (name === "unbindText") return !!nativeGraphSelection(document, ids, state.editingGroupId) && roots.some(el => !!nativeCaptionTarget(document, el));
       if (name === "wrapTextInContainer") return roots.length > 0 && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "text" && !el.containerId);
       if (name === "autoResize") return roots.length === 1 && roots[0].type === "text" && !roots[0].autoResize && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === 1;
       if (name === "togglePolygon") return roots.length > 0 && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "line");
@@ -4003,10 +4002,10 @@
       <button onclick={() => actions.execute("toggleWrap")} title="W">{t("labels.toggleWrap")}</button>
       <button onclick={() => actions.execute("copyStyles")} disabled={selectedIds.length !== 1}>{t("labels.copyStyles")}</button>
       <button onclick={() => actions.execute("pasteStyles")} disabled={!styleTargets.length}>{t("labels.pasteStyles")}</button>
-      {#if selectedIds.length === 2}
+      {#if graphSelection && getCoreTextBindingPair(durableScene.elements, selectedIds)}
         <button onclick={() => actions.execute("bindText")}>{t("labels.bindText")}</button>
       {/if}
-      {#if selectedId && scene.elements.some(el => el.id === selectedId && !!nativeCaptionTarget(scene, el))}
+      {#if graphSelection?.roots.some(el => !!nativeCaptionTarget(durableScene, el))}
         <button onclick={() => actions.execute("unbindText")}>{t("labels.unbindText")}</button>
       {/if}
       {#if styleTargets.length && styleTargets.every(el => el.type === "text")}

@@ -74,6 +74,8 @@ export const getCoreGraphDefects = (
       )) {
         defects.add(`caption:${element.id}:${element.containerId}`);
       }
+      if (owner && owner.frameId !== element.frameId) defects.add(`caption-frame:${element.id}:${owner.id}`);
+      if (owner && !same(owner.groupIds, element.groupIds)) defects.add(`caption-group:${element.id}:${owner.id}`);
     }
     const refIds = new Set<string>();
     for (const ref of element.boundElements ?? []) {
