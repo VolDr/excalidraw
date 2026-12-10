@@ -129,11 +129,18 @@ export function translateLinearPoints(
   indices: readonly number[],
   delta: Point,
   session?: CoreEditorSession<SceneFile>,
+  binding?: { enabled: boolean; altKey: boolean; gridSize: NullableGridSize },
 ): SceneFile {
   const element = scene.elements.find((item) => item.id === id);
   const points = element && linearPointLocations(element, session ? scene : undefined);
   if (!points || !indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= points.length)) return scene;
   const targets = new Map(indices.map(i => [i, { x: points[i].x + delta.x, y: points[i].y + delta.y }] as const));
+  if (session && binding && element?.type === "arrow" &&
+      (targets.has(0) || targets.has(element.points.length - 1))) {
+    const pointer = targets.get(0) ?? targets.get(element.points.length - 1)!;
+    return session.previewLinearDocument(scene, id, { kind: "arrow-drag", targets, pointer,
+      bindingEnabled: binding.enabled, altKey: binding.altKey, angleLocked: false, gridSize: binding.gridSize });
+  }
   return session ? session.previewLinearDocument(scene, id, { kind: "move", targets }) : moveNativeLinearPointsWithCore(scene, id, targets);
 }
 
@@ -233,7 +240,7 @@ export function insertLinearMidpoint(
   return session ? session.previewLinearDocument(scene, id, { kind: "insert", segment: segmentIndex }) : insertNativeLinearMidpointWithCore(scene, id, segmentIndex);
 }
 
-/** Removing first/last endpoints is deliberately unsupported. */
+/** The shared graph transaction also supports deleting terminal vertices. */
 export function deleteLinearMidpoint(
   scene: SceneFile,
   id: string,

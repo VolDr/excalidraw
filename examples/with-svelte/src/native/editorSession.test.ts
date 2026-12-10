@@ -1,4 +1,4 @@
-import { CoreEditorSession, changeCoreDocumentGroups, deleteCoreDocumentElements, validateFractionalIndices } from "@excalidraw/element";
+import { CoreEditorSession, changeCoreDocumentGroups, deleteCoreDocumentElements, validateFractionalIndices, getCoreLinearVertexSelection, canDeleteCoreLinearVertices } from "@excalidraw/element";
 import { describe, expect, it } from "vitest";
 import type { NullableGridSize } from "@excalidraw/excalidraw/types";
 
@@ -365,5 +365,35 @@ describe("imported nested frame geometry", () => {
       expect(detached.elements.find(el => el.id === arrow.id)).toMatchObject({ startBinding: { elementId: target.id }, endBinding: null });
       expect(detached.elements.find(el => el.id === target.id)?.boundElements).toEqual([{ id: arrow.id, type: "arrow" }]);
     } finally { session.destroy(); }
+  });
+});
+
+describe("terminal vertex topology", () => {
+  it("removes a bound initial vertex and keeps the remaining arrow and label valid", () => {
+    const box = createShape("rectangle", {x: 0,y:0}, {x:100,y:100});
+    const raw = createShape("arrow", {x:100,y:50}, {x:400,y:150});
+    if (raw.type !== "arrow") throw Error("Expected arrow");
+    const arrow = {...raw, points: [[0,0],[150,50],[300,100]] as typeof raw.points,
+      startBinding: { elementId: box.id, mode: "orbit" as const, fixedPoint: [1,0.5] as [number,number] }};
+    const initial = {...blankScene(), elements: [{...box,boundElements:[{id:arrow.id,type:"arrow" as const}]},arrow]};
+    const session = new CoreEditorSession(initial);
+    try {
+      expect(canDeleteCoreLinearVertices(arrow,[0])).toBe(true);
+      const next = session.previewLinearDocument(initial, arrow.id,{kind:"remove",index:0});
+      expect(next).not.toBe(initial);
+      expect(next.elements.find(el=>el.id===arrow.id)).toMatchObject({startBinding:null,points:[[0,0],[150,50]]});
+      expect(next.elements.find(el=>el.id===box.id)?.boundElements ?? []).toEqual([]);
+      expect(initial.elements[1]).toBe(arrow);
+    } finally {session.destroy();}
+  });
+  it("treats a polygon closing point as its first vertex", () => {
+    const raw = createShape("line", {x:0,y:0}, {x:100,y:100});
+    if (raw.type !== "line") throw Error("Expected line");
+    const polygon = {...raw,polygon:true,points:[[0,0],[100,0],[100,100],[0,100],[0,0]] as typeof raw.points};
+    const selected = getCoreLinearVertexSelection(polygon,[0,4]);
+    expect(selected?.selected.size).toBe(1);
+    expect(canDeleteCoreLinearVertices(polygon,[0,4])).toBe(true);
+    expect(canDeleteCoreLinearVertices(polygon,[0,1,4])).toBe(false);
+    expect(getCoreLinearVertexSelection(polygon,[0,1,2,3])?.all).toBe(true);
   });
 });

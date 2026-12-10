@@ -13,7 +13,7 @@
 
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
@@ -1303,11 +1303,8 @@
       if (name === "finalize") return !!linear?.isEditing && roots.length === 1 && canEditLinearInDocument(document, roots[0]);
       if (linear?.isEditing && (name === "duplicateSelection" || name === "deleteSelectedElements")) {
         const el = roots[0]; const points = linear.selectedPointsIndices;
-        if (roots.length !== 1 || !el || !canEditLinearInDocument(document, el) || !points?.length || !canEditCoreLinearIndices(el, points)) return false;
-        const polygon = el.type === "line" && el.polygon;
-        const selected = new Set(points.map(i => polygon && i === el.points.length - 1 ? 0 : i));
-        if (name === "duplicateSelection") return true;
-        return points.length === el.points.length || el.points.length - selected.size >= (polygon ? 4 : 2);
+        if (roots.length !== 1 || !el || !canEditLinearInDocument(document, el) || !points?.length || !canDragCoreLinearIndices(el, points)) return false;
+        return name === "duplicateSelection" || canDeleteCoreLinearVertices(el, points);
       }
       if (linear?.isEditing && !["deselect", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport", "commandPalette"].includes(name)) return false;
       if (name === "deselect") return true;
@@ -2726,12 +2723,10 @@
         const vertex = pickLinearPoint(selected, start, 9 / zoom, scene);
         if (vertex !== null) {
           event.preventDefault();
-          if (vertex > 0 && vertex < selected.points.length - 1) {
-            const next = deleteLinearMidpoint(scene, selectedId, vertex, editorSession);
-            if (next !== scene) {
-              commit(scene, next);
-              if (lineEditor?.isEditing) coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: null } });
-            }
+          const next = deleteLinearMidpoint(scene, selectedId, vertex, editorSession);
+          if (next !== scene) {
+            commit(scene, next);
+            if (lineEditor?.isEditing) coreController.setAppState({ selectedLinearElement: { ...lineEditor, selectedPointsIndices: null } });
           }
           return;
         }
@@ -3520,7 +3515,9 @@
       if (!appState.viewModeEnabled && !cmd && !event.altKey && delta && editor.selectedPointsIndices?.length) {
         event.preventDefault();
         const step = event.shiftKey ? 10 : effectiveGrid(event) ?? 1;
-        const next = translateLinearPoints(scene, editor.elementId, editor.selectedPointsIndices, { x: delta[0] * step, y: delta[1] * step }, editorSession);
+        const next = translateLinearPoints(scene, editor.elementId, editor.selectedPointsIndices, { x: delta[0] * step, y: delta[1] * step }, editorSession, {
+          enabled: bindingEnabled(event), altKey: event.altKey, gridSize: effectiveGrid(event),
+        });
         if (next !== scene) commit(scene, next);
       }
       return;
