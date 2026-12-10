@@ -13,6 +13,7 @@ import { nativeElementsMap } from "./coreAdapter";
 import { frameAtNativePoint } from "./creation";
 import { createText, type Point, type SceneFile } from "./scene";
 import { layoutNativeTextDraft } from "./textDraft";
+import type { NativeTextLayout } from "./textLayout";
 
 export type NativeEndpointTextDraft = {
   arrowId: string;
@@ -49,20 +50,20 @@ export function beginNativeEndpointText(
   } catch { return null; }
 }
 
-export function previewNativeEndpointText(scene: SceneFile, draft: NativeEndpointTextDraft, value: string, maxWidth?: number) {
-  return layoutNativeTextDraft(scene, draft.seed, value, maxWidth);
+export function previewNativeEndpointText(scene: SceneFile, draft: NativeEndpointTextDraft, value: string, maxWidth?: number, wrappedBase?: NativeTextLayout) {
+  return layoutNativeTextDraft(scene, draft.seed, value, maxWidth, wrappedBase);
 }
 
 /** Insert and bind in a single guarded original Scene transaction. No
  * partial insertion, no moving the existing arrow to fit the new text. */
 export function commitNativeEndpointText(
-  source: SceneFile, draft: NativeEndpointTextDraft, value: string, state: AppState, maxWidth?: number,
+  source: SceneFile, draft: NativeEndpointTextDraft, value: string, state: AppState, maxWidth?: number, wrappedBase?: NativeTextLayout,
 ): SceneFile {
   if (state.viewModeEnabled || !value.trim() || source.elements.some(el => el.id === draft.seed.id)) return source;
   const sourceArrow = source.elements.find(el => el.id === draft.arrowId);
   if (!isArrowElement(sourceArrow) || sourceArrow.isDeleted || sourceArrow.locked ||
       sourceArrow.version !== draft.version || sourceArrow.versionNonce !== draft.nonce) return source;
-  const text = previewNativeEndpointText(source, draft, value, maxWidth);
+  const text = previewNativeEndpointText(source, draft, value, maxWidth, wrappedBase);
   if (!text) return source;
   const tx = new DocumentActionTransaction(source.elements, state);
   try {

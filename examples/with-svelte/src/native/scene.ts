@@ -9,7 +9,6 @@ import {
   newLinearElement,
   newTextElement,
   normalizeText,
-  refreshTextDimensions,
   updateBoundElements,
   isArrowElement,
   isCoreGraphTransitionValid,
@@ -30,6 +29,7 @@ import type { AppState } from "@excalidraw/excalidraw/types";
 import { nativeElementsMap, updateNativeElement, withNativeCoreScene } from "./coreAdapter";
 import { nativeImageSource } from "./images";
 import { nativeLabelBox } from "./boundText";
+import { nativeTextLayout, type NativeTextLayout } from "./textLayout";
 
 /**
  * A serializable scene boundary shared by the native Svelte editor and
@@ -317,25 +317,18 @@ export function getNativeStandaloneTextLayout(
   element: ExcalidrawElement,
   value: string,
   maxWidth?: number,
+  wrappedBase?: NativeTextLayout,
 ) {
   if (!canEditNativeStandaloneText(scene, element)) return null;
-  const originalText = normalizeText(value);
-  try {
-    const layout = refreshTextDimensions(element, null, nativeElementsMap(scene), originalText, maxWidth);
-    if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite) ||
-        layout.width < 0 || layout.height <= 0) return null;
-    return { ...layout, originalText, autoResize: layout.autoResize ?? element.autoResize };
-  } catch {
-    return null;
-  }
+  return nativeTextLayout(scene, element, value, maxWidth, wrappedBase);
 }
 
 /** Preserve identity, metadata and source snapshots with one core revision. */
-export function replaceText(scene: SceneFile, id: string, value: string, maxWidth?: number): SceneFile {
+export function replaceText(scene: SceneFile, id: string, value: string, maxWidth?: number, wrappedBase?: NativeTextLayout): SceneFile {
   const element = scene.elements.find(el => el.id === id);
   if (!element || !canEditNativeStandaloneText(scene, element)) return scene;
-  if (normalizeText(value) === (element.originalText ?? element.text)) return scene;
-  const layout = getNativeStandaloneTextLayout(scene, element, value, maxWidth);
+  if (normalizeText(value) === (element.originalText ?? element.text) && !(element.autoResize && wrappedBase && !wrappedBase.autoResize)) return scene;
+  const layout = getNativeStandaloneTextLayout(scene, element, value, maxWidth, wrappedBase);
   if (!layout) return scene;
   if (!element.boundElements?.length) {
     const updated = updateNativeElement(element, layout);

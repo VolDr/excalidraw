@@ -27,6 +27,7 @@
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { beginNativeEndpointText, previewNativeEndpointText, commitNativeEndpointText, type NativeEndpointTextDraft } from "./native/endpointText";
   import { beginNativeFreeText, resizeNativeTextDraft, layoutNativeTextDraft, nativeTextWrapWidth, nativeTextEditorMinWidth, type NativeTextDraft } from "./native/textDraft";
+  import { captureNativeWrappedBase, type NativeTextLayout } from "./native/textLayout";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
@@ -920,6 +921,7 @@
     boxId: string | null;
     endpoint?: NativeEndpointTextDraft;
     draft?: NativeTextDraft;
+    wrappedBase?: NativeTextLayout;
     epoch: number;
     interaction: number;
     sourceVersion: number | null;
@@ -943,26 +945,31 @@
   let textWrapWidth = $derived(nativeTextWrapWidth(viewSize.x, zoom));
   let captionPreview = $derived.by(() => {
     if (!textEditor?.boxId || textEditor.epoch !== documentEpoch || textEditor.interaction !== interactionEpoch) return null;
+    const owner = durableScene.elements.find(el => el.id === textEditor?.boxId && !el.isDeleted && !el.locked);
+    if (!owner || owner.version !== textEditor.ownerVersion || owner.versionNonce !== textEditor.ownerNonce) return null;
+    const label = nativeCaptionTarget(durableScene, owner);
+    if (label === undefined || (label?.id ?? null) !== textEditor.id ||
+        (label && (label.version !== textEditor.sourceVersion || label.versionNonce !== textEditor.sourceNonce))) return null;
     return previewNativeCaption(durableScene, textEditor.boxId, textEditor.value, untrack(() => coreController.getAppState()));
   });
   let boundStandalonePreview = $derived.by(() => {
-    if (!textEditor?.id || textEditor.boxId || !textEditor.value.trim()) return null;
+    if (!textEditor?.id || textEditor.boxId || !textEditor.value.trim() || textEditor.epoch !== documentEpoch || textEditor.interaction !== interactionEpoch) return null;
     const source = durableScene;
     const element = source.elements.find(el => el.id === textEditor?.id);
     if (!element || element.type !== "text" || !element.boundElements?.length ||
         element.version !== textEditor.sourceVersion || element.versionNonce !== textEditor.sourceNonce) return null;
-    return { source, document: replaceText(source, element.id, textEditor.value, textWrapWidth), value: textEditor.value };
+    return { source, document: replaceText(source, element.id, textEditor.value, textWrapWidth, textEditor.wrappedBase), value: textEditor.value };
   });
   let standaloneTextLayout = $derived.by(() => {
     if (textEditor?.boxId) return captionPreview?.label ? { ...captionPreview.label, autoResize: false } : null;
-    if (textEditor?.endpoint) return previewNativeEndpointText(durableScene, textEditor.endpoint, textEditor.value, textWrapWidth);
-    if (textEditor?.draft) return layoutNativeTextDraft(durableScene, textEditor.draft.seed, textEditor.value, textWrapWidth);
+    if (textEditor?.endpoint) return previewNativeEndpointText(durableScene, textEditor.endpoint, textEditor.value, textWrapWidth, textEditor.wrappedBase);
+    if (textEditor?.draft) return layoutNativeTextDraft(durableScene, textEditor.draft.seed, textEditor.value, textWrapWidth, textEditor.wrappedBase);
     if (!textEditor?.id) return null;
     const element = durableScene.elements.find(el => el.id === textEditor?.id);
     const staged = boundStandalonePreview?.document.elements.find(el => el.id === textEditor?.id);
     if (staged?.type === "text" && boundStandalonePreview?.document !== durableScene) return staged;
     if (element?.type !== "text") return null;
-    const layout = getNativeStandaloneTextLayout(durableScene, element, textEditor.value, textWrapWidth);
+    const layout = getNativeStandaloneTextLayout(durableScene, element, textEditor.value, textWrapWidth, textEditor.wrappedBase);
     return layout ? { ...element, ...layout } : null;
   });
 
@@ -1004,6 +1011,16 @@
       coreController.setViewport(zoom, { x: pan.x + delta.x, y: pan.y + delta.y });
     }
   }
+  function latchNativeTextWrap() {
+    if (!textEditor || textEditor.boxId || textEditor.wrappedBase) return;
+    const seed = textEditor.endpoint?.seed ?? textEditor.draft?.seed ??
+      durableScene.elements.find(el => el.id === textEditor?.id);
+    const layout = standaloneTextLayout;
+    if (seed?.type === "text" && seed.autoResize && layout && !layout.autoResize && layout.width > 0) {
+      textEditor.wrappedBase = captureNativeWrappedBase(layout);
+    }
+  }
+
   function handleNativeTextInput(event: Event) {
     if (!textEditor) return;
     const input = event.currentTarget as HTMLTextAreaElement;
@@ -1019,6 +1036,7 @@
       input.setSelectionRange(normalized.selectionStart, normalized.selectionEnd, direction);
     }
     textEditor.value = normalized.value;
+    latchNativeTextWrap();
     void followNativeCaret();
   }
 
@@ -1895,7 +1913,7 @@
     const source = editor.id ? durableScene.elements.find(el => el.id === editor.id && !el.isDeleted && !el.locked) : null;
     if (editor.id && (!source || source.version !== editor.sourceVersion || source.versionNonce !== editor.sourceNonce)) return;
     if (editor.endpoint) {
-      const next = commitNativeEndpointText(durableScene, $state.snapshot(editor.endpoint) as NativeEndpointTextDraft, value, coreController.getAppState(), textWrapWidth);
+      const next = commitNativeEndpointText(durableScene, $state.snapshot(editor.endpoint) as NativeEndpointTextDraft, value, coreController.getAppState(), textWrapWidth, editor.wrappedBase);
       if (next !== durableScene) commitWithSelection(durableScene, next, [editor.endpoint.seed.id]);
     } else if (editor.boxId) {
       const owner = durableScene.elements.find(el => el.id === editor.boxId && !el.isDeleted && !el.locked);
@@ -1913,16 +1931,16 @@
       const existing = scene.elements.find((element) => element.id === editor.id);
       if (
         existing && canEditNativeStandaloneText(durableScene, existing) &&
-        value !== (existing.originalText ?? existing.text)
+        (value !== (existing.originalText ?? existing.text) || (existing.autoResize && !!editor.wrappedBase))
       ) {
         const next = stagedStandalone?.source === durableScene && stagedStandalone.value === value
-          ? stagedStandalone.document : replaceText(durableScene, editor.id, value, textWrapWidth);
+          ? stagedStandalone.document : replaceText(durableScene, editor.id, value, textWrapWidth, editor.wrappedBase);
         if (next !== durableScene) commit(durableScene, next);
         setSelectedIds(coreController.getSelectionUnit(editor.id, editingGroupId));
       }
     } else {
       const draft = editor.draft ? $state.snapshot(editor.draft) as NativeTextDraft : beginNativeFreeText(editor.at, coreController.getAppState(), null);
-      const element = layoutNativeTextDraft(durableScene, draft.seed, value, textWrapWidth);
+      const element = layoutNativeTextDraft(durableScene, draft.seed, value, textWrapWidth, editor.wrappedBase);
       if (!element) return;
       const next = insertNativeCreatedElement(durableScene, element, coreController.getAppState(), { start: draft.start });
       if (next !== durableScene) commitWithSelection(durableScene, next, [element.id], tool === "autoshape" || appState.activeTool.locked ? [] : [element.id]);
@@ -1945,6 +1963,7 @@
       const input = event.currentTarget as HTMLTextAreaElement;
       const next = changeTextIndentation(input, event.shiftKey || event.code === "BracketLeft");
       textEditor.value = next.value;
+      latchNativeTextWrap();
       input.value = next.value;
       input.setSelectionRange(next.selectionStart, next.selectionEnd);
       void followNativeCaret();

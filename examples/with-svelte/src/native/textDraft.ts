@@ -1,12 +1,12 @@
 import { getFontString, TEXT_VIEWPORT_PADDING } from "@excalidraw/common";
 import {
   dragNewTextElement, getEndpointBoundTextDragAnchor, getMinTextElementWidth,
-  normalizeText, refreshTextDimensions, Scene,
+  Scene,
 } from "@excalidraw/element";
 import { getTextMaxWrapWidth } from "@excalidraw/excalidraw/headless";
 import type { ExcalidrawTextElement } from "@excalidraw/element/types";
 import type { AppState } from "@excalidraw/excalidraw/types";
-import { nativeElementsMap } from "./coreAdapter";
+import { nativeTextLayout, type NativeTextLayout } from "./textLayout";
 import { createText, type Point, type SceneFile } from "./scene";
 
 export type NativeTextDraft = {
@@ -21,8 +21,7 @@ export function nativeTextWrapWidth(viewWidth: number, zoom: number) {
 export function beginNativeFreeText(at: Point, state: AppState, grid: number | null): NativeTextDraft {
   const start = grid && grid > 0 ? { x: Math.floor(at.x / grid) * grid, y: Math.floor(at.y / grid) * grid } : at;
   const seed = createText(start, "", state);
-  if (!grid) seed.y -= seed.fontSize * seed.lineHeight / 2;
-  return { seed, start };
+  return { seed: grid ? seed : { ...seed, y: seed.y - seed.fontSize * seed.lineHeight / 2 }, start };
 }
 
 /** The original drag solver chooses fixed-width mode and minimum size. Only
@@ -47,14 +46,9 @@ export function resizeNativeTextDraft(draft: NativeTextDraft, pointerX: number,
   } catch { return draft; } finally { scene.destroy(); }
 }
 
-export function layoutNativeTextDraft(scene: SceneFile, seed: ExcalidrawTextElement, value: string, maxWidth?: number) {
-  const originalText = normalizeText(value);
-  try {
-    const layout = refreshTextDimensions(seed, null, nativeElementsMap(scene), originalText, maxWidth);
-    if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite) ||
-        layout.width < 0 || layout.height <= 0) return null;
-    return { ...seed, ...layout, originalText, autoResize: layout.autoResize ?? seed.autoResize };
-  } catch { return null; }
+export function layoutNativeTextDraft(scene: SceneFile, seed: ExcalidrawTextElement, value: string, maxWidth?: number, wrappedBase?: NativeTextLayout) {
+  const layout = nativeTextLayout(scene, seed, value, maxWidth, wrappedBase);
+  return layout ? { ...seed, ...layout } : null;
 }
 
 export function nativeTextEditorMinWidth(element: Pick<ExcalidrawTextElement, "fontFamily" | "fontSize" | "lineHeight">) {

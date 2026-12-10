@@ -517,3 +517,5 @@ native and React peers, offline reload, cross-tab persistence, security and
 data preservation must be verified before switching production or deleting
 React. The user explicitly deferred running tests and builds; no claim that
 this draft passes any of these checks is made.
+
+- Native WYSIWYG now latches the original core wrap transition for the editing session, including new and endpoint-bound text; shortening text or resizing the viewport does not revert fixed-width mode. Shared layout adapter and regression fixture; stale caption previews are rejected before rendering. Tests/build not run in this session.

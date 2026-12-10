@@ -1233,3 +1233,5 @@ counterparts are replaced. A function's TypeScript type import from
 `@excalidraw/excalidraw/types` does not necessarily imply a React runtime
 dependency, but a runtime `Scene`/`App` requirement does demand proper
 adapter design rather than blind substitution.
+
+- Native WYSIWYG now latches the original core wrap transition for the editing session, including new and endpoint-bound text; shortening text or resizing the viewport does not revert fixed-width mode. Shared layout adapter and regression fixture; stale caption previews are rejected before rendering. Tests/build not run in this session.
