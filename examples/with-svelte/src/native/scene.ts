@@ -1,19 +1,17 @@
 import {
-  getTextAnchorRatios,
   hitElementItself,
   isUsingAdaptiveRadius,
   newEmbeddableElement,
   newStickyNoteElement,
-  measureText,
   newArrowElement,
   newElement,
   newFreeDrawElement,
   newLinearElement,
   newTextElement,
   normalizeText,
-  wrapText,
+  refreshTextDimensions,
 } from "@excalidraw/element";
-import { DEFAULT_STROKE_STREAMLINE, DEFAULT_STROKE_STREAMLINE_PRECISE, getFontString, getStrokeWidthByKey, ROUNDNESS } from "@excalidraw/common";
+import { DEFAULT_STROKE_STREAMLINE, DEFAULT_STROKE_STREAMLINE_PRECISE, getStrokeWidthByKey, ROUNDNESS } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 
 import type {
@@ -267,44 +265,55 @@ export const createText = (
     fontSize: state?.currentItemFontSize ?? 20, fontFamily: state?.currentItemFontFamily,
     textAlign: state?.currentItemTextAlign });
 
-/**
- * Preserve the original id, container metadata, index and custom fields.
- * Complex/bound text is intentionally not offered for native editing yet.
- */
-export function replaceText(
+/** Standalone text editing is safe only when the text does not own or
+ * participate in an external binding graph. The core text dimension solver
+ * may change its bounds; connected arrows require their own transaction. */
+export function canEditNativeStandaloneText(
   scene: SceneFile,
-  id: string,
+  element: ExcalidrawElement,
+): element is ExcalidrawTextElement {
+  return element.type === "text" && element.containerId === null &&
+    !element.isDeleted && !element.locked && !element.boundElements?.length &&
+    [element.x, element.y, element.width, element.height, element.angle, element.fontSize, element.lineHeight].every(Number.isFinite) &&
+    element.width > 0 && element.height > 0 && element.fontSize > 0 && element.lineHeight > 0 &&
+    scene.elements.filter(other => other.id === element.id).length === 1 &&
+    scene.elements.includes(element) &&
+    !scene.elements.some(other => other.id !== element.id && !other.isDeleted &&
+      (other.boundElements?.some(ref => ref.id === element.id) ||
+        (other.type === "text" && other.containerId === element.id) ||
+        (other.type === "arrow" && (other.startBinding?.elementId === element.id || other.endBinding?.elementId === element.id))));
+}
+
+/** Original React text editing also calls refreshTextDimensions. Reuse its
+ * wrapped-text metrics and rotation-aware alignment anchors for the live
+ * Svelte editor and committed document, without mutating the source. */
+export function getNativeStandaloneTextLayout(
+  scene: SceneFile,
+  element: ExcalidrawElement,
   value: string,
-): SceneFile {
-  return {
-    ...scene,
-    elements: scene.elements.map((element) => {
-      if (
-        element.id !== id ||
-        element.type !== "text" ||
-        element.locked ||
-        element.containerId
-      ) {
-        return element;
-      }
-      const originalText = normalizeText(value);
-      const font = getFontString(element);
-      const text = element.autoResize
-        ? originalText
-        : wrapText(originalText, font, Math.max(1, element.width));
-      const metrics = measureText(text, font, element.lineHeight);
-      const nextWidth = element.autoResize ? metrics.width : element.width;
-      const { x: ax, y: ay } = getTextAnchorRatios(element);
-      return updateNativeElement(element, {
-        text,
-        originalText,
-        x: element.x + (element.width - nextWidth) * ax,
-        y: element.y + (element.height - metrics.height) * ay,
-        width: nextWidth,
-        height: metrics.height,
-      });
-    }),
-  };
+) {
+  if (!canEditNativeStandaloneText(scene, element)) return null;
+  const originalText = normalizeText(value);
+  try {
+    const layout = refreshTextDimensions(element, null, nativeElementsMap(scene), originalText);
+    if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite) ||
+        layout.width < 0 || layout.height <= 0) return null;
+    return { ...layout, originalText, autoResize: layout.autoResize ?? element.autoResize };
+  } catch {
+    return null;
+  }
+}
+
+/** Preserve identity, metadata and source snapshots with one core revision. */
+export function replaceText(scene: SceneFile, id: string, value: string): SceneFile {
+  const element = scene.elements.find(el => el.id === id);
+  if (!element || !canEditNativeStandaloneText(scene, element)) return scene;
+  if (normalizeText(value) === (element.originalText ?? element.text)) return scene;
+  const layout = getNativeStandaloneTextLayout(scene, element, value);
+  if (!layout) return scene;
+  const updated = updateNativeElement(element, layout);
+  if (updated === element) return scene;
+  return { ...scene, elements: scene.elements.map(el => el === element ? updated : el) };
 }
 
 /**

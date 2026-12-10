@@ -62,6 +62,8 @@
     createShape,
     createFreeDraw,
     createText,
+    canEditNativeStandaloneText,
+    getNativeStandaloneTextLayout,
     replaceText,
     deleteById,
     isNativeShape,
@@ -930,6 +932,14 @@
     textAlign: ExcalidrawTextElement["textAlign"];
   } | null>(null);
 
+  // A standalone editing overlay follows the same rotation-aware core
+  // dimensions that will be adopted on submit. No document mutation on typing.
+  let standaloneTextLayout = $derived.by(() => {
+    if (!textEditor?.id || textEditor.boxId) return null;
+    const element = durableScene.elements.find(el => el.id === textEditor?.id);
+    return element ? getNativeStandaloneTextLayout(durableScene, element, textEditor.value) : null;
+  });
+
   const imageCache = new NativeImageCache();
 
   // Imported and newly inserted files are decoded lazily and cached by fileId.
@@ -1734,7 +1744,7 @@
           existing.containerId !== boxId) ||
         existing.locked ||
         existing.isDeleted ||
-        (!boxId && existing.angle !== 0))
+        (!boxId && !canEditNativeStandaloneText(editorSession.document, existing)))
     ) {
       return;
     }
@@ -1796,13 +1806,12 @@
     } else if (editor.id) {
       const existing = scene.elements.find((element) => element.id === editor.id);
       if (
-        existing?.type === "text" &&
-        !existing.locked &&
-        existing.containerId === null &&
+        existing && canEditNativeStandaloneText(durableScene, existing) &&
         value !== (existing.originalText ?? existing.text)
       ) {
-        commit(scene, replaceText(scene, editor.id, value));
-        setSelectedIds([editor.id]);
+        const next = replaceText(durableScene, editor.id, value);
+        if (next !== durableScene) commit(durableScene, next);
+        setSelectedIds(coreController.getSelectionUnit(editor.id, editingGroupId));
       }
     } else {
       const element = createText(editor.at, value, coreController.getAppState());
@@ -1850,7 +1859,7 @@
       const at = getPoint(event);
       const hit = event.altKey ? null : pickElement(scene.elements, at, 8 / zoom);
       if (!hit) void beginText(at);
-      else if (hit.type === "text" && !hit.containerId && !hit.locked && hit.angle === 0) void beginText({ x: hit.x, y: hit.y }, hit);
+      else if (canEditNativeStandaloneText(durableScene, hit)) void beginText({ x: hit.x, y: hit.y }, hit);
       else if (!hit.locked) void beginCaption(hit);
       return;
     }
@@ -1894,7 +1903,7 @@
       actions.execute("toggleLinearEditor");
       return;
     }
-    if (hit.type === "text" && hit.containerId === null && !hit.locked && hit.angle === 0) {
+    if (canEditNativeStandaloneText(durableScene, hit)) {
       void beginText({ x: hit.x, y: hit.y }, hit);
       return;
     }
@@ -3329,7 +3338,7 @@
             actions.execute("toggleLinearEditor");
             return;
           }
-        } else if (hit.type === "text" && hit.containerId === null && hit.angle === 0) {
+        } else if (canEditNativeStandaloneText(source, hit)) {
           event.preventDefault();
           void beginText({ x: hit.x, y: hit.y }, hit);
           return;
@@ -4246,19 +4255,22 @@
     {#if textEditor}
       <textarea
         class="text-input"
+        class:standalone-edit={!!standaloneTextLayout}
         bind:this={textInput}
         bind:value={textEditor.value}
         aria-label={t("helpDialog.editText")}
         placeholder={t("native.textPlaceholder")}
-        style:left={(textEditor.at.x * zoom + pan.x) + "px"}
-        style:top={(textEditor.at.y * zoom + pan.y) + "px"}
+        style:left={((standaloneTextLayout?.x ?? textEditor.at.x) * zoom + pan.x) + "px"}
+        style:top={((standaloneTextLayout?.y ?? textEditor.at.y) * zoom + pan.y) + "px"}
         style:font-size={(textEditor.fontSize * zoom) + "px"}
         style:font-family={getFontFamilyString({ fontFamily: textEditor.fontFamily })}
         style:line-height={String(textEditor.lineHeight)}
         style:text-align={textEditor.textAlign}
         style:transform={`rotate(${textEditor.angle}rad)`}
-        style:transform-origin="center"
-        style:width={textEditor.width === null ? undefined : (Math.max(180, textEditor.width * zoom + 8) + "px")}
+        style:transform-origin={standaloneTextLayout ? `${standaloneTextLayout.width * zoom / 2}px ${standaloneTextLayout.height * zoom / 2}px` : "center"}
+        style:width={standaloneTextLayout ? (Math.max(1, standaloneTextLayout.width * zoom) + 1 + "px") : textEditor.width === null ? undefined : (Math.max(180, textEditor.width * zoom + 8) + "px")}
+        style:height={standaloneTextLayout ? (Math.max(1, standaloneTextLayout.height * zoom) + 1 + "px") : undefined}
+        style:white-space={standaloneTextLayout?.autoResize ? "pre" : undefined}
         onpointerdown={(event) => event.stopPropagation()}
         onkeydown={textKeyDown}
         onblur={finishText}
@@ -4381,5 +4393,10 @@
     padding: 4px; border: 1px solid #6965db; border-radius: 3px;
     background: #fff; color: #20232b; font-family: sans-serif;
     line-height: 1.25; resize: both;
+  }
+  .native-viewport .text-input.standalone-edit {
+    box-sizing: border-box; min-width: 1px; min-height: 1px; max-width: none;
+    padding: 0; border: 0; outline: 1px solid #6965db; border-radius: 0;
+    resize: none; overflow: hidden;
   }
 </style>

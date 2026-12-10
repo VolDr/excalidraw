@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Rotation-aware standalone text editing — 2026-12-10
+
+- Native standalone text preview and commit now call original `refreshTextDimensions`, the same wrapped-text and rotation-aware alignment solver used by React's AppText. Removed the native hand-written anchor formula. Existing standalone text can be edited after rotation by double-click or Enter, and the live overlay tracks the original core layout and rotation origin.
+- Source snapshots remain immutable; editing one independent text commits one revision, unchanged input is a no-op, and the existing group selection scope is retained. Deleted, ambiguous, malformed, locked or externally bound text is rejected; bound-caption edits retain their separate shared path. Existing arrow-endpoint text requires a binding-aware transaction and is not included.
+- Added source-level regression fixtures for rotated anchors, matching core preview/commit, no-ops, duplicate/deleted and external-reference guards. No tests, builds, typecheck or CI executed. Full WYSIWYG caret, IME, viewport wrapping and browser acceptance remain open.
+
 ## Framed embed interaction and keyboard ownership — 2026-12-10
 
 - Double-click activation now uses validated frame ownership and respects the active group selection scope. Enter opens an eligible selected embed or its link editor; focused DOM buttons retain normal Space/Enter behavior instead of triggering canvas gestures.

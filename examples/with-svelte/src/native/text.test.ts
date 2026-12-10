@@ -1,7 +1,10 @@
 import { getFontString, getVerticalOffset } from "@excalidraw/common";
 import { describe, expect, it, vi } from "vitest";
 
-import { blankScene, createText, replaceText } from "./scene";
+import { blankScene, createText, getNativeStandaloneTextLayout, replaceText } from "./scene";
+import { getTextAnchorRatios, refreshTextDimensions } from "@excalidraw/element";
+import { pointFrom, pointRotateRads } from "@excalidraw/math";
+import { nativeElementsMap } from "./coreAdapter";
 import { paintNativeText, textDrawLines } from "./text";
 
 describe("native text parity", () => {
@@ -136,6 +139,43 @@ describe("native text parity", () => {
     expect(updated.height).toBeGreaterThan(0);
     expect(updated.lineHeight).toBe(fixed.lineHeight);
     expect(updated.fontFamily).toBe(fixed.fontFamily);
+  });
+
+  it("uses the original rotation-aware text layout for preview and commit", () => {
+    const original = createText({ x: 20, y: 30 }, "Small");
+    const rotated = { ...original, angle: (Math.PI / 4) as typeof original.angle };
+    const scene = { ...blankScene(), elements: [rotated] };
+    const value = "Longer text\nsecond line";
+    const core = refreshTextDimensions(rotated, null, nativeElementsMap(scene), value);
+    expect(core).toBeDefined();
+    const preview = getNativeStandaloneTextLayout(scene, rotated, value);
+    expect(preview).toMatchObject(core!);
+    const next = replaceText(scene, rotated.id, value);
+    expect(next.elements[0]).toMatchObject({ ...preview, angle: rotated.angle, id: rotated.id });
+    expect(next.elements[0].version).toBe(rotated.version + 1);
+    expect(scene.elements[0]).toBe(rotated);
+    expect(replaceText(scene, rotated.id, rotated.originalText)).toBe(scene);
+    const anchor = (el: typeof rotated) => {
+      const ratio = getTextAnchorRatios(el);
+      return pointRotateRads(
+        pointFrom(el.x + el.width * ratio.x, el.y + el.height * ratio.y),
+        pointFrom(el.x + el.width / 2, el.y + el.height / 2), el.angle,
+      );
+    };
+    const before = anchor(rotated);
+    const after = anchor(next.elements[0] as typeof rotated);
+    expect(after[0]).toBeCloseTo(before[0]);
+    expect(after[1]).toBeCloseTo(before[1]);
+  });
+
+  it("rejects deleted, ambiguous and externally referenced standalone text", () => {
+    const original = createText({ x: 0, y: 0 }, "Original");
+    const foreign = { ...createText({ x: 50, y: 50 }, "Foreign"), containerId: original.id };
+    for (const elements of [[{ ...original, isDeleted: true }], [original, original], [original, foreign]]) {
+      const scene = { ...blankScene(), elements };
+      expect(replaceText(scene, original.id, "Changed")).toBe(scene);
+      expect(getNativeStandaloneTextLayout(scene, elements[0], "Changed")).toBeNull();
+    }
   });
 
   it("does not rewrite locked or bound text and never paints a bound label", () => {
