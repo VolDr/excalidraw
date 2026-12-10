@@ -1,5 +1,16 @@
 # Svelte 5 migration strategy
 
+## Complex binding and transformation continuation — 2026-12-10
+
+Source changes on the migration branch:
+- Shared arrow stacking preserves complete contiguous group/caption blocks and frame scope; the native session validates the resulting permutation.
+- Frame resizing reconciles complete group and caption membership with the original frame algorithms, including side handles and selected frames in mixed transformations.
+- Endpoint deletion, duplication and keyboard movement share the original binding and polygon closure logic. Removed the native 128-vertex draft limit.
+- Existing-text caption binding transfers incoming arrows to the bindable owner and preserves group/frame scope; malformed and locked graphs are rejected.
+- The native editor now uses the original interactive renderer, device-specific transform hit-tests, and resize grab offsets instead of separate selection-marker drawing. Magic frames use the same resize path.
+- Added regression fixtures; full unit, build, typecheck, browser, collaboration and offline acceptance remain **unverified**. The production React entry remains untouched. CI configuration includes core typechecking, but no workflow run is reported for the current branch; local GitHub DNS access is unavailable in the execution environment.
+
+
 ## Atomic stacking for complex binding graphs — 2026-12-10
 
 - Both hosts now raise a complete arrow/caption/sibling-group stacking unit over the complete target unit within the common group scope. Frame membership is never changed by ordering; a framed child does not escape clipping and an external arrow can move over an entire target frame. Locked or noncontiguous moving units are rejected. Fractional indices are synchronized by the original core, and native adoption verifies the exact planned permutation and unchanged geometry.

@@ -1,5 +1,16 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Complex binding and transformation continuation — 2026-12-10
+
+Source changes on the migration branch:
+- Shared arrow stacking preserves complete contiguous group/caption blocks and frame scope; the native session validates the resulting permutation.
+- Frame resizing reconciles complete group and caption membership with the original frame algorithms, including side handles and selected frames in mixed transformations.
+- Endpoint deletion, duplication and keyboard movement share the original binding and polygon closure logic. Removed the native 128-vertex draft limit.
+- Existing-text caption binding transfers incoming arrows to the bindable owner and preserves group/frame scope; malformed and locked graphs are rejected.
+- The native editor now uses the original interactive renderer, device-specific transform hit-tests, and resize grab offsets instead of separate selection-marker drawing. Magic frames use the same resize path.
+- Added regression fixtures; full unit, build, typecheck, browser, collaboration and offline acceptance remain **unverified**. The production React entry remains untouched. CI configuration includes core typechecking, but no workflow run is reported for the current branch; local GitHub DNS access is unavailable in the execution environment.
+
+
 ## Mixed frame selection and descendant drag — 2026-12-10
 
 - Original shared drag now expands the full live frame ownership closure before resolving attached elbow movement. Imported nested frame descendants move once; selected ordinary shapes and frames can coexist, and doubly anchored elbows remain attached when their external anchors do not move.

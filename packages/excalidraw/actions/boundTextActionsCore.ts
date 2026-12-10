@@ -210,6 +210,7 @@ export const bindTextToContainer = (
   container: NonDeleted<ExcalidrawTextContainer>,
   app: SceneActionHost,
 ): ActionResult => {
+  if (!getCoreTextBindingPair(elements, [textElement.id, container.id])) return false;
   const stickyInk = getStickyNoteInk(textElement, container);
   const map = app.scene.getNonDeletedElementsMap();
   const incoming = [...(textElement.boundElements ?? [])];

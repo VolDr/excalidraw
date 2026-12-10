@@ -1,6 +1,6 @@
 import { CoreEditorSession, getTransformHandles } from "@excalidraw/element";
 
-import type { ExcalidrawFrameElement } from "@excalidraw/element/types";
+import type { ExcalidrawFrameLikeElement } from "@excalidraw/element/types";
 
 import { nativeElementsMap } from "./coreAdapter";
 import { reconcileNativeResizedFrameMembership } from "./frameMembership";
@@ -12,9 +12,9 @@ const cornerHandles: NativeFrameHandle[] = ["nw", "ne", "sw", "se", "n", "s", "e
 
 const eligibleFrame = (
   scene: SceneFile, id: string,
-): ExcalidrawFrameElement | null => {
+): ExcalidrawFrameLikeElement | null => {
   const item = scene.elements.find((e) => e.id === id);
-  if (!item || item.type !== "frame" || item.isDeleted || item.locked ||
+  if (!item || (item.type !== "frame" && item.type !== "magicframe") || item.isDeleted || item.locked ||
       item.angle !== 0 ||
       ![item.x, item.y, item.width, item.height].every(Number.isFinite) ||
       item.width <= 0 || item.height <= 0) return null;
