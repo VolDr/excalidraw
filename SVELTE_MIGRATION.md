@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Complex selection action parity — 2026-12-10
+
+- Native UI group/ungroup, z-order, alignment/distribution and property commands now resolve complete logical roots in the actual group-editing scope rather than legacy independent-shape/closed-graph whitelists. Original action predicates and atomic adoption remain authoritative; locked and partial selected groups are rejected. The original alignment buckets allow subgroups inside a single selected group. Typography exposes eligible reciprocal captions and rotated/fixed-width standalone text. Legacy standalone adapter exports remain for older consumers/tests, not these UI command paths.
+- Added source-level scope, selection and typography fixtures. Runtime acceptance not executed.
+
 ## Complex arrow caption dragging — 2026-12-10
 
 - Selected ordinary and orthogonal arrow labels now use the original `LinearElementEditor.handleBoundTextDragging` inside the shared document preview transaction. The arrow geometry and bindings remain unchanged; only the reciprocal label's path position moves. Existing vertex, focus and segment handles retain precedence, and foreground hits block the label grab. Cancellation and undo/redo use the existing gesture transaction lifecycle.

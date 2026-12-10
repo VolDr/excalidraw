@@ -48,12 +48,13 @@
     missingNativeImportedOrbitBindings,
     repairNativeImportedOrbitBindings,
   } from "./native/importedOrbitRepair";
-  import { canMoveNativeLayer, type NativeLayerMove } from "./native/zOrder";
+  import type { NativeLayerMove } from "./native/zOrder";
+  import { nativeGraphSelection, nativeGraphLayoutUnits, nativeGraphStyleTargets, nativeGraphTypographyTargets } from "./native/graphSelection";
   import { type NativeViewportFit } from "./native/viewport";
-  import { canLayoutNativeSelection, nativeLayoutUnitCount, type NativeLayoutAction } from "./native/layout";
+  import type { NativeLayoutAction } from "./native/layout";
   import { editNativeCaption, nativeCaptionTarget, previewNativeCaption } from "./native/stickyNotes";
-  import { nativeStyleTarget, nativeStyleTargets, nativeArrowheadTargets, type NativeStyleChange } from "./native/styles";
-  import { nativeTypographyTargets, type NativeTypographyChange } from "./native/textStyles";
+  import { nativeArrowheadTargets, type NativeStyleChange } from "./native/styles";
+  import type { NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
   import {
     addNativeImage,
@@ -108,11 +109,6 @@
     rectangleBetween,
   } from "./native/selection";
   import { copyNativeSelection, cutNativeSelection, pasteNativeSelection } from "./native/clipboard";
-  import {
-    editableSelection,
-    canGroupNativeSelection,
-    safeGroupMembers,
-  } from "./native/groups";
 
   import {
     groupHandleLocations,
@@ -402,13 +398,14 @@
       element.id === selectedId && element.type === "frame" && !element.isDeleted
     ) as ExcalidrawFrameElement | undefined
   );
-  let layoutAvailable = $derived(canLayoutNativeSelection(durableScene, selectedIds));
-  let layoutUnits = $derived(nativeLayoutUnitCount(durableScene, selectedIds));
-  let layerAvailable = $derived(canMoveNativeLayer(durableScene, selectedIds));
-  let styleTargets = $derived(nativeStyleTargets(durableScene, selectedIds, editingGroupId));
+  let graphSelection = $derived(nativeGraphSelection(durableScene, selectedIds, editingGroupId));
+  let layoutUnits = $derived(nativeGraphLayoutUnits(durableScene, selectedIds, editingGroupId));
+  let layoutAvailable = $derived(layoutUnits >= 2);
+  let layerAvailable = $derived(!!graphSelection);
+  let styleTargets = $derived(nativeGraphStyleTargets(durableScene, selectedIds, editingGroupId));
   let styleTarget = $derived(styleTargets[0] ?? null);
   let arrowheadTargets = $derived(nativeArrowheadTargets(durableScene, selectedIds, appState.selectedGroupIds));
-  let typographyTargets = $derived(nativeTypographyTargets(durableScene, selectedIds, editingGroupId));
+  let typographyTargets = $derived(nativeGraphTypographyTargets(durableScene, selectedIds, editingGroupId));
   let typographyTarget = $derived(typographyTargets[0] ?? null);
   function commonValue<T, V>(targets: readonly T[], get: (target: T) => V): V | undefined {
     const first = targets[0];
@@ -1329,30 +1326,34 @@
       if (name === "copyText") return probablySupportsClipboardWriteText && roots.some(el => el.type === "text" || el.boundElements?.some(ref => ref.type === "text"));
       if (name === "selectAllElementsInFrame" || name === "removeAllElementsFromFrame") return roots.length === 1 && roots[0].type === "frame" && !roots[0].locked &&
         (name !== "removeAllElementsFromFrame" || !document.elements.some(el => !el.isDeleted && el.frameId === roots[0].id && el.locked));
-      if (name === "wrapSelectionInFrame") return !state.editingGroupId && roots.length > 0 && roots.length === ids.length &&
-        roots.every(el => !el.locked && !el.frameId && el.type !== "frame") && editableSelection(document, ids).length === ids.length;
+      if (name === "wrapSelectionInFrame") return !state.editingGroupId && !!nativeGraphSelection(document, ids) &&
+        roots.every(el => !el.frameId && el.type !== "frame" && el.type !== "magicframe");
       if (name === "bindText") return !state.editingGroupId && roots.length === 2 && roots.every(el => !el.locked && !el.groupIds.length && !el.frameId && !el.boundElements?.length) &&
         roots.some(el => el.type === "text" && !el.containerId) && roots.some(isValidTextContainer);
       if (name === "unbindText") return roots.length === 1 && !!nativeCaptionTarget(document, roots[0]);
-      if (name === "wrapTextInContainer") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "text" && !el.containerId);
-      if (name === "autoResize") return roots.length === 1 && roots[0].type === "text" && !roots[0].autoResize && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId);
-      if (name === "togglePolygon") return roots.length > 0 && nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "line");
-      if (name === "cropEditor") return roots.length === 1 && roots[0].type === "image" && !!nativeStyleTarget(document, roots[0].id, state.editingGroupId) && !!roots[0].fileId && !!imageCache.get(roots[0].fileId);
+      if (name === "wrapTextInContainer") return roots.length > 0 && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "text" && !el.containerId);
+      if (name === "autoResize") return roots.length === 1 && roots[0].type === "text" && !roots[0].autoResize && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === 1;
+      if (name === "togglePolygon") return roots.length > 0 && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === ids.length && roots.every(el => el.type === "line");
+      if (name === "cropEditor") return roots.length === 1 && roots[0].type === "image" && nativeGraphStyleTargets(document, ids, state.editingGroupId).length === 1 && !!roots[0].fileId && !!imageCache.get(roots[0].fileId);
       if (name === "copyStyles") return roots.length === 1;
-      if (name === "pasteStyles") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
+      if (name === "pasteStyles") return nativeGraphStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
       if (name === "undo") return undoAvailable;
       if (name === "redo") return redoAvailable;
       if (["zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport"].includes(name)) {
         return viewSize.x > 0 && viewSize.y > 0 && (!name.startsWith("zoomToFit") || document.elements.some(el => !el.isDeleted));
       }
       if (name === "duplicateSelection" || name === "deleteSelectedElements") return canMutateCoreSelection(document.elements, ids, state.selectedGroupIds);
-      if (name === "flipHorizontal" || name === "flipVertical") return nativeStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
-      if (name === "group") return !state.editingGroupId && canGroupNativeSelection(document, ids);
-      if (name === "ungroup") return !state.editingGroupId && roots.length > 0 && editableSelection(document, ids).length === ids.length &&
-        roots.every((el) => !el.locked && el.groupIds.length && safeGroupMembers(document, el.groupIds.at(-1)!).length > 0);
+      if (name === "flipHorizontal" || name === "flipVertical") return nativeGraphStyleTargets(document, ids, state.editingGroupId).length === ids.length && ids.length > 0;
+      if (name === "group" || name === "ungroup") {
+        const scope = nativeGraphSelection(document, ids, state.editingGroupId);
+        if (!scope) return false;
+        // The original action owns regrouping, z-order and frame membership.
+        return name === "group" ? scope.roots.length >= 2 :
+          Object.keys(scope.selectedGroupIds).length > 0;
+      }
       if (["changeFontFamily", "changeFontSize", "increaseFontSize", "decreaseFontSize", "changeTextAlign", "changeVerticalAlign"].includes(name)) {
         if (!ids.length && state.activeTool.type === "text") return ["changeFontFamily", "changeFontSize", "changeTextAlign"].includes(name);
-        return nativeTypographyTargets(document, ids, state.editingGroupId).length > 0;
+        return nativeGraphTypographyTargets(document, ids, state.editingGroupId).length > 0;
       }
       if (["changeStrokeColor", "changeBackgroundColor", "changeFillStyle", "changeStrokeWidth", "changeSloppiness", "changeStrokeStyle", "changeOpacity", "changeRoundness", "changeArrowhead", "changeArrowType", "changeFreedrawMode"].includes(name)) {
         if (!ids.length && drawingTools.has(state.activeTool.type)) {
@@ -1361,21 +1362,21 @@
           return true;
         }
         if (name === "changeArrowhead") return nativeArrowheadTargets(document, ids, state.selectedGroupIds).length > 0;
-        const targets = nativeStyleTargets(document, ids, state.editingGroupId);
+        const targets = nativeGraphStyleTargets(document, ids, state.editingGroupId);
         if (!targets.length) return false;
         if (name === "changeArrowType") return targets.every(el => el.type === "arrow");
         if (name === "changeFreedrawMode") return targets.every(el => el.type === "freedraw");
         return true;
       }
-      if (["sendBackward", "bringForward", "sendToBack", "bringToFront"].includes(name)) return canMoveNativeLayer(document, ids);
-      if (name.startsWith("align")) return canLayoutNativeSelection(document, ids);
-      if (name.startsWith("distribute")) return nativeLayoutUnitCount(document, ids) >= 3;
+      if (["sendBackward", "bringForward", "sendToBack", "bringToFront"].includes(name)) return !!nativeGraphSelection(document, ids, state.editingGroupId);
+      if (name.startsWith("align")) return nativeGraphLayoutUnits(document, ids, state.editingGroupId) >= 2;
+      if (name.startsWith("distribute")) return nativeGraphLayoutUnits(document, ids, state.editingGroupId) >= 3;
       if (name === "toggleElementLock") {
         // Room wire messages do not currently synchronize temporary lock
         // group metadata. Keep locking there to a single independent root.
         return roots.length > 0 && !state.editingGroupId &&
           (!collaborative || (roots.length === 1 && !roots[0].groupIds.length && roots[0].type !== "frame")) &&
-          roots.every((el) => !el.locked && editableSelection(document, ids).includes(el.id));
+          !!nativeGraphSelection(document, ids, state.editingGroupId);
       }
       if (name === "unlockAllElements") return !ids.length && document.elements.some((el) => !el.isDeleted && el.locked);
       return true;
@@ -1748,7 +1749,7 @@
       finishCropMode();
       return;
     }
-    const element = nativeStyleTarget(scene, selectedId, editingGroupId);
+    const element = selectedId ? nativeGraphStyleTargets(scene, [selectedId], editingGroupId)[0] : null;
     if (element?.type !== "image" || !element.fileId || !imageCache.get(element.fileId)) return;
     actions.execute("cropEditor");
     viewport.focus({ preventScroll: true });
@@ -2033,7 +2034,7 @@
     }
     if (hit.type === "image") {
       setSelectedIds([hit.id]);
-      const element = nativeStyleTarget(scene, hit.id, editingGroupId);
+      const element = nativeGraphStyleTargets(scene, [hit.id], editingGroupId)[0];
       if (element?.type === "image" && element.fileId && imageCache.get(element.fileId)) {
         coreController.setAppState({ croppingElementId: element.id, isCropping: false });
       }
@@ -3934,8 +3935,8 @@
       >{t("labels.arrowtype_elbowed")}</button>
     {/if}
     <button disabled={!selectedIds.length} onclick={duplicate} title={t("labels.duplicateSelection")}>{t("labels.duplicateSelection")}</button>
-    <button disabled={selectedIds.length < 2 || !!editingGroupId} onclick={groupSelected} title={t("labels.group")}>{t("labels.group")}</button>
-    <button disabled={!selectedIds.length || !!editingGroupId} onclick={ungroupSelected} title={t("labels.ungroup")}>{t("labels.ungroup")}</button>
+    <button disabled={!graphSelection || graphSelection.roots.length < 2} onclick={groupSelected} title={t("labels.group")}>{t("labels.group")}</button>
+    <button disabled={!graphSelection || !Object.keys(graphSelection.selectedGroupIds).length} onclick={ungroupSelected} title={t("labels.ungroup")}>{t("labels.ungroup")}</button>
     {#if editingGroupId}
       <button
         onclick={() => {

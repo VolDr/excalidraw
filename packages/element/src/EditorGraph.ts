@@ -1,5 +1,6 @@
 import { validateElbowPoints } from "./elbowArrow";
-import type { ExcalidrawElement } from "./types";
+import { isNonDeletedElement, isFrameLikeElement, isBoundToContainer } from "./typeChecks";
+import type { ExcalidrawElement, NonDeletedExcalidrawElement } from "./types";
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -191,4 +192,55 @@ export function canMutateCoreSelection(
     }
   }
   return true;
+}
+
+/** Resolve complete logical roots in the active group scope. External arrow
+ * links, captions, nested groups and frame membership are not selection
+ * eligibility restrictions. The original action still decides its operation
+ * and validates the resulting graph before adoption. */
+export function resolveCoreMutationSelection(
+  elements: readonly ExcalidrawElement[],
+  selectedIds: readonly string[],
+  editingGroupId: string | null = null,
+): { roots: NonDeletedExcalidrawElement[]; selectedGroupIds: Record<string, boolean> } | null {
+  const ids = new Set(selectedIds);
+  if (!ids.size || ids.size !== selectedIds.length ||
+      new Set(elements.map(el => el.id)).size !== elements.length) return null;
+  const live = elements.filter(isNonDeletedElement);
+  const byId = new Map(live.map(el => [el.id, el]));
+  const roots = live.filter(el => ids.has(el.id));
+  if (roots.length !== ids.size || roots.some(el => el.locked || isBoundToContainer(el))) return null;
+  const selectedGroupIds: Record<string, boolean> = Object.create(null);
+  for (const root of roots) {
+    const ancestry = root.groupIds;
+    if (new Set(ancestry).size !== ancestry.length) return null;
+    const scope = editingGroupId ? ancestry.indexOf(editingGroupId) : ancestry.length;
+    if (scope < 0) return null;
+    if (scope > 0) selectedGroupIds[ancestry[scope - 1]] = true;
+  }
+  // Imported group members must agree about the selected group's ancestry.
+  for (const groupId of Object.keys(selectedGroupIds)) {
+    const members = live.filter(el => el.groupIds.includes(groupId));
+    if (members.filter(el => !isBoundToContainer(el)).length < 2) return null;
+    const outer = members[0].groupIds.slice(members[0].groupIds.indexOf(groupId) + 1);
+    if (members.some(el => new Set(el.groupIds).size !== el.groupIds.length ||
+        !same(outer, el.groupIds.slice(el.groupIds.indexOf(groupId) + 1)))) return null;
+  }
+  if (!canMutateCoreSelection(elements, selectedIds, selectedGroupIds)) return null;
+  // Frame children are implicit members of geometry actions; selecting both
+  // a frame and one of its descendants does not produce two logical roots.
+  const logical = roots.filter(root => {
+    const visited = new Set([root.id]);
+    let owner = root.frameId;
+    while (owner) {
+      if (visited.has(owner)) return true;
+      visited.add(owner);
+      const frame = byId.get(owner);
+      if (!frame || !isFrameLikeElement(frame)) break;
+      if (ids.has(owner)) return false;
+      owner = frame.frameId;
+    }
+    return true;
+  });
+  return { roots: logical, selectedGroupIds };
 }
