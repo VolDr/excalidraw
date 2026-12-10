@@ -105,3 +105,5 @@ export { fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor } 
 export { finalizeRecognizedShape } from "./components/drawShapeCore";
 
 export { getEditableCaption, editDocumentCaption } from "./actions/captionEditingCore";
+
+export { changeTextIndentation } from "./wysiwyg/textIndentation";

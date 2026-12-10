@@ -64,7 +64,8 @@ export function editDocumentCaption<TDoc extends CoreEditorDocumentLike>(documen
   if (!note || !isValidTextContainer(note)) return document;
   const label = getEditableCaption(document, note);
   if (label === undefined) return document;
-  const originalText = normalizeText(value.trimEnd());
+  const normalized = normalizeText(value);
+  const originalText = normalized.trim() ? normalized : "";
   if ((!label && !originalText) || label?.originalText === originalText) return document;
   const tx = new DocumentActionTransaction(document.elements, state);
   try {

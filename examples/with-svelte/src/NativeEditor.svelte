@@ -14,7 +14,7 @@
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -1778,7 +1778,9 @@
       lineHeight: existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily),
       textAlign: existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign,
     };
+    const session = textEditor;
     await tick();
+    if (textEditor !== session) return;
     textInput?.focus();
     textInput?.select();
   }
@@ -1789,7 +1791,7 @@
       return;
     }
     textEditor = null;
-    const value = editor.value.trimEnd();
+    const value = editor.value;
     if (editor.epoch !== documentEpoch || editor.interaction !== interactionEpoch || appState.viewModeEnabled) return;
     const source = editor.id ? durableScene.elements.find(el => el.id === editor.id && !el.isDeleted && !el.locked) : null;
     if (editor.id && (!source || source.version !== editor.sourceVersion || source.versionNonce !== editor.sourceNonce)) return;
@@ -1823,16 +1825,27 @@
   }
 
   function textKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      textEditor = null;
-      event.stopPropagation();
-      return;
-    }
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.stopPropagation();
+    // IME candidate selection must never submit the document or insert tabs.
+    if (event.isComposing || event.keyCode === 229 || !textEditor) return;
+    const cmd = event.ctrlKey || event.metaKey;
+    if (event.key === "Escape" || (event.key === "Enter" && cmd)) {
       event.preventDefault();
       finishText();
+      viewport?.focus({ preventScroll: true });
+    } else if (event.key === "Tab" || (cmd && (event.code === "BracketLeft" || event.code === "BracketRight"))) {
+      event.preventDefault();
+      const input = event.currentTarget as HTMLTextAreaElement;
+      const next = changeTextIndentation(input, event.shiftKey || event.code === "BracketLeft");
+      textEditor.value = next.value;
+      input.value = next.value;
+      input.setSelectionRange(next.selectionStart, next.selectionEnd);
+    } else if (cmd && !event.altKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      finishText();
+      onSaveDocument?.(coreController.getAppState().name ?? undefined, event.shiftKey);
+      viewport?.focus({ preventScroll: true });
     }
-    event.stopPropagation();
   }
 
   async function beginCaption(owner: ExcalidrawElement) {
@@ -4258,6 +4271,8 @@
         class:standalone-edit={!!standaloneTextLayout}
         bind:this={textInput}
         bind:value={textEditor.value}
+        dir="auto"
+        spellcheck={false}
         aria-label={t("helpDialog.editText")}
         placeholder={t("native.textPlaceholder")}
         style:left={((standaloneTextLayout?.x ?? textEditor.at.x) * zoom + pan.x) + "px"}

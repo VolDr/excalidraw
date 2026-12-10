@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Shared text commands and input lifecycle — 2026-12-10
+
+- Extracted multiline indentation/outdent from the React WYSIWYG into a pure shared helper used by React and Svelte, including exact selection offsets for partially indented lines. Native Tab, Shift+Tab and Ctrl/Cmd+brackets now edit the text instead of leaving the editor.
+- Svelte keyboard submission follows the original Escape and Ctrl/Cmd+Enter behavior, protects active IME candidate selection, handles Ctrl/Cmd+S and uses automatic text direction. Existing and bound text preserve intentional trailing whitespace; whitespace-only submissions remain deletion/no-op requests. Stale asynchronous focus is guarded.
+- Added shared indentation regression tests. This is source-level behavior; the full DOM caret-following/viewport wrapping and browser acceptance remain open. No repository tests, builds or CI were executed.
+
 ## Browser acceptance harness alignment — 2026-12-10
 
 - Updated the browser smoke to select its locale explicitly, drive the current original file-picker fallback and Save As actions, and validate canonical Excalidraw clipboard data. Undo assertions distinguish document content/order from regenerated revision/index metadata and tombstones.
