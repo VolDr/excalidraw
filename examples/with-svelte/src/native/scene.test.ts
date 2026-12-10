@@ -15,6 +15,10 @@ import {
   unsupportedCount,
 } from "./scene";
 import { SceneHistory } from "./history";
+import { editDocumentCaption, getDefaultAppState } from "@excalidraw/excalidraw/headless";
+import { getTextElementWithAccuratePosition } from "@excalidraw/element";
+import { nativeElementsMap } from "./coreAdapter";
+import { createNativeFrameWithCore } from "./frames";
 
 describe("native scene compatibility", () => {
   it("round-trips imported unknown elements and embedded binary files", () => {
@@ -137,5 +141,24 @@ describe("native scene compatibility", () => {
     expect(() =>
       parseScene('{"type":"excalidraw","elements":[null]}'),
     ).toThrow();
+  });
+});
+
+describe("complex scene hit testing", () => {
+  it("picks the arrow via its caption, not via a second editable text element", () => {
+    const arrow = createShape("arrow", { x: 20, y: 40 }, { x: 340, y: 40 });
+    const scene = editDocumentCaption({ ...blankScene(), elements: [arrow] }, arrow.id, "Caption", getDefaultAppState());
+    const label = scene.elements.find(el => el.type === "text");
+    if (!label || label.type !== "text") throw Error("Expected label");
+    const positioned = getTextElementWithAccuratePosition(label, nativeElementsMap(scene));
+    expect(pickElement(scene.elements, { x: positioned.x + positioned.width / 2, y: positioned.y + 2 }, 0)?.id).toBe(arrow.id);
+  });
+  it("does not pick the clipped portion of a frame child", () => {
+    const child = createShape("rectangle", { x: 20, y: 20 }, { x: 80, y: 80 });
+    const frame = createNativeFrameWithCore({ ...blankScene(), elements: [child] }, { x: 0, y: 0 }, { x: 100, y: 100 });
+    if (!frame) throw Error("Expected frame");
+    const elements = frame.scene.elements.map(el => el.id === child.id ? { ...el, x: 70, width: 100 } : el);
+    expect(pickElement(elements, { x: 130, y: 50 })?.id).not.toBe(child.id);
+    expect(pickElement(elements, { x: 85, y: 50 })?.id).toBe(child.id);
   });
 });

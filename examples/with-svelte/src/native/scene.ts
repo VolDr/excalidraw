@@ -1,5 +1,7 @@
 import {
   hitElementItself,
+  getElementBounds,
+  isFrameLikeElement,
   isUsingAdaptiveRadius,
   newEmbeddableElement,
   newStickyNoteElement,
@@ -476,6 +478,7 @@ export function hitTest(
     return false;
   }
   const map = elementsMap ?? new Map([[element.id, element]]) as ElementsMap;
+  if (!isNativePointVisibleInFrames(element, point, map)) return false;
   return hitElementItself({
     point: pointFrom<GlobalPoint>(point.x, point.y),
     element,
@@ -483,6 +486,22 @@ export function hitTest(
     elementsMap: map,
     overrideShouldTestInside: element.type !== "frame",
   });
+}
+
+/** Clip picking to every enclosing frame, including imported nested frames. */
+function isNativePointVisibleInFrames(element: ExcalidrawElement, point: Point, map: ElementsMap): boolean {
+  const visited = new Set([element.id]);
+  let frameId = element.frameId;
+  while (frameId) {
+    if (visited.has(frameId)) return false;
+    visited.add(frameId);
+    const frame = map.get(frameId);
+    if (!frame || frame.isDeleted || !isFrameLikeElement(frame)) break;
+    const [x1, y1, x2, y2] = getElementBounds(frame, map);
+    if (point.x < x1 || point.x > x2 || point.y < y1 || point.y > y2) return false;
+    frameId = frame.frameId;
+  }
+  return true;
 }
 
 export function pickElement(
@@ -493,6 +512,17 @@ export function pickElement(
   const elementsMap = nativeElementsMap({ elements });
   for (let i = elements.length - 1; i >= 0; i--) {
     const element = elements[i];
+    // Bound text is selected via its owner but occupies its own render slot.
+    // In particular, the label of an arrow need not overlap its stroke.
+    if (!element.isDeleted && element.type === "text" && element.containerId &&
+        !element.locked && isNativePointVisibleInFrames(element, point, elementsMap)) {
+      const owner = elementsMap.get(element.containerId);
+      if (owner && isNativeShape(owner) && !owner.locked &&
+          owner.boundElements?.some(ref => ref.type === "text" && ref.id === element.id) &&
+          isNativePointVisibleInFrames(owner, point, elementsMap) &&
+          hitElementItself({ point: pointFrom<GlobalPoint>(point.x, point.y), element,
+            threshold: tolerance, elementsMap, overrideShouldTestInside: true })) return owner;
+    }
     if (hitTest(element, point, tolerance, elementsMap)) {
       return element;
     }

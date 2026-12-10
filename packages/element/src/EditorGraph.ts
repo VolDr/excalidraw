@@ -1,5 +1,5 @@
 import { validateElbowPoints } from "./elbowArrow";
-import { isFrameLikeElement, isBoundToContainer } from "./typeChecks";
+import { isFrameLikeElement, isBoundToContainer, isBindableElement } from "./typeChecks";
 import { isNonDeletedElement } from ".";
 import type { ExcalidrawElement, NonDeletedExcalidrawElement } from "./types";
 
@@ -53,12 +53,17 @@ export const getCoreGraphDefects = (
         if (!binding) continue;
         const target = byId.get(binding.elementId);
         if (
-          !target ||
+          !isBindableElement(target) ||
           !target.boundElements?.some((ref) =>
             ref.type === "arrow" && ref.id === element.id
           )
         ) {
           defects.add(`arrow:${element.id}:${end}:${binding.elementId}`);
+        }
+        if (!Array.isArray(binding.fixedPoint) || binding.fixedPoint.length !== 2 ||
+            !binding.fixedPoint.every(Number.isFinite) ||
+            !["inside", "orbit"].includes(binding.mode)) {
+          defects.add(`arrow-binding-data:${element.id}:${end}`);
         }
       }
     }

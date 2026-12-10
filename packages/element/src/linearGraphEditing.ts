@@ -17,7 +17,7 @@ export function canEditCoreLinearGraph<T extends ExcalidrawElement>(
   elements: readonly ExcalidrawElement[], element: T,
 ): element is T & ExcalidrawLinearElement {
   if (!isLinearElement(element) || isElbowArrow(element) || element.isDeleted || element.locked ||
-      element.points.length < 2 || element.points.length > 128 ||
+      element.points.length < 2 ||
       ![element.x, element.y, element.width, element.height, element.angle].every(Number.isFinite) ||
       element.width < 0 || element.height < 0 ||
       !element.points.every(p => p.length === 2 && p.every(Number.isFinite))) return false;
@@ -65,7 +65,7 @@ export function canEditCoreElbowGraph<T extends ExcalidrawElement>(
   elements: readonly ExcalidrawElement[], element: T,
 ): element is T & ExcalidrawElbowArrowElement {
   if (!isElbowArrow(element) || element.isDeleted || element.locked || element.angle !== 0 ||
-      element.points.length < 2 || element.points.length > 128 ||
+      element.points.length < 2 ||
       ![element.x, element.y, element.width, element.height].every(Number.isFinite) ||
       element.width < 0 || element.height < 0 ||
       !element.points.every(p => p.length === 2 && p.every(Number.isFinite)) ||
@@ -202,7 +202,7 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
       point: LinearElementEditor.createPointAt(element, map, p.x, p.y, null),
     }])));
   } else if (edit.kind === "insert") {
-    if (!Number.isInteger(edit.segment) || edit.segment < 0 || edit.segment >= before.length - 1 || before.length >= 128) return false;
+    if (!Number.isInteger(edit.segment) || edit.segment < 0 || edit.segment >= before.length - 1) return false;
     const middle = LinearElementEditor.getSegmentMidPoint(element, edit.segment + 1, map);
     expected = [...before.slice(0, edit.segment + 1), middle, ...before.slice(edit.segment + 1)];
     LinearElementEditor.insertPointAtSegment(element, scene, edit.segment + 1, middle, null);
@@ -268,9 +268,9 @@ function editCoreElbowGraph(
     if (previous && scene.getNonDeletedElement(previous.elementId)?.locked) return false;
     const otherField = edit.end === "start" ? "endBinding" : "startBinding";
     const opposite = JSON.stringify(arrow[otherField]);
-    // The original elbow solver does not support a route with both ends
-    // fixed to the same target in every fixed-segment configuration.
-    if (target && target.id === arrow[otherField]?.elementId) return false;
+    // Both endpoints may attach to the same element. The original binding
+    // primitives deduplicate the reciprocal arrow reference; accept only
+    // the orthogonal, finite result validated by canEditCoreElbowGraph.
     if (previous) unbindBindingElement(arrow, edit.end, scene);
     const index = edit.end === "start" ? 0 : arrow.points.length - 1;
     const point = LinearElementEditor.createPointAt(

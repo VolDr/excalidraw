@@ -4,6 +4,7 @@ import type { NullableGridSize } from "@excalidraw/excalidraw/types";
 
 import { blankScene, createShape } from "./scene";
 import { createNativeFrameWithCore } from "./frames";
+import { convertArrowToElbow } from "./lines";
 import { editDocumentCaption, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import { indexInsertedNativeElements } from "./ordering";
 
@@ -343,6 +344,26 @@ describe("imported nested frame geometry", () => {
       expect(next.elements.find(el => el.id === other.id)).toBe(other);
       const mixed = session.previewDragDocument(original, [outer.frame.id, child.id], 25, 30);
       expect(mixed.elements.find(el => el.id === child.id)?.x).toBe(child.x + 25);
+    } finally { session.destroy(); }
+  });
+});
+
+ describe("shared same-target elbow bindings", () => {
+  it("uses one reciprocal reference for two endpoints and preserves it when one end detaches", () => {
+    const target = createShape("rectangle", { x: 100, y: 100 }, { x: 260, y: 240 });
+    const arrow = createShape("arrow", { x: 40, y: 120 }, { x: 330, y: 220 });
+    const original = convertArrowToElbow({ ...blankScene(), elements: [target, arrow] }, arrow.id);
+    const session = new CoreEditorSession(original);
+    try {
+      const start = session.previewLinearDocument(original, arrow.id, { kind: "elbow-endpoint", end: "start", pointer: { x: 100, y: 140 }, bindingEnabled: true, midpoint: false });
+      const both = session.previewLinearDocument(start, arrow.id, { kind: "elbow-endpoint", end: "end", pointer: { x: 260, y: 210 }, bindingEnabled: true, midpoint: false });
+      expect(both).not.toBe(start);
+      const linked = both.elements.find(el => el.id === arrow.id);
+      expect(linked).toMatchObject({ startBinding: { elementId: target.id }, endBinding: { elementId: target.id } });
+      expect(both.elements.find(el => el.id === target.id)?.boundElements).toEqual([{ id: arrow.id, type: "arrow" }]);
+      const detached = session.previewLinearDocument(both, arrow.id, { kind: "elbow-endpoint", end: "end", pointer: { x: 350, y: 300 }, bindingEnabled: false, midpoint: false });
+      expect(detached.elements.find(el => el.id === arrow.id)).toMatchObject({ startBinding: { elementId: target.id }, endBinding: null });
+      expect(detached.elements.find(el => el.id === target.id)?.boundElements).toEqual([{ id: arrow.id, type: "arrow" }]);
     } finally { session.destroy(); }
   });
 });

@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Complex endpoint and caption selection — 2026-12-10
+
+- Removed the Svelte session's arbitrary 128-vertex editing cap and blanket same-target elbow rejection. Existing core routing and graph checks remain authoritative; shared reciprocal binding records are preserved when either endpoint detaches. Graph defect detection now also rejects newly introduced non-bindable targets and malformed binding data.
+- Picking resolves reciprocal captions via their owners at the caption's render position, and respects every enclosing frame when selecting clipped geometry. Added regression fixtures. Runtime/build/test acceptance remains outstanding.
+
 ## Mixed frame selection and descendant drag — 2026-12-10
 
 - Original shared drag now expands the full live frame ownership closure before resolving attached elbow movement. Imported nested frame descendants move once; selected ordinary shapes and frames can coexist, and doubly anchored elbows remain attached when their external anchors do not move.
