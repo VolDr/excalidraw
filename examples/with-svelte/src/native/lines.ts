@@ -36,7 +36,7 @@ export function buildLinearDraft(
 ): ExcalidrawElement | null {
   if ((template.type !== "line" && template.type !== "arrow") ||
       (template.type === "arrow" && template.elbowed) ||
-      !points.length || points.length > 128 ||
+      !points.length ||
       points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
   const first = points[0];
   const local = points.map(p => pointFrom<LocalPoint>(p.x - first.x, p.y - first.y));
@@ -178,7 +178,7 @@ export function linearSegmentMidpoints(
   state?: AppState,
 ): (Point | null)[] | null {
   if (!(document ? canEditCoreLinearGraph(document.elements, element) : canEditLinearPoints(element)) ||
-      (element.type !== "line" && element.type !== "arrow") || element.points.length >= 128) return null;
+      (element.type !== "line" && element.type !== "arrow")) return null;
   const map = nativeElementsMap(document ?? { elements: [element] });
   try {
     const midpoints = state ? LinearElementEditor.getEditorMidPoints(element, map, state) : Array.from(

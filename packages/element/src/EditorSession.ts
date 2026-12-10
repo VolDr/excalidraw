@@ -13,7 +13,7 @@ import { History } from "./History";
 import { CoreEditorController, type CoreEditorTransactionResult } from "./EditorController";
 import { getCommonBounds } from "./bounds";
 import { editCoreLinearGraph, type CoreLinearEdit } from "./linearGraphEditing";
-import { getCoreArrowRaiseTarget, raiseCoreBoundArrow } from "./zindex";
+import { getCoreArrowRaisePlan, getCoreArrowRaiseTarget, raiseCoreBoundArrow } from "./zindex";
 import { getCoreGraphDefects, isCoreGraphTransitionValid } from "./EditorGraph";
 import { newElementWith } from "./mutateElement";
 import { syncInvalidIndicesImmutable, syncMovedIndices, validateFractionalIndices } from "./fractionalIndex";
@@ -497,13 +497,14 @@ export class CoreEditorSession<
 
   private previewBoundArrowOrder(document: TDoc, id: string, end: "start" | "end"): TDoc {
     try {
-      if (!getCoreArrowRaiseTarget(document.elements, id, end) || !hasValidDocumentOrder(document.elements)) return document;
+      const target = getCoreArrowRaiseTarget(document.elements, id, end);
+      const plan = target && getCoreArrowRaisePlan(document.elements, id, target);
+      if (!plan || !hasValidDocumentOrder(document.elements)) return document;
       const tx = this.controller.previewTransaction(document.elements, scene => raiseCoreBoundArrow(scene, id, end));
       const next = applyCoreDocumentTransaction(document, tx, { allowReorder: true });
       const byId = new Map(document.elements.map(el => [el.id, el]));
-      const neighbors = document.elements.filter(el => el.id !== id);
       if (!hasValidDocumentOrder(next.elements) ||
-          next.elements.filter(el => el.id !== id).some((el, i) => el.id !== neighbors[i]?.id) ||
+          next.elements.some((el, i) => el.id !== plan.ordered[i]?.id) ||
           next.elements.some(el => {
             const old = byId.get(el.id);
             return !old || !sameElementAsideFromOrder(old, el) || ((old.locked || old.isDeleted) && old.index !== el.index);

@@ -1305,7 +1305,7 @@
         if (roots.length !== 1 || !el || !canEditLinearInDocument(document, el) || !points?.length || !canEditCoreLinearIndices(el, points)) return false;
         const polygon = el.type === "line" && el.polygon;
         const selected = new Set(points.map(i => polygon && i === el.points.length - 1 ? 0 : i));
-        if (name === "duplicateSelection") return el.points.length + selected.size <= 128;
+        if (name === "duplicateSelection") return true;
         return points.length === el.points.length || el.points.length - selected.size >= (polygon ? 4 : 2);
       }
       if (linear?.isEditing && !["deselect", "undo", "redo", "zoomIn", "zoomOut", "resetZoom", "zoomToFit", "zoomToFitSelection", "zoomToFitSelectionInViewport", "commandPalette"].includes(name)) return false;

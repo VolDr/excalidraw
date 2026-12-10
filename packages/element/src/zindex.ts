@@ -9,7 +9,6 @@ import { isBindableElement, isFrameLikeElement, isTextElement } from "./typeChec
 import { getElementsInGroup } from "./groups";
 import { syncMovedIndices } from "./fractionalIndex";
 import { getSelectedElements } from "./selection";
-import { getBoundTextElement, getContainerElement } from "./textElement";
 
 import type { Scene } from "./Scene";
 import type {
@@ -146,64 +145,106 @@ const getContiguousFrameRangeElements = (
   return allElements.slice(rangeStart, rangeEnd + 1);
 };
 
-/**
- * Moves the arrow element above any bindable elements it intersects with or
- * hovers over.
- */
+/** Resolve an atomic stacking unit relative to the common group scope.
+ * The order-only operation may move a caption and complete sibling group,
+ * but must never split a group or reparent an element. */
+export function getCoreArrowRaisePlan(
+  elements: readonly ExcalidrawElement[],
+  arrowId: string,
+  targetId: string,
+): { movingIds: ReadonlySet<string>; ordered: ExcalidrawElement[] } | null {
+  const live = elements.filter(el => !el.isDeleted);
+  const byId = new Map(live.map(el => [el.id, el]));
+  if (new Set(elements.map(el => el.id)).size !== elements.length) return null;
+  const arrow = byId.get(arrowId);
+  let target = byId.get(targetId);
+  if (arrow?.type !== "arrow" || arrow.locked || !target || target.locked) return null;
+  if (isTextElement(target) && target.containerId) target = byId.get(target.containerId);
+  if (!target || target.locked || arrow.id === target.id) return null;
+  // A child cannot be raised outside its clipping frame. An unframed
+  // arrow may be raised over a whole frame, never into its child interval.
+  if (arrow.frameId !== target.frameId) {
+    if (arrow.frameId) return null;
+    const visited = new Set([target.id]);
+    while (target.frameId) {
+      const owner = byId.get(target.frameId);
+      if (!owner || !isFrameLikeElement(owner) || visited.has(owner.id)) return null;
+      visited.add(owner.id);
+      target = owner;
+    }
+  }
+  let ai = arrow.groupIds.length - 1;
+  let ti = target.groupIds.length - 1;
+  while (ai >= 0 && ti >= 0 && arrow.groupIds[ai] === target.groupIds[ti]) {
+    ai--; ti--;
+  }
+  const unit = (root: ExcalidrawElement, group: string | undefined) => {
+    const ids = new Set(group ? live.filter(el => el.groupIds.includes(group)).map(el => el.id) : [root.id]);
+    // Close over frame children and reciprocal captions.
+    const children = new Map<string, string[]>();
+    for (const el of live) {
+      for (const parent of [el.frameId, isTextElement(el) ? el.containerId : null]) {
+        if (!parent) continue;
+        const list = children.get(parent);
+        if (list) list.push(el.id); else children.set(parent, [el.id]);
+      }
+    }
+    const queue = [...ids];
+    for (let i = 0; i < queue.length; i++) {
+      for (const child of children.get(queue[i]) ?? []) {
+        if (!ids.has(child)) { ids.add(child); queue.push(child); }
+      }
+    }
+    const first = live.findIndex(el => ids.has(el.id));
+    const last = live.findLastIndex(el => ids.has(el.id));
+    if (first < 0 || last - first + 1 !== ids.size) return null;
+    // Do not move a partial legacy group or an element into another scope.
+    if ([...ids].some(id => {
+      const el = byId.get(id)!;
+      return el.frameId !== root.frameId && (!el.frameId || !ids.has(el.frameId));
+    })) return null;
+    return { ids, first, last };
+  };
+  const moving = unit(arrow, arrow.groupIds[ai]);
+  const obstacle = unit(target, target.groupIds[ti]);
+  if (!moving || !obstacle || moving.last >= obstacle.first ||
+      [...moving.ids].some(id => obstacle.ids.has(id) || byId.get(id)?.locked)) return null;
+  const block = elements.filter(el => moving.ids.has(el.id));
+  const remaining = elements.filter(el => !moving.ids.has(el.id));
+  const insertAt = remaining.findLastIndex(el => obstacle.ids.has(el.id)) + 1;
+  if (insertAt <= 0) return null;
+  return { movingIds: moving.ids, ordered: [...remaining.slice(0, insertAt), ...block, ...remaining.slice(insertAt)] };
+}
+
+/** Shared React/native order operation. Binding geometry is never changed. */
 export const moveArrowAboveBindable = (
-  point: GlobalPoint,
+  _point: GlobalPoint,
   arrow: ExcalidrawArrowElement,
   elements: readonly OrderedExcalidrawElement[],
-  elementsMap: NonDeletedSceneElementsMap,
+  _elementsMap: NonDeletedSceneElementsMap,
   scene: Scene,
   hoveredElement: NonDeletedExcalidrawElement,
 ): readonly OrderedExcalidrawElement[] => {
-  if (!hoveredElement) {
-    return elements;
-  }
-
-  const boundTextElement = getBoundTextElement(hoveredElement, elementsMap);
-  const containerElement = isTextElement(hoveredElement)
-    ? getContainerElement(hoveredElement, elementsMap)
-    : null;
-
-  const bindableIds = [
-    hoveredElement.id,
-    boundTextElement?.id,
-    containerElement?.id,
-  ].filter((id): id is NonDeletedExcalidrawElement["id"] => !!id);
-  const bindableIdx = elements.findIndex((el) => bindableIds.includes(el.id));
-  const arrowIdx = elements.findIndex((el) => el.id === arrow.id);
-
-  if (arrowIdx !== -1 && bindableIdx !== -1 && arrowIdx < bindableIdx) {
-    const updatedElements = Array.from(elements);
-    const arrow = updatedElements.splice(arrowIdx, 1)[0];
-    updatedElements.splice(bindableIdx, 0, arrow);
-
-    scene.replaceAllElements(updatedElements);
-  }
-
+  const plan = hoveredElement && getCoreArrowRaisePlan(elements, arrow.id, hoveredElement.id);
+  if (!plan) return elements;
+  const moving = plan.ordered.filter(el => plan.movingIds.has(el.id));
+  const ordered = syncMovedIndices(plan.ordered, arrayToMap(moving));
+  scene.replaceAllElements(ordered);
   return elements;
 };
 
-/** Only simple, same-frame arrows can be raised independently of a group or caption. */
 export const getCoreArrowRaiseTarget = (
   elements: readonly ExcalidrawElement[],
   id: string,
   end: "start" | "end",
 ): string | null => {
-  const index = elements.findIndex(el => el.id === id);
-  const arrow = elements[index];
-  if (arrow?.type !== "arrow" || arrow.isDeleted || arrow.locked || arrow.groupIds.length || arrow.boundElements?.length) return null;
+  const arrow = elements.find(el => el.id === id);
+  if (arrow?.type !== "arrow" || arrow.isDeleted || arrow.locked) return null;
   const binding = end === "start" ? arrow.startBinding : arrow.endBinding;
   if (!binding) return null;
-  const targetIndex = elements.findIndex(el => el.id === binding.elementId);
-  const target = elements[targetIndex];
-  if (targetIndex <= index || !target || target.isDeleted || target.locked ||
-      !isBindableElement(target) || isFrameLikeElement(target) || target.groupIds.length ||
-      target.boundElements?.some(ref => ref.type === "text") || target.frameId !== arrow.frameId ||
-      (isTextElement(target) && target.containerId)) return null;
-  return target.id;
+  const target = elements.find(el => el.id === binding.elementId);
+  return isBindableElement(target) && !target.isDeleted &&
+    getCoreArrowRaisePlan(elements, id, target.id) ? target.id : null;
 };
 
 export const raiseCoreBoundArrow = (scene: Scene, id: string, end: "start" | "end") => {

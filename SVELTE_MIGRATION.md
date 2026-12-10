@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Atomic stacking for complex binding graphs — 2026-12-10
+
+- Both hosts now raise a complete arrow/caption/sibling-group stacking unit over the complete target unit within the common group scope. Frame membership is never changed by ordering; a framed child does not escape clipping and an external arrow can move over an entire target frame. Locked or noncontiguous moving units are rejected. Fractional indices are synchronized by the original core, and native adoption verifies the exact planned permutation and unchanged geometry.
+- Removed remaining UI/draft vertex-count caps for ordinary lines and arrows. Added source-level stacking fixtures. Runtime acceptance not executed.
+
 ## Complex endpoint and caption selection — 2026-12-10
 
 - Removed the Svelte session's arbitrary 128-vertex editing cap and blanket same-target elbow rejection. Existing core routing and graph checks remain authoritative; shared reciprocal binding records are preserved when either endpoint detaches. Graph defect detection now also rejects newly introduced non-bindable targets and malformed binding data.
