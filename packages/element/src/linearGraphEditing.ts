@@ -88,6 +88,38 @@ export function canEditCoreLinearIndices(element: ExcalidrawLinearElement, indic
       (i === element.points.length - 1 && element.endBinding))));
 }
 
+/** Closure aliases are a single polygon vertex, not two editable nodes. */
+export function getCoreLinearVertexSelection(element: ExcalidrawLinearElement, indices: readonly number[]) {
+  if (!canDragCoreLinearIndices(element, indices) || isElbowArrow(element)) return null;
+  const polygon = element.type === "line" && element.polygon;
+  const count = element.points.length - (polygon ? 1 : 0);
+  const selected = new Set(indices.map(i => polygon && i === count ? 0 : i));
+  return { selected, count, minimum: polygon ? 3 : 2, all: selected.size === count };
+}
+
+export function canDeleteCoreLinearVertices(element: ExcalidrawLinearElement, indices: readonly number[]): boolean {
+  const selection = getCoreLinearVertexSelection(element, indices);
+  return !!selection && (selection.all || selection.count - selection.selected.size >= selection.minimum);
+}
+
+/** Reroute the orbit endpoints after the adjacent path topology changes,
+ * using exactly the original binding geometry, not an independent solver. */
+export function refreshCoreLinearBindings(scene: Scene, element: NonDeleted<ExcalidrawLinearElement>) {
+  if (element.type === "arrow" && !element.elbowed) {
+    const map = scene.getNonDeletedElementsMap();
+    const updates = new Map<number, { point: NonNullable<ReturnType<typeof updateBoundPoint>> }>();
+    for (const [field, index] of [["startBinding", 0], ["endBinding", element.points.length - 1]] as const) {
+      const binding = element[field];
+      const target = binding ? map.get(binding.elementId) : null;
+      if (binding?.mode !== "orbit" || !isBindableElement(target)) continue;
+      const point = updateBoundPoint(element, field, binding, target, map);
+      if (point) updates.set(index, { point });
+    }
+    if (updates.size) LinearElementEditor.movePoints(element, scene, updates);
+  }
+  if (element.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(element, scene, false);
+}
+
 type Point = { x: number; y: number };
 export type CoreLinearEdit =
   | { kind: "move"; targets: ReadonlyMap<number, Point> }
@@ -131,7 +163,7 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
     const normalized = LinearElementEditor.getPointsGlobalCoordinates(element, map);
     if (normalized.length !== before.length || normalized.some((p,i) => !p.every(Number.isFinite) || Math.hypot(p[0]-before[i][0],p[1]-before[i][1]) > 0.01)) return false;
   }
-  const start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
+  let start = JSON.stringify(element.startBinding), end = JSON.stringify(element.endBinding);
   let expected: readonly GlobalPoint[] = before;
   if (edit.kind === "focus-drag") {
     if (element.type !== "arrow" || element.points.length !== 2 ||
@@ -207,9 +239,17 @@ export function editCoreLinearGraph(scene: Scene, id: string, edit: CoreLinearEd
     expected = [...before.slice(0, edit.segment + 1), middle, ...before.slice(edit.segment + 1)];
     LinearElementEditor.insertPointAtSegment(element, scene, edit.segment + 1, middle, null);
   } else {
-    if (!Number.isInteger(edit.index) || edit.index <= 0 || edit.index >= before.length - 1 ||
-        before.length <= (element.type === "line" && element.polygon ? 4 : 2)) return false;
-    expected = before.filter((_,i) => i !== edit.index);
+    const selection = getCoreLinearVertexSelection(element, [edit.index]);
+    if (!selection || selection.all || selection.count - selection.selected.size < selection.minimum) return false;
+    if (element.type === "arrow") {
+      if (edit.index === 0 && element.startBinding) unbindBindingElement(element, "start", scene);
+      if (edit.index === before.length - 1 && element.endBinding) unbindBindingElement(element, "end", scene);
+      start = JSON.stringify(element.startBinding); end = JSON.stringify(element.endBinding);
+    }
+    if (element.type === "line" && element.polygon) {
+      const vertices = before.slice(0, -1).filter((_,i) => !selection.selected.has(i));
+      expected = [...vertices, vertices[0]];
+    } else expected = before.filter((_,i) => i !== edit.index);
     LinearElementEditor.deletePoints(element, { scene, state: { selectedLinearElement: null } } as Parameters<typeof LinearElementEditor.deletePoints>[1], [edit.index]);
   }
   if (element.type === "arrow") {

@@ -1530,6 +1530,18 @@ export class LinearElementEditor {
 
       const isSelected = selected.has(index);
       if (isSelected) {
+        // A bound terminal point must remain the terminal point. Insert a
+        // new interior vertex instead of moving the endpoint off its anchor.
+        if (isArrowElement(element) && element.endBinding && index === points.length - 1) {
+          const previous = points[index - 1];
+          const fraction = selected.has(index - 1) ? 0.75 : 0.5;
+          acc.pop();
+          acc.push(pointFrom(previous[0] + (p[0] - previous[0]) * fraction,
+            previous[1] + (p[1] - previous[1]) * fraction), p);
+          nextSelectedIndices.push(indexCursor);
+          ++indexCursor;
+          return acc;
+        }
         const nextPoint = points[index + 1];
 
         if (!nextPoint) {

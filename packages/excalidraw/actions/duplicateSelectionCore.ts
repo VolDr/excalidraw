@@ -1,5 +1,5 @@
 import { DEFAULT_GRID_SIZE, KEYS, arrayToMap } from "@excalidraw/common";
-import { CaptureUpdateAction, getNonDeletedElements, LinearElementEditor, handleBindTextResize, getSelectedElements, syncMovedIndices, duplicateElements } from "@excalidraw/element";
+import { CaptureUpdateAction, getNonDeletedElements, LinearElementEditor, refreshCoreLinearBindings, getCoreLinearVertexSelection, isLinearElement, getSelectedElements, syncMovedIndices, duplicateElements } from "@excalidraw/element";
 import { getSelectionStateForElements } from "../components/App.selection";
 import type { Action } from "./types";
 import type { SceneActionHost } from "./sceneActionHost";
@@ -17,12 +17,15 @@ export const actionDuplicateSelectionCore = {
     if (appState.selectedLinearElement?.isEditing) {
       // TODO: Invariants should be checked here instead of duplicateSelectedPoints()
       try {
+        const selected = appState.selectedLinearElement;
+        const line = app.scene.getNonDeletedElement(selected.elementId);
+        if (!line || !isLinearElement(line) || !selected.selectedPointsIndices ||
+            !getCoreLinearVertexSelection(line, selected.selectedPointsIndices)) return false;
         const newAppState = LinearElementEditor.duplicateSelectedPoints(
           appState,
           app.scene,
         );
-        const line = app.scene.getNonDeletedElement(appState.selectedLinearElement.elementId);
-        if (line?.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(line, app.scene, false);
+        refreshCoreLinearBindings(app.scene, line);
 
         return {
           elements,

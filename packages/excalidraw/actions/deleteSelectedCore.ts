@@ -1,5 +1,5 @@
 import { KEYS, updateActiveTool } from "@excalidraw/common";
-import { LinearElementEditor, handleBindTextResize, getNonDeletedElements, fixBindingsAfterDeletion, newElementWith, getContainerElement, isBoundToContainer, isElbowArrow, isFrameLikeElement, getFrameChildren, getElementsInGroup, CaptureUpdateAction } from "@excalidraw/element";
+import { LinearElementEditor, refreshCoreLinearBindings, getCoreLinearVertexSelection, unbindBindingElement, isArrowElement, getNonDeletedElements, fixBindingsAfterDeletion, newElementWith, getContainerElement, isBoundToContainer, isElbowArrow, isFrameLikeElement, getFrameChildren, getElementsInGroup, CaptureUpdateAction } from "@excalidraw/element";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { getSelectedElements, isSomeElementSelected } from "../scene";
 import { selectGroupsForSelectedElements } from "../components/App.selection";
@@ -208,8 +208,10 @@ export const actionDeleteSelectedCore = {
         return false;
       }
 
-      // case: deleting all points
-      if (selectedPointsIndices.length >= linearElement.points.length) {
+      const selection = getCoreLinearVertexSelection(linearElement, selectedPointsIndices);
+      if (!selection || (!selection.all && selection.count - selection.selected.size < selection.minimum)) return false;
+      // Polygon closure aliases count as the same vertex.
+      if (selection.all) {
         const { elements: nextElements, appState: deletionState } = deleteSelectedElements(
           elements, { ...appState, selectedElementIds: { [linearElement.id]: true } },
           app, false,
@@ -227,12 +229,12 @@ export const actionDeleteSelectedCore = {
         };
       }
 
-      LinearElementEditor.deletePoints(
-        linearElement,
-        app,
-        selectedPointsIndices,
-      );
-      if (linearElement.boundElements?.some(ref => ref.type === "text")) handleBindTextResize(linearElement, app.scene, false);
+      if (isArrowElement(linearElement)) {
+        if (selection.selected.has(0) && linearElement.startBinding) unbindBindingElement(linearElement, "start", app.scene);
+        if (selection.selected.has(linearElement.points.length - 1) && linearElement.endBinding) unbindBindingElement(linearElement, "end", app.scene);
+      }
+      LinearElementEditor.deletePoints(linearElement, app, selectedPointsIndices);
+      refreshCoreLinearBindings(app.scene, linearElement);
 
       return {
         elements,
