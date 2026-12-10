@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { NullableGridSize } from "@excalidraw/excalidraw/types";
 
 import { blankScene, createShape } from "./scene";
+import { createNativeFrameWithCore } from "./frames";
 import { editDocumentCaption, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import { indexInsertedNativeElements } from "./ordering";
 
@@ -316,6 +317,32 @@ describe("complex arrow caption drag", () => {
       session.commit(original, next);
       expect(session.undo().elements.find(el => el.id === label!.id)).toMatchObject({ labelPosition: label!.type === "text" ? label!.labelPosition : null });
       expect(session.redo().elements.find(el => el.id === label!.id)).toMatchObject({ labelPosition: 0.75 });
+    } finally { session.destroy(); }
+  });
+});
+
+describe("imported nested frame geometry", () => {
+  it("moves each descendant exactly once and leaves unrelated geometry untouched", () => {
+    const child = createShape("rectangle", {x: 40,y: 40}, {x: 80,y: 80});
+    const inner = createNativeFrameWithCore({ ...blankScene(), elements: [child] }, {x: 20,y: 20}, {x: 100,y: 100});
+    if (!inner) throw Error("Expected inner frame");
+    const outer = createNativeFrameWithCore(blankScene(), {x: 0,y: 0}, {x: 180,y: 180});
+    if (!outer) throw Error("Expected outer frame");
+    const other = createShape("ellipse", {x: 300,y: 30}, {x: 360,y: 90});
+    const original = { ...blankScene(), elements: [...inner.scene.elements.map(el => el.id === inner.frame.id ? { ...el, frameId: outer.frame.id } : el), outer.frame, other] };
+    const session = new CoreEditorSession(original);
+    try {
+      const next = session.previewDragDocument(original, [outer.frame.id], 25, 30);
+      for (const id of [outer.frame.id, inner.frame.id, child.id]) {
+        const before = original.elements.find(el => el.id === id)!;
+        const after = next.elements.find(el => el.id === id)!;
+        expect(after.x).toBe(before.x + 25);
+        expect(after.y).toBe(before.y + 30);
+        expect(after.frameId).toBe(before.frameId);
+      }
+      expect(next.elements.find(el => el.id === other.id)).toBe(other);
+      const mixed = session.previewDragDocument(original, [outer.frame.id, child.id], 25, 30);
+      expect(mixed.elements.find(el => el.id === child.id)?.x).toBe(child.x + 25);
     } finally { session.destroy(); }
   });
 });

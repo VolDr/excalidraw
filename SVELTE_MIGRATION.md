@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Mixed frame selection and descendant drag — 2026-12-10
+
+- Original shared drag now expands the full live frame ownership closure before resolving attached elbow movement. Imported nested frame descendants move once; selected ordinary shapes and frames can coexist, and doubly anchored elbows remain attached when their external anchors do not move.
+- Frame drop uses the shared logical selection resolver. Frame roots, groups containing frames and their descendants are excluded from reparenting, while independent selected siblings retain normal transfer behavior. Original frame hit-testing now honors excluded frame IDs. No new nested-frame authoring is introduced, matching the original editor's policy.
+- Added source-level mixed-frame transfer and nested imported frame drag fixtures. Tests/build/runtime not executed.
+
 ## Complex selection action parity — 2026-12-10
 
 - Native UI group/ungroup, z-order, alignment/distribution and property commands now resolve complete logical roots in the actual group-editing scope rather than legacy independent-shape/closed-graph whitelists. Original action predicates and atomic adoption remain authoritative; locked and partial selected groups are rejected. The original alignment buckets allow subgroups inside a single selected group. Typography exposes eligible reciprocal captions and rotated/fixed-width standalone text. Legacy standalone adapter exports remain for older consumers/tests, not these UI command paths.

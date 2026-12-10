@@ -1,7 +1,7 @@
 import {
-  applyFrameDropToSelection, canMutateCoreSelection, CaptureUpdateAction,
+  applyFrameDropToSelection, resolveCoreMutationSelection, CaptureUpdateAction,
   getCommonFrameId, isBoundToContainer, isFrameLikeElement, getCoreGraphDefects,
-  isNonDeletedElement,
+  isNonDeletedElement, omitGroupsContainingFrameLikes,
 } from "@excalidraw/element";
 import { DocumentActionTransaction, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import type { AppState } from "@excalidraw/excalidraw/types";
@@ -14,39 +14,50 @@ const stable = (el: ExcalidrawElement) => {
   return JSON.stringify(rest);
 };
 
-/** Complete selection within the active scope, including nested child
- * groups. Frame roots are still deliberately excluded. */
+/** Resolve the same complete logical selection as other graph actions.
+ * Selected frame roots and their descendants move as units; unrelated
+ * selected shapes remain eligible for transfer into another frame. */
 function prepareFrameDrop(source: SceneFile, moved: SceneFile,
   ids: readonly string[], pointer: Point, editorState?: AppState) {
   if (source === moved || !ids.length || ![pointer.x, pointer.y].every(Number.isFinite) ||
       source.elements.length !== moved.elements.length) return null;
   const byId = new Map(moved.elements.map(el => [el.id, el]));
-  const selected = new Set(ids);
-  if (byId.size !== moved.elements.length || ids.some(id => {
-    const el = byId.get(id);
-    return !el || el.isDeleted || el.locked || isFrameLikeElement(el) || isBoundToContainer(el);
-  })) return null;
-
   const editingGroupId = editorState?.editingGroupId ?? null;
-  if (editingGroupId && ids.some(id => !byId.get(id)!.groupIds.includes(editingGroupId))) return null;
-  // Within the edited group the immediate child group is atomic. Outside
-  // group editing the outermost group is atomic.
-  const groups = new Set(ids.flatMap(id => {
-    const ancestry = byId.get(id)!.groupIds;
-    const scope = editingGroupId ? ancestry.indexOf(editingGroupId) : ancestry.length;
-    return scope > 0 ? [ancestry[scope - 1]] : [];
-  }));
-  const selectedGroupIds = Object.fromEntries([...groups].map(id => [id, true]));
-  if (!canMutateCoreSelection(moved.elements, ids, selectedGroupIds)) return null;
-  const allowed = new Set(ids);
-  for (const el of moved.elements) {
-    if (!el.isDeleted && el.type === "text" && el.containerId && selected.has(el.containerId)) allowed.add(el.id);
+  const scope = resolveCoreMutationSelection(moved.elements, ids, editingGroupId);
+  if (!scope) return null;
+  const live = moved.elements.filter(isNonDeletedElement);
+  // Excalidraw does not create nested frames. Groups containing frames
+  // cannot be reparented either. This is the original frame action policy.
+  const transferable = omitGroupsContainingFrameLikes(live, scope.roots)
+    .filter(el => !isFrameLikeElement(el));
+  if (!transferable.length) return null;
+  const selected = new Set(transferable.map(el => el.id));
+  const selectedGroupIds = Object.fromEntries(Object.entries(scope.selectedGroupIds)
+    .filter(([group]) => transferable.some(el => el.groupIds.includes(group))));
+  const allowed = new Set(selected);
+  const exclude = new Set(ids);
+  const children = new Map<string, string[]>();
+  for (const el of live) {
+    if (el.frameId) {
+      const list = children.get(el.frameId);
+      if (list) list.push(el.id); else children.set(el.frameId, [el.id]);
+    }
+    if (el.type === "text" && el.containerId) {
+      if (selected.has(el.containerId)) allowed.add(el.id);
+      if (exclude.has(el.containerId)) exclude.add(el.id);
+    }
+  }
+  const pending = [...exclude];
+  for (let i = 0; i < pending.length; i++) {
+    for (const id of children.get(pending[i]) ?? []) {
+      if (!exclude.has(id)) { exclude.add(id); pending.push(id); }
+    }
   }
   const state = { ...(editorState ?? getDefaultAppState()),
-    selectedElementIds: Object.fromEntries(ids.map(id => [id, true])),
+    selectedElementIds: Object.fromEntries([...selected].map(id => [id, true])),
     selectedGroupIds, editingGroupId, selectedElementsAreBeingDragged: true,
   } as AppState;
-  return { byId, selected, allowed, state };
+  return { byId, selected, allowed, exclude, state };
 }
 
 /** A read-only snapshot view: no Scene allocation, version normalization or
@@ -66,7 +77,7 @@ function resolveFrameDropTarget(moved: SceneFile, pointer: Point,
     getElementIndex: (id: string) => indices.get(id) ?? -1,
   };
   return frameAtNativePoint(view, pointer, prepared.state,
-    Object.fromEntries([...prepared.allowed].map(id => [id, true])),
+    Object.fromEntries([...prepared.exclude].map(id => [id, true])),
     getCommonFrameId([...prepared.selected].map(id => prepared.byId.get(id)!)));
 }
 

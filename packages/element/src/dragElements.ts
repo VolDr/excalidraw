@@ -56,36 +56,40 @@ export const dragSelectedElements = (
     return;
   }
 
-  const selectedElements = _selectedElements.filter((element) => {
-    if (isElbowArrow(element) && element.startBinding && element.endBinding) {
-      const startElement = _selectedElements.find(
-        (el) => el.id === element.startBinding?.elementId,
-      );
-      const endElement = _selectedElements.find(
-        (el) => el.id === element.endBinding?.elementId,
-      );
-
-      return startElement && endElement;
-    }
-
-    return true;
-  });
-
-  // we do not want a frame and its elements to be selected at the same time
-  // but when it happens (due to some bug), we want to avoid updating element
-  // in the frame twice, hence the use of set
-  const elementsToUpdate = new Set<NonDeletedExcalidrawElement>(
-    selectedElements,
-  );
-  const frames = selectedElements
-    .filter((e) => isFrameLikeElement(e))
-    .map((f) => f.id);
-
-  if (frames.length > 0) {
+  // Frames are logical roots. Expand their live descendants once, including
+  // nested imported frames, before deciding whether a bound elbow is free
+  // to move. A mixed frame/child selection must not move any object twice.
+  const elementsToUpdate = new Set<NonDeletedExcalidrawElement>(_selectedElements);
+  const frames = _selectedElements.filter(isFrameLikeElement);
+  if (frames.length) {
+    const children = new Map<string, NonDeletedExcalidrawElement[]>();
     for (const element of scene.getNonDeletedElements()) {
-      if (element.frameId !== null && frames.includes(element.frameId)) {
-        elementsToUpdate.add(element);
+      if (!element.frameId) continue;
+      const list = children.get(element.frameId);
+      if (list) list.push(element);
+      else children.set(element.frameId, [element]);
+    }
+    const visited = new Set<string>();
+    const pending = [...frames];
+    for (let i = 0; i < pending.length; i++) {
+      const frame = pending[i];
+      if (visited.has(frame.id)) continue;
+      visited.add(frame.id);
+      for (const child of children.get(frame.id) ?? []) {
+        elementsToUpdate.add(child);
+        if (isFrameLikeElement(child)) pending.push(child);
       }
+    }
+  }
+  const movingIds = new Set([...elementsToUpdate].map(el => el.id));
+  for (const element of elementsToUpdate) {
+    if (isElbowArrow(element) && element.startBinding && element.endBinding &&
+        (!movingIds.has(element.startBinding.elementId) || !movingIds.has(element.endBinding.elementId))) {
+      // A doubly attached elbow stays with its anchors unless both anchors
+      // are moving. External anchors are never detached by a frame drag.
+      elementsToUpdate.delete(element);
+      const label = getBoundTextElement(element, scene.getNonDeletedElementsMap());
+      if (label) elementsToUpdate.delete(label);
     }
   }
 

@@ -1,5 +1,6 @@
 import { validateElbowPoints } from "./elbowArrow";
-import { isNonDeletedElement, isFrameLikeElement, isBoundToContainer } from "./typeChecks";
+import { isFrameLikeElement, isBoundToContainer } from "./typeChecks";
+import { isNonDeletedElement } from ".";
 import type { ExcalidrawElement, NonDeletedExcalidrawElement } from "./types";
 
 const same = (a: unknown, b: unknown) =>

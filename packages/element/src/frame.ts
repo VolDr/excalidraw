@@ -1056,7 +1056,7 @@ export function getTopLayerFrameAtPoint(
   opts?: { excludeElementIds?: AppState["selectedElementIds"]; currentFrameId?: ExcalidrawElement["frameId"] },
 ) {
   const frames = scene.getNonDeletedFramesLikes().filter(frame =>
-    !frame.locked &&
+    !frame.locked && !opts?.excludeElementIds?.[frame.id] &&
     isCursorInFrame(point, frame, scene.getNonDeletedElementsMap()));
   const top = frames.at(-1);
   if (!top) return null;

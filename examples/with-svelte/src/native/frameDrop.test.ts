@@ -5,6 +5,7 @@ import { moveSelection } from "./transforms";
 import { previewNativeFrameDrop, reconcileNativeFrameDrop, reconcileNativeFrameDropWithState } from "./frameDrop";
 import { groupSelection } from "./groups";
 import { getDefaultAppState } from "@excalidraw/excalidraw/headless";
+import { CoreEditorSession } from "@excalidraw/element";
 
 describe("original Excalidraw frame membership on pointer drop", () => {
   it("adopts a dragged independent shape when dropped inside a frame", () => {
@@ -100,5 +101,28 @@ describe("edited group frame transfer", () => {
     expect(result.scene.elements.find(el => el.id === independent.id)?.groupIds).toEqual(independent.groupIds);
     expect(created.scene.elements.find(el => el.id === a.id)?.groupIds).toEqual([inner.groupId,outer.groupId]);
     expect(reconcileNativeFrameDropWithState(created.scene, moved, [a.id], pointer, state).scene).toBe(moved);
+  });
+});
+
+describe("mixed frame-root and independent shape drop", () => {
+  it("transfers only the independent root, not the selected frame or its child", () => {
+    const child = createShape("rectangle", { x: 410, y: 40 }, { x: 450, y: 80 });
+    const outside = createShape("diamond", { x: 250, y: 40 }, { x: 290, y: 80 });
+    const from = createNativeFrameWithCore({ ...blankScene(), elements: [child, outside] }, { x: 380,y: 10 }, { x: 500,y: 130 });
+    if (!from) throw Error("Expected source frame");
+    const target = createNativeFrameWithCore(from.scene, { x: 10,y: 10 }, { x: 160,y: 130 });
+    if (!target) throw Error("Expected target frame");
+    const ids = [from.frame.id, outside.id];
+    const session = new CoreEditorSession(target.scene);
+    try {
+      const moved = session.previewDragDocument(target.scene, ids, -220, 0);
+      expect(moved).not.toBe(target.scene);
+      const pointer = { x: 55, y: 60 };
+      expect(previewNativeFrameDrop(target.scene, moved, ids, pointer, getDefaultAppState()).frameToHighlight?.id).toBe(target.frame.id);
+      const dropped = reconcileNativeFrameDrop(target.scene, moved, ids, pointer);
+      expect(dropped.elements.find(el => el.id === outside.id)?.frameId).toBe(target.frame.id);
+      expect(dropped.elements.find(el => el.id === from.frame.id)?.frameId).toBeNull();
+      expect(dropped.elements.find(el => el.id === child.id)?.frameId).toBe(from.frame.id);
+    } finally { session.destroy(); }
   });
 });
