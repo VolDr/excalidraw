@@ -1,5 +1,11 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Arrow endpoint text creation — 2026-12-10
+
+- The Svelte text tool now recognizes a free arrow endpoint using the original endpoint hit scan and placement solver. Ctrl/Cmd binding-disable and occluding foreground elements retain precedence. New endpoint text uses the original alignment and fixed-point anchor, with source-only preview and a single atomic insertion/binding transaction on submit.
+- Original Scene insertion/frame ordering and `bindBindingElementToFixedPoint` own reciprocal orbit binding. The commit rejects stale endpoint revisions, malformed geometry and any change to the original arrow's world-space vertices. Empty submissions do not create an object. Existing independent text can also be opened with the text tool rather than always creating another text element.
+- Added source-level regression fixtures for placement, reciprocal references, source immutability, occlusion, disabled binding and stale drafts. Existing endpoint-bound text resizing/editing, endpoint hover and drag sizing still need parity; no repository tests or build executed.
+
 ## Shared text commands and input lifecycle — 2026-12-10
 
 - Extracted multiline indentation/outdent from the React WYSIWYG into a pure shared helper used by React and Svelte, including exact selection offsets for partially indented lines. Native Tab, Shift+Tab and Ctrl/Cmd+brackets now edit the text instead of leaving the editor.

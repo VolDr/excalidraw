@@ -260,10 +260,11 @@ export const createText = (
   point: Point,
   value: string,
   state?: AppState,
+  alignment?: Pick<ExcalidrawTextElement, "textAlign" | "verticalAlign">,
 ): ExcalidrawTextElement =>
   newTextElement({ ...creationStyle("text", state), x: point.x, y: point.y, text: value,
     fontSize: state?.currentItemFontSize ?? 20, fontFamily: state?.currentItemFontFamily,
-    textAlign: state?.currentItemTextAlign });
+    textAlign: state?.currentItemTextAlign, ...alignment });
 
 /** Standalone text editing is safe only when the text does not own or
  * participate in an external binding graph. The core text dimension solver

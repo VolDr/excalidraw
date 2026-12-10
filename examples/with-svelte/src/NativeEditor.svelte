@@ -25,6 +25,7 @@
   import type { SnapLine } from "@excalidraw/excalidraw/headless";
   import { getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
+  import { beginNativeEndpointText, previewNativeEndpointText, commitNativeEndpointText, type NativeEndpointTextDraft } from "./native/endpointText";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
@@ -916,6 +917,7 @@
   let textEditor = $state<{
     id: string | null;
     boxId: string | null;
+    endpoint?: NativeEndpointTextDraft;
     epoch: number;
     interaction: number;
     sourceVersion: number | null;
@@ -935,6 +937,7 @@
   // A standalone editing overlay follows the same rotation-aware core
   // dimensions that will be adopted on submit. No document mutation on typing.
   let standaloneTextLayout = $derived.by(() => {
+    if (textEditor?.endpoint) return previewNativeEndpointText(durableScene, textEditor.endpoint, textEditor.value);
     if (!textEditor?.id || textEditor.boxId) return null;
     const element = durableScene.elements.find(el => el.id === textEditor?.id);
     return element ? getNativeStandaloneTextLayout(durableScene, element, textEditor.value) : null;
@@ -1736,6 +1739,7 @@
     at: Point,
     existing?: ExcalidrawElement,
     boxId: string | null = null,
+    endpoint?: NativeEndpointTextDraft,
   ) {
     if (
       existing &&
@@ -1759,6 +1763,7 @@
     textEditor = {
       id: existing?.id ?? null,
       boxId,
+      endpoint,
       epoch: documentEpoch,
       interaction: interactionEpoch,
       sourceVersion: existing?.version ?? null,
@@ -1773,10 +1778,10 @@
           : "",
       width: owner ? Math.max(40, getBoundTextMaxWidth(owner, existing?.type === "text" ? existing : null))
         : existing?.type === "text" && !existing.autoResize ? existing.width : null,
-      fontSize: existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize,
-      fontFamily: existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily,
-      lineHeight: existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily),
-      textAlign: existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign,
+      fontSize: endpoint?.seed.fontSize ?? (existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize),
+      fontFamily: endpoint?.seed.fontFamily ?? (existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily),
+      lineHeight: endpoint?.seed.lineHeight ?? (existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily)),
+      textAlign: endpoint?.seed.textAlign ?? (existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign),
     };
     const session = textEditor;
     await tick();
@@ -1795,7 +1800,10 @@
     if (editor.epoch !== documentEpoch || editor.interaction !== interactionEpoch || appState.viewModeEnabled) return;
     const source = editor.id ? durableScene.elements.find(el => el.id === editor.id && !el.isDeleted && !el.locked) : null;
     if (editor.id && (!source || source.version !== editor.sourceVersion || source.versionNonce !== editor.sourceNonce)) return;
-    if (editor.boxId) {
+    if (editor.endpoint) {
+      const next = commitNativeEndpointText(durableScene, editor.endpoint, value, coreController.getAppState());
+      if (next !== durableScene) commitWithSelection(durableScene, next, [editor.endpoint.seed.id]);
+    } else if (editor.boxId) {
       const owner = durableScene.elements.find(el => el.id === editor.boxId && !el.isDeleted && !el.locked);
       if (!owner || owner.version !== editor.ownerVersion || owner.versionNonce !== editor.ownerNonce) return;
       const next = editNativeCaption(durableScene, editor.boxId, value, coreController.getAppState());
@@ -2596,7 +2604,14 @@
       // A click normally shifts focus back to the viewport after pointerdown,
       // immediately blurring (and committing) the newly mounted textarea.
       event.preventDefault();
-      void beginText(start);
+      const endpoint = bindingEnabled(event) ? beginNativeEndpointText(durableScene, start, { ...appState, isBindingEnabled: true }) : null;
+      if (endpoint) {
+        void beginText({ x: endpoint.seed.x, y: endpoint.seed.y }, undefined, null, endpoint);
+      } else {
+        const hit = !event.altKey ? pickElement(durableScene.elements, start, 8 / zoom) : null;
+        if (hit && canEditNativeStandaloneText(durableScene, hit)) void beginText(start, hit);
+        else void beginText(start);
+      }
       return;
     }
     viewport.setPointerCapture(event.pointerId);
