@@ -1,5 +1,11 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Browser acceptance harness alignment — 2026-12-10
+
+- Updated the browser smoke to select its locale explicitly, drive the current original file-picker fallback and Save As actions, and validate canonical Excalidraw clipboard data. Undo assertions distinguish document content/order from regenerated revision/index metadata and tombstones.
+- Added browser interaction cases for rotated standalone text editing/undo and explicitly activated framed embeds, including iframe persistence during pan and keyboard close. The embed provider is locally stubbed; no remote provider availability or credential access is tested.
+- Native-only smoke can assert the compatibility switch is absent via `SVELTE_SMOKE_NATIVE_ONLY=1`. No browser execution, typecheck, build or CI was performed. The native file-system picker and older geometry smoke assertions still require runtime acceptance.
+
 ## Rotation-aware standalone text editing — 2026-12-10
 
 - Native standalone text preview and commit now call original `refreshTextDimensions`, the same wrapped-text and rotation-aware alignment solver used by React's AppText. Removed the native hand-written anchor formula. Existing standalone text can be edited after rotation by double-click or Enter, and the live overlay tracks the original core layout and rotation origin.

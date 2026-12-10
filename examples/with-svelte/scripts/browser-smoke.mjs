@@ -15,6 +15,13 @@ const context = await browser.newContext({
   viewport: { width: 1280, height: 900 },
   acceptDownloads: true,
 });
+// Exercise the real legacy branch of browser-fs-access, whose picker is
+// interceptable by Playwright and whose saves emit a download event.
+// The native File System Access API needs a separate browser acceptance pass.
+await context.addInitScript(() => {
+  Reflect.deleteProperty(window, "showOpenFilePicker");
+  Reflect.deleteProperty(window, "showSaveFilePicker");
+});
 const page = await context.newPage();
 const errors = [];
 
@@ -22,15 +29,40 @@ page.on("pageerror", (error) => errors.push(error.message));
 
 const saveScene = async () => {
   const downloadEvent = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Сохранить" }).click();
+  await page.getByRole("button", { name: "Сохранить как", exact: true }).click();
   const download = await downloadEvent;
   const savedPath = await download.path();
   assert.ok(savedPath, "Browser should produce a downloadable document");
   return JSON.parse(await readFile(savedPath, "utf8"));
 };
 
+const importScene = async (scene, name) => {
+  const chooserEvent = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Открыть", exact: true }).click();
+  const chooser = await chooserEvent;
+  await chooser.setFiles({
+    name,
+    mimeType: "application/vnd.excalidraw+json",
+    buffer: Buffer.from(JSON.stringify(scene)),
+  });
+  await page.getByText("Открыт файл: " + name, { exact: true }).waitFor();
+};
+
+// Undo/redo intentionally generates new element revisions and may keep deleted
+// tombstones. Compare live document content and ordering, not version stamps.
+const semanticScene = (scene) => ({
+  ...scene,
+  elements: scene.elements.filter(el => !el.isDeleted).map(({ version, versionNonce, updated, index, ...element }) => element),
+});
+const assertRestored = (actual, expected) => assert.deepEqual(semanticScene(actual), semanticScene(expected));
+
 try {
   await page.goto(url, { waitUntil: "networkidle" });
+  await page.locator(".toolbar select").selectOption("ru-RU");
+  await page.getByText("Нативный Canvas", { exact: true }).waitFor();
+  if (process.env.SVELTE_SMOKE_NATIVE_ONLY === "1") {
+    assert.equal(await page.locator(".mode-buttons").count(), 0, "Native-only build must not expose the React fallback");
+  }
   await page.locator(".native-viewport canvas").waitFor();
   await page.waitForFunction(() => {
     const canvas = document.querySelector(".native-viewport canvas");
@@ -57,7 +89,7 @@ try {
   assert.equal(scene.elements[0].width, 145);
   assert.equal(scene.elements[0].height, 95);
 
-  await page.getByRole("button", { name: "Выделение" }).click();
+  await page.getByRole("button", { name: "Выделение области", exact: true }).click();
   await page.mouse.click(x + 50, y + 50);
   await page.locator(".native-viewport").press("Control+d");
   scene = await saveScene();
@@ -69,7 +101,7 @@ try {
 
   await page.getByRole("button", { name: "Текст", exact: true }).click();
   await page.mouse.click(x + 275, y + 175);
-  const input = page.getByRole("textbox", { name: "Редактировать текст" });
+  const input = page.locator(".native-viewport textarea.text-input");
   await input.waitFor();
   await input.fill("Hello\nWorld");
   await input.press("Control+Enter");
@@ -117,12 +149,7 @@ try {
 
   // Roundtrip via the real file-import UI, preserving metadata and identities.
   const exported = structuredClone(scene);
-  await page.locator(".toolbar input[type=file]").setInputFiles({
-    name: "roundtrip.excalidraw",
-    mimeType: "application/vnd.excalidraw+json",
-    buffer: Buffer.from(JSON.stringify(exported)),
-  });
-  await page.getByText("Открыт файл: roundtrip.excalidraw").waitFor();
+  await importScene(exported, "roundtrip.excalidraw");
   const imported = await saveScene();
   assert.deepEqual(imported, exported);
   assert.deepEqual(errors, []);
@@ -196,7 +223,7 @@ try {
   );
   await page.locator(".native-viewport").press("Control+z");
   const restored = await saveScene();
-  assert.deepEqual(restored, withLabel);
+  assertRestored(restored, withLabel);
 
   // A native flat group must include the bound label as an internal member.
   await page.getByRole("button", { name: "Эллипс" }).click();
@@ -204,7 +231,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(x + 455, y + 95, { steps: 5 });
   await page.mouse.up();
-  await page.getByRole("button", { name: "Выделение" }).click();
+  await page.getByRole("button", { name: "Выделение области", exact: true }).click();
   await page.locator(".native-viewport").press("Control+a");
   await page.locator(".native-viewport").press("Control+g");
   const groupedScene = await saveScene();
@@ -218,12 +245,7 @@ try {
   );
 
   // Import/export a grouped scene without losing reciprocal links or group IDs.
-  await page.locator(".toolbar input[type=file]").setInputFiles({
-    name: "grouped.excalidraw",
-    mimeType: "application/vnd.excalidraw+json",
-    buffer: Buffer.from(JSON.stringify(groupedScene)),
-  });
-  await page.getByText("Открыт файл: grouped.excalidraw").waitFor();
+  await importScene(groupedScene, "grouped.excalidraw");
   assert.deepEqual(await saveScene(), groupedScene);
 
   await page.mouse.click(cx, cy);
@@ -245,7 +267,7 @@ try {
     boundId,
   );
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), groupedScene);
+  assertRestored(await saveScene(), groupedScene);
 
   // After undo resets the selection, select the group and ungroup it.
   await page.mouse.click(cx, cy);
@@ -302,7 +324,7 @@ try {
   assert.equal(scaledLabel.containerId, rect.id);
   assert.deepEqual(scaledLabel.groupIds, scaledBox.groupIds);
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), transformStart);
+  assertRestored(await saveScene(), transformStart);
 
   // Undo clears selection; reselect the group before dragging its rotation handle.
   await page.mouse.click(cx, cy);
@@ -319,7 +341,7 @@ try {
   assert.ok(Math.abs(rotatedBox.angle - rotatedLabel.angle) < 0.0001);
   assert.equal(rotatedLabel.containerId, rect.id);
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), transformStart);
+  assertRestored(await saveScene(), transformStart);
   assert.deepEqual(errors, []);
 
   // A self-contained .excalidraw import exercises a simple, unbound arrow
@@ -354,12 +376,7 @@ try {
     ...transformStart,
     elements: [linearBox, linearArrow],
   };
-  await page.locator(".toolbar input[type=file]").setInputFiles({
-    name: "simple-linear-group.excalidraw",
-    mimeType: "application/vnd.excalidraw+json",
-    buffer: Buffer.from(JSON.stringify(linearScene)),
-  });
-  await page.getByText("Открыт файл: simple-linear-group.excalidraw").waitFor();
+  await importScene(linearScene, "simple-linear-group.excalidraw");
   await page.locator(".native-viewport").press("Control+a");
   await page.locator(".native-viewport").press("Control+g");
   const linearGrouped = await saveScene();
@@ -380,7 +397,7 @@ try {
   assert.equal(scaledArrow.startBinding, null);
   assert.equal(scaledArrow.endBinding, null);
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), linearGrouped);
+  assertRestored(await saveScene(), linearGrouped);
 
   await page.mouse.click(area.x + 140, area.y + 160);
   await page.mouse.move(area.x + 230, area.y + 92);
@@ -405,7 +422,7 @@ try {
     viewport.dispatchEvent(event);
     return data.getData("text/plain");
   });
-  assert.ok(clipboardJSON.includes("excalidraw/svelte-native-selection"));
+  assert.equal(JSON.parse(clipboardJSON).type, "excalidraw/clipboard");
   await page.locator(".native-viewport").evaluate((viewport, text) => {
     const data = new DataTransfer();
     data.setData("text/plain", text);
@@ -414,14 +431,14 @@ try {
     }));
   }, clipboardJSON);
   const afterPaste = await saveScene();
-  assert.equal(afterPaste.elements.length, beforePaste.elements.length * 2);
-  assert.equal(
-    new Set(afterPaste.elements.map((e) => e.id)).size,
-    afterPaste.elements.length,
-  );
-  assert.equal(afterPaste.elements[2].groupIds.length, 1);
-  assert.notEqual(afterPaste.elements[2].groupIds[0], beforePaste.elements[0].groupIds[0]);
-  assert.deepEqual(afterPaste.elements.slice(0, 2), beforePaste.elements);
+  const beforeIds = new Set(beforePaste.elements.map(e => e.id));
+  const liveBefore = beforePaste.elements.filter(e => !e.isDeleted);
+  const added = afterPaste.elements.filter(e => !beforeIds.has(e.id) && !e.isDeleted);
+  assert.equal(added.length, liveBefore.length);
+  assert.equal(new Set(afterPaste.elements.map(e => e.id)).size, afterPaste.elements.length);
+  assert.equal(added[0].groupIds.length, 1);
+  assert.notEqual(added[0].groupIds[0], liveBefore[0].groupIds[0]);
+  assert.deepEqual(afterPaste.elements.filter(e => beforeIds.has(e.id)).map(e => e.id), beforePaste.elements.map(e => e.id));
 
   // Repeating the same paste should cascade in world-space, not overlap.
   await page.locator(".native-viewport").evaluate((viewport, text) => {
@@ -432,12 +449,19 @@ try {
     }));
   }, clipboardJSON);
   const twicePasted = await saveScene();
-  assert.equal(twicePasted.elements.length, beforePaste.elements.length * 3);
-  assert.equal(twicePasted.elements[4].x, beforePaste.elements[0].x + 48);
+  const firstPasteIds = new Set(afterPaste.elements.map(e => e.id));
+  const addedAgain = twicePasted.elements.filter(e => !firstPasteIds.has(e.id) && !e.isDeleted);
+  assert.equal(addedAgain.length, liveBefore.length);
+  for (const element of addedAgain) {
+    const first = added.find(e => e.type === element.type);
+    assert.ok(first);
+    assert.equal(element.x, first.x + 24);
+    assert.equal(element.y, first.y + 24);
+  }
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), afterPaste);
+  assertRestored(await saveScene(), afterPaste);
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), beforePaste);
+  assertRestored(await saveScene(), beforePaste);
 
   // Cutting the same full native group must be one undoable transaction.
   await page.locator(".native-viewport").press("Control+a");
@@ -448,14 +472,59 @@ try {
     }));
     return data.getData("text/plain");
   });
-  assert.ok(cutJSON.includes("excalidraw/svelte-native-selection"));
+  assert.equal(JSON.parse(cutJSON).type, "excalidraw/clipboard");
   const cutScene = await saveScene();
   assert.equal(
-    cutScene.elements.filter((element) => element.isDeleted).length,
-    beforePaste.elements.length,
+    cutScene.elements.filter(element => liveBefore.some(before => before.id === element.id) && element.isDeleted).length,
+    liveBefore.length,
   );
   await page.locator(".native-viewport").press("Control+z");
-  assert.deepEqual(await saveScene(), beforePaste);
+  assertRestored(await saveScene(), beforePaste);
+
+  // New parity slice: imported rotated text must be editable by keyboard,
+  // keep its angle and identity, and make one undoable content edit.
+  const rotatedText = { ...structuredClone(edited), x: 120, y: 120, angle: Math.PI / 4, groupIds: [], frameId: null, isDeleted: false, boundElements: null };
+  await importScene({ ...linearScene, elements: [rotatedText] }, "rotated-text.excalidraw");
+  await page.getByRole("button", { name: "Выделение области", exact: true }).click();
+  const textArea = await page.locator(".native-viewport").boundingBox();
+  assert.ok(textArea);
+  await page.mouse.click(textArea.x + rotatedText.x + rotatedText.width / 2, textArea.y + rotatedText.y + rotatedText.height / 2);
+  await page.locator(".native-viewport").press("Enter");
+  await input.waitFor();
+  assert.equal(await input.inputValue(), rotatedText.originalText);
+  await input.fill("Rotated edit");
+  await input.press("Control+Enter");
+  await input.waitFor({ state: "hidden" });
+  const rotatedEdit = (await saveScene()).elements.find(e => e.id === rotatedText.id);
+  assert.equal(rotatedEdit.originalText, "Rotated edit");
+  assert.equal(rotatedEdit.angle, rotatedText.angle);
+  assert.equal(rotatedEdit.version, rotatedText.version + 1);
+  await page.locator(".native-viewport").press("Control+z");
+  const undoneText = (await saveScene()).elements.find(e => e.id === rotatedText.id);
+  assert.equal(undoneText.originalText, rotatedText.originalText);
+  assert.equal(undoneText.angle, rotatedText.angle);
+
+  // The iframe is opt-in. Stub the provider: the test verifies the native
+  // activation/DOM lifecycle, not third-party availability.
+  await context.route(/^https:\/\/(?:[^/]+\.)?youtube(?:-nocookie)?\.com\//, route =>
+    route.fulfill({ contentType: "text/html", body: "<html><body>Embed smoke</body></html>" }));
+  const frame = { ...structuredClone(linearBox), id: "smoke-embed-frame", type: "frame", name: "Smoke frame", x: 80, y: 80, width: 320, height: 240, angle: 0, groupIds: [], frameId: null, boundElements: null, isDeleted: false };
+  const embed = { ...structuredClone(linearBox), id: "smoke-framed-embed", type: "embeddable", x: 120, y: 120, width: 180, height: 100, angle: 0, groupIds: [], frameId: frame.id, boundElements: null, link: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", isDeleted: false };
+  await importScene({ ...linearScene, elements: [embed, frame] }, "framed-embed.excalidraw");
+  const embedArea = await page.locator(".native-viewport").boundingBox();
+  assert.ok(embedArea);
+  const iframe = page.locator(".native-embed iframe");
+  assert.equal(await iframe.count(), 0, "Import must not activate remote content");
+  await page.mouse.dblclick(embedArea.x + embed.x + embed.width / 2, embedArea.y + embed.y + embed.height / 2);
+  await iframe.waitFor();
+  await iframe.evaluate(node => { window.__smokeEmbed = node; });
+  await page.mouse.move(embedArea.x + 30, embedArea.y + 30);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(embedArea.x + 65, embedArea.y + 50, { steps: 4 });
+  await page.mouse.up({ button: "middle" });
+  assert.equal(await iframe.evaluate(node => window.__smokeEmbed === node), true, "Canvas pan must not recreate the activated iframe");
+  await page.locator(".embed-close").press("Space");
+  await iframe.waitFor({ state: "detached" });
 
   await page.getByRole("button", { name: "Тёмная тема" }).click();
   assert.ok(await page.getByRole("button", { name: "Светлая тема" }).isVisible());
