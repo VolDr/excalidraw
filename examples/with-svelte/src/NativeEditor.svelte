@@ -26,6 +26,7 @@
   import { getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { beginNativeEndpointText, previewNativeEndpointText, commitNativeEndpointText, type NativeEndpointTextDraft } from "./native/endpointText";
+  import { beginNativeFreeText, resizeNativeTextDraft, layoutNativeTextDraft, nativeTextWrapWidth, nativeTextEditorMinWidth, type NativeTextDraft } from "./native/textDraft";
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
@@ -918,6 +919,7 @@
     id: string | null;
     boxId: string | null;
     endpoint?: NativeEndpointTextDraft;
+    draft?: NativeTextDraft;
     epoch: number;
     interaction: number;
     sourceVersion: number | null;
@@ -936,11 +938,13 @@
 
   // A standalone editing overlay follows the same rotation-aware core
   // dimensions that will be adopted on submit. No document mutation on typing.
+  let textWrapWidth = $derived(nativeTextWrapWidth(viewSize.x, zoom));
   let standaloneTextLayout = $derived.by(() => {
-    if (textEditor?.endpoint) return previewNativeEndpointText(durableScene, textEditor.endpoint, textEditor.value);
+    if (textEditor?.endpoint) return previewNativeEndpointText(durableScene, textEditor.endpoint, textEditor.value, textWrapWidth);
+    if (textEditor?.draft) return layoutNativeTextDraft(durableScene, textEditor.draft.seed, textEditor.value, textWrapWidth);
     if (!textEditor?.id || textEditor.boxId) return null;
     const element = durableScene.elements.find(el => el.id === textEditor?.id);
-    return element ? getNativeStandaloneTextLayout(durableScene, element, textEditor.value) : null;
+    return element ? getNativeStandaloneTextLayout(durableScene, element, textEditor.value, textWrapWidth) : null;
   });
 
   const imageCache = new NativeImageCache();
@@ -1004,7 +1008,7 @@
 
   type Gesture = {
     pointerId: number;
-    action: "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "bucket-pick" | "autoshape" | "point-select";
+    action: "text-draft" | "draw" | "multi" | "move" | "pan" | "free" | "transform" | "frame-transform" | "group-transform" | "select" | "endpoint" | "focus" | "elbow-segment" | "erase" | "lasso" | "laser" | "crop" | "crop-move" | "bucketfill" | "bucket-pick" | "autoshape" | "point-select";
     start: Point;
     original: SceneFile;
     latest: SceneFile;
@@ -1025,6 +1029,9 @@
     priorLinearSelection?: AppState["selectedLinearElement"];
     initialSelection: string[];
     draft: ExcalidrawElement | null;
+    textDraft?: NativeTextDraft;
+    textEndpoint?: NativeEndpointTextDraft;
+    resizedTextDraft?: NativeTextDraft;
     changed: boolean;
     points: Point[];
     pressures: number[];
@@ -1740,6 +1747,7 @@
     existing?: ExcalidrawElement,
     boxId: string | null = null,
     endpoint?: NativeEndpointTextDraft,
+    draft?: NativeTextDraft,
   ) {
     if (
       existing &&
@@ -1764,6 +1772,7 @@
       id: existing?.id ?? null,
       boxId,
       endpoint,
+      draft: !existing && !boxId && !endpoint ? draft ?? beginNativeFreeText(at, appState, null) : undefined,
       epoch: documentEpoch,
       interaction: interactionEpoch,
       sourceVersion: existing?.version ?? null,
@@ -1778,10 +1787,10 @@
           : "",
       width: owner ? Math.max(40, getBoundTextMaxWidth(owner, existing?.type === "text" ? existing : null))
         : existing?.type === "text" && !existing.autoResize ? existing.width : null,
-      fontSize: endpoint?.seed.fontSize ?? (existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize),
-      fontFamily: endpoint?.seed.fontFamily ?? (existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily),
-      lineHeight: endpoint?.seed.lineHeight ?? (existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily)),
-      textAlign: endpoint?.seed.textAlign ?? (existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign),
+      fontSize: endpoint?.seed.fontSize ?? draft?.seed.fontSize ?? (existing?.type === "text" ? existing.fontSize : appState.currentItemFontSize),
+      fontFamily: endpoint?.seed.fontFamily ?? draft?.seed.fontFamily ?? (existing?.type === "text" ? existing.fontFamily : appState.currentItemFontFamily),
+      lineHeight: endpoint?.seed.lineHeight ?? draft?.seed.lineHeight ?? (existing?.type === "text" ? existing.lineHeight : getLineHeight(appState.currentItemFontFamily)),
+      textAlign: endpoint?.seed.textAlign ?? draft?.seed.textAlign ?? (existing?.type === "text" ? existing.textAlign : appState.currentItemTextAlign),
     };
     const session = textEditor;
     await tick();
@@ -1801,7 +1810,7 @@
     const source = editor.id ? durableScene.elements.find(el => el.id === editor.id && !el.isDeleted && !el.locked) : null;
     if (editor.id && (!source || source.version !== editor.sourceVersion || source.versionNonce !== editor.sourceNonce)) return;
     if (editor.endpoint) {
-      const next = commitNativeEndpointText(durableScene, $state.snapshot(editor.endpoint) as NativeEndpointTextDraft, value, coreController.getAppState());
+      const next = commitNativeEndpointText(durableScene, $state.snapshot(editor.endpoint) as NativeEndpointTextDraft, value, coreController.getAppState(), textWrapWidth);
       if (next !== durableScene) commitWithSelection(durableScene, next, [editor.endpoint.seed.id]);
     } else if (editor.boxId) {
       const owner = durableScene.elements.find(el => el.id === editor.boxId && !el.isDeleted && !el.locked);
@@ -1820,13 +1829,15 @@
         existing && canEditNativeStandaloneText(durableScene, existing) &&
         value !== (existing.originalText ?? existing.text)
       ) {
-        const next = replaceText(durableScene, editor.id, value);
+        const next = replaceText(durableScene, editor.id, value, textWrapWidth);
         if (next !== durableScene) commit(durableScene, next);
         setSelectedIds(coreController.getSelectionUnit(editor.id, editingGroupId));
       }
     } else {
-      const element = createText(editor.at, value, coreController.getAppState());
-      const next = insertNativeCreatedElement(durableScene, element, coreController.getAppState(), { start: editor.at });
+      const draft = editor.draft ? $state.snapshot(editor.draft) as NativeTextDraft : beginNativeFreeText(editor.at, coreController.getAppState(), null);
+      const element = layoutNativeTextDraft(durableScene, draft.seed, value, textWrapWidth);
+      if (!element) return;
+      const next = insertNativeCreatedElement(durableScene, element, coreController.getAppState(), { start: draft.start });
       if (next !== durableScene) commitWithSelection(durableScene, next, [element.id], tool === "autoshape" || appState.activeTool.locked ? [] : [element.id]);
     }
     if (tool === "autoshape") setSelectedIds([]);
@@ -2606,13 +2617,19 @@
       // immediately blurring (and committing) the newly mounted textarea.
       event.preventDefault();
       const endpoint = bindingEnabled(event) ? beginNativeEndpointText(durableScene, start, { ...appState, isBindingEnabled: true }) : null;
-      if (endpoint) {
-        void beginText({ x: endpoint.seed.x, y: endpoint.seed.y }, undefined, null, endpoint);
-      } else {
-        const hit = !event.altKey ? pickElement(durableScene.elements, start, 8 / zoom) : null;
-        if (hit && canEditNativeStandaloneText(durableScene, hit)) void beginText(start, hit);
-        else void beginText(start);
+      const hit = !endpoint && !event.altKey ? pickElement(durableScene.elements, start, 8 / zoom) : null;
+      if (hit && canEditNativeStandaloneText(durableScene, hit)) {
+        void beginText(start, hit);
+        return;
       }
+      const textDraft = endpoint ? { seed: endpoint.seed, start } : beginNativeFreeText(start, appState, effectiveGrid(event));
+      viewport.setPointerCapture(event.pointerId);
+      gesture = {
+        pointerId: event.pointerId, action: "text-draft", start, original: durableScene, latest: durableScene,
+        initialPan: { ...pan }, id: null, ids: [], handle: null, endpoint: null, pointIndex: null,
+        initialSelection: [...selectedIds], draft: null, textDraft, textEndpoint: endpoint ?? undefined,
+        changed: false, points: [start], pressures: [],
+      };
       return;
     }
     viewport.setPointerCapture(event.pointerId);
@@ -2826,6 +2843,16 @@
       if (g.action === "move") clearFrameDrag();
       if (g.action === "endpoint" || g.action === "focus") clearBindingFeedback();
       showSnapLines([]);
+      return;
+    }
+    if (g.action === "text-draft" && g.textDraft) {
+      const resized = resizeNativeTextDraft(g.textDraft, snapPoint(point, event).x, appState, !!g.textEndpoint);
+      g.resizedTextDraft = resized;
+      g.changed = resized !== g.textDraft;
+      marquee = g.changed ? {
+        start: { x: resized.seed.x, y: resized.seed.y },
+        end: { x: resized.seed.x + resized.seed.width, y: resized.seed.y + resized.seed.height },
+      } : null;
       return;
     }
     if (g.action === "crop" && g.crop && g.id) {
@@ -3072,6 +3099,17 @@
     if (g.action === "move") clearFrameDrag();
     if (viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
+    }
+    if (g.action === "text-draft") {
+      const draft = g.resizedTextDraft ?? g.textDraft;
+      gesture = null;
+      marquee = null;
+      clearSnapping();
+      if (draft && g.original === durableScene && !appState.viewModeEnabled && tool === "text") {
+        const endpoint = g.textEndpoint ? { ...g.textEndpoint, seed: draft.seed } : undefined;
+        void beginText({ x: draft.seed.x, y: draft.seed.y }, undefined, null, endpoint, endpoint ? undefined : draft);
+      }
+      return;
     }
     if (g.action === "multi") {
       gesture = null;
@@ -4299,9 +4337,10 @@
         style:text-align={textEditor.textAlign}
         style:transform={`rotate(${textEditor.angle}rad)`}
         style:transform-origin={standaloneTextLayout ? `${standaloneTextLayout.width * zoom / 2}px ${standaloneTextLayout.height * zoom / 2}px` : "center"}
-        style:width={standaloneTextLayout ? (Math.max(1, standaloneTextLayout.width * zoom) + 1 + "px") : textEditor.width === null ? undefined : (Math.max(180, textEditor.width * zoom + 8) + "px")}
+        style:width={standaloneTextLayout ? (Math.max(standaloneTextLayout.width, textEditor.value ? 1 : nativeTextEditorMinWidth(textEditor)) * zoom + 1 + "px") : textEditor.width === null ? undefined : (Math.max(180, textEditor.width * zoom + 8) + "px")}
         style:height={standaloneTextLayout ? (Math.max(1, standaloneTextLayout.height * zoom) + 1 + "px") : undefined}
         style:white-space={standaloneTextLayout?.autoResize ? "pre" : undefined}
+        style:overflow-wrap={standaloneTextLayout && !standaloneTextLayout.autoResize ? "anywhere" : undefined}
         onpointerdown={(event) => event.stopPropagation()}
         onkeydown={textKeyDown}
         onblur={finishText}

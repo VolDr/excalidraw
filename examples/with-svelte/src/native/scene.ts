@@ -316,11 +316,12 @@ export function getNativeStandaloneTextLayout(
   scene: SceneFile,
   element: ExcalidrawElement,
   value: string,
+  maxWidth?: number,
 ) {
   if (!canEditNativeStandaloneText(scene, element)) return null;
   const originalText = normalizeText(value);
   try {
-    const layout = refreshTextDimensions(element, null, nativeElementsMap(scene), originalText);
+    const layout = refreshTextDimensions(element, null, nativeElementsMap(scene), originalText, maxWidth);
     if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite) ||
         layout.width < 0 || layout.height <= 0) return null;
     return { ...layout, originalText, autoResize: layout.autoResize ?? element.autoResize };
@@ -330,11 +331,11 @@ export function getNativeStandaloneTextLayout(
 }
 
 /** Preserve identity, metadata and source snapshots with one core revision. */
-export function replaceText(scene: SceneFile, id: string, value: string): SceneFile {
+export function replaceText(scene: SceneFile, id: string, value: string, maxWidth?: number): SceneFile {
   const element = scene.elements.find(el => el.id === id);
   if (!element || !canEditNativeStandaloneText(scene, element)) return scene;
   if (normalizeText(value) === (element.originalText ?? element.text)) return scene;
-  const layout = getNativeStandaloneTextLayout(scene, element, value);
+  const layout = getNativeStandaloneTextLayout(scene, element, value, maxWidth);
   if (!layout) return scene;
   if (!element.boundElements?.length) {
     const updated = updateNativeElement(element, layout);

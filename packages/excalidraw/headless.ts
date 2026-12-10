@@ -107,3 +107,5 @@ export { finalizeRecognizedShape } from "./components/drawShapeCore";
 export { getEditableCaption, editDocumentCaption } from "./actions/captionEditingCore";
 
 export { changeTextIndentation } from "./wysiwyg/textIndentation";
+
+export { getTextMaxWrapWidth } from "./wysiwyg/textViewport";

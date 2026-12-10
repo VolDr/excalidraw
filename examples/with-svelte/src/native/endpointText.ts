@@ -3,7 +3,7 @@ import {
   CaptureUpdateAction, bindBindingElementToFixedPoint,
   getTextBindingForArrowEndpoint, getUnboundArrowEndpointAtPoint,
   hitElementItself, insertElementsWithFrameOrder, isArrowElement,
-  isNonDeletedElement, LinearElementEditor, normalizeText, refreshTextDimensions,
+  isNonDeletedElement, LinearElementEditor,
 } from "@excalidraw/element";
 import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 import { DocumentActionTransaction } from "@excalidraw/excalidraw/headless";
@@ -12,6 +12,7 @@ import type { ExcalidrawTextElement } from "@excalidraw/element/types";
 import { nativeElementsMap } from "./coreAdapter";
 import { frameAtNativePoint } from "./creation";
 import { createText, type Point, type SceneFile } from "./scene";
+import { layoutNativeTextDraft } from "./textDraft";
 
 export type NativeEndpointTextDraft = {
   arrowId: string;
@@ -48,26 +49,20 @@ export function beginNativeEndpointText(
   } catch { return null; }
 }
 
-export function previewNativeEndpointText(scene: SceneFile, draft: NativeEndpointTextDraft, value: string) {
-  const originalText = normalizeText(value);
-  try {
-    const layout = refreshTextDimensions(draft.seed, null, nativeElementsMap(scene), originalText);
-    if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite) ||
-        layout.width < 0 || layout.height <= 0) return null;
-    return { ...draft.seed, ...layout, originalText, autoResize: layout.autoResize ?? draft.seed.autoResize };
-  } catch { return null; }
+export function previewNativeEndpointText(scene: SceneFile, draft: NativeEndpointTextDraft, value: string, maxWidth?: number) {
+  return layoutNativeTextDraft(scene, draft.seed, value, maxWidth);
 }
 
 /** Insert and bind in a single guarded original Scene transaction. No
  * partial insertion, no moving the existing arrow to fit the new text. */
 export function commitNativeEndpointText(
-  source: SceneFile, draft: NativeEndpointTextDraft, value: string, state: AppState,
+  source: SceneFile, draft: NativeEndpointTextDraft, value: string, state: AppState, maxWidth?: number,
 ): SceneFile {
   if (state.viewModeEnabled || !value.trim() || source.elements.some(el => el.id === draft.seed.id)) return source;
   const sourceArrow = source.elements.find(el => el.id === draft.arrowId);
   if (!isArrowElement(sourceArrow) || sourceArrow.isDeleted || sourceArrow.locked ||
       sourceArrow.version !== draft.version || sourceArrow.versionNonce !== draft.nonce) return source;
-  const text = previewNativeEndpointText(source, draft, value);
+  const text = previewNativeEndpointText(source, draft, value, maxWidth);
   if (!text) return source;
   const tx = new DocumentActionTransaction(source.elements, state);
   try {

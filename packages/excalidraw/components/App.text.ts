@@ -2,7 +2,6 @@ import { flushSync } from "react-dom";
 
 import {
   DEFAULT_VERTICAL_ALIGN,
-  TEXT_MAX_WRAP_WIDTH,
   TEXT_TO_CENTER_SNAP_THRESHOLD,
   TEXT_VIEWPORT_PADDING,
   VERTICAL_ALIGN,
@@ -57,6 +56,7 @@ import { withBatchedUpdates } from "../reactUtils";
 import { isPointHittingTextAutoResizeHandle } from "../textAutoResizeHandle";
 import { scrollBoundsIntoView } from "../viewport";
 import { textWysiwyg } from "../wysiwyg/textWysiwyg";
+import { getTextMaxWrapWidth } from "../wysiwyg/textViewport";
 
 import type App from "./App";
 import type { AppState, Offsets, ViewportUIName } from "../types";
@@ -159,10 +159,7 @@ export class AppText {
   public getMaxTextWidth = (offsets: Required<Offsets>) => {
     const { left, right } = offsets;
     const viewWidth = this.app.state.width - left - right;
-    return Math.min(
-      viewWidth > 0 ? viewWidth / this.app.state.zoom.value : Infinity,
-      TEXT_MAX_WRAP_WIDTH,
-    );
+    return getTextMaxWrapWidth(viewWidth, this.app.state.zoom.value);
   };
 
   public handleTextWysiwyg(

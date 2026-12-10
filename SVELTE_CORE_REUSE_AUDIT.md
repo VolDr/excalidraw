@@ -1,5 +1,11 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Click and drag text creation, shared viewport wrapping — 2026-12-10
+
+- Native text-tool pointer-down now starts an isolated draft. Pointer-up opens editing; a horizontal drag uses original `dragNewTextElement` for free or endpoint-bound fixed-width text, including original minimum width, zoom threshold and anchored growth. Cancel/pinch promotion leaves the source untouched.
+- Both React and Svelte use the shared original viewport width-cap calculation. Svelte previews and commits free, endpoint and existing standalone text through original `refreshTextDimensions` with that cap. Native toolbars sit outside the canvas; the native cap uses the canvas width and original padding. Exact side-panel caret following and latching the auto-wrap threshold within a typing session remain open.
+- Added source-level fixtures for both drag directions, fixed width, grid origin and viewport wrap. No repository tests, builds or CI executed.
+
 ## Arrow endpoint text editing and deletion — 2026-12-10
 
 - Standalone endpoint text now accepts valid reciprocal arrow references. Text layout uses the original rotation-aware dimensions; the same isolated Scene transaction calls original `updateBoundElements` to reconcile attached arrows and their captions. It rejects locked, orphaned or ambiguous links, unauthorized changes, broken graph transitions and changed binding identities.
