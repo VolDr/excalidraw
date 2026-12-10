@@ -66,7 +66,7 @@
     canEditNativeStandaloneText,
     getNativeStandaloneTextLayout,
     replaceText,
-    deleteById,
+    deleteNativeStandaloneText,
     isNativeShape,
     pickElement,
     unsupportedCount,
@@ -1801,7 +1801,7 @@
     const source = editor.id ? durableScene.elements.find(el => el.id === editor.id && !el.isDeleted && !el.locked) : null;
     if (editor.id && (!source || source.version !== editor.sourceVersion || source.versionNonce !== editor.sourceNonce)) return;
     if (editor.endpoint) {
-      const next = commitNativeEndpointText(durableScene, editor.endpoint, value, coreController.getAppState());
+      const next = commitNativeEndpointText(durableScene, $state.snapshot(editor.endpoint) as NativeEndpointTextDraft, value, coreController.getAppState());
       if (next !== durableScene) commitWithSelection(durableScene, next, [editor.endpoint.seed.id]);
     } else if (editor.boxId) {
       const owner = durableScene.elements.find(el => el.id === editor.boxId && !el.isDeleted && !el.locked);
@@ -1811,7 +1811,8 @@
       setSelectedIds(coreController.getSelectionUnit(editor.boxId));
     } else if (!value.trim()) {
       if (editor.id) {
-        commit(scene, deleteById(scene, editor.id));
+        const next = deleteNativeStandaloneText(durableScene, editor.id);
+        if (next !== durableScene) commitWithSelection(durableScene, next, []);
       }
     } else if (editor.id) {
       const existing = scene.elements.find((element) => element.id === editor.id);

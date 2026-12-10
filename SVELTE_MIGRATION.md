@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Arrow endpoint text editing and deletion — 2026-12-10
+
+- Standalone endpoint text now accepts valid reciprocal arrow references. Text layout uses the original rotation-aware dimensions; the same isolated Scene transaction calls original `updateBoundElements` to reconcile attached arrows and their captions. It rejects locked, orphaned or ambiguous links, unauthorized changes, broken graph transitions and changed binding identities.
+- Empty text submission uses the original core reciprocal-binding deletion path rather than merely setting the tombstone flag. Newly bound endpoint text can be reopened through native text-tool, double-click and Enter interaction. Endpoint drafts validate revisions against the actual source before core fractional-index normalization; committed payloads detach Svelte reactive proxies.
+- Regression fixtures cover endpoint text creation/edit/delete, source preservation and locked arrow protection. No repository tests, builds or CI executed. Live arrow reroute during typing and drag sizing/hover remain incomplete.
+
 ## Arrow endpoint text creation — 2026-12-10
 
 - The Svelte text tool now recognizes a free arrow endpoint using the original endpoint hit scan and placement solver. Ctrl/Cmd binding-disable and occluding foreground elements retain precedence. New endpoint text uses the original alignment and fixed-point anchor, with source-only preview and a single atomic insertion/binding transaction on submit.

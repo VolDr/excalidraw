@@ -41,7 +41,8 @@ export function beginNativeEndpointText(
     const binding = getTextBindingForArrowEndpoint(endpoint.arrow, endpoint.startOrEnd, map,
       getStrokeWidthByKey("text", state.currentItemStrokeWidthKey));
     if (!binding) return null;
-    const seed = createText({ x: binding.anchor[0], y: binding.anchor[1] }, "", state, binding);
+    const seed = createText({ x: binding.anchor[0], y: binding.anchor[1] }, "", state,
+      { textAlign: binding.textAlign, verticalAlign: binding.verticalAlign });
     return { arrowId: endpoint.arrow.id, version: endpoint.arrow.version, nonce: endpoint.arrow.versionNonce,
       end: endpoint.startOrEnd, seed };
   } catch { return null; }
@@ -63,13 +64,16 @@ export function commitNativeEndpointText(
   source: SceneFile, draft: NativeEndpointTextDraft, value: string, state: AppState,
 ): SceneFile {
   if (state.viewModeEnabled || !value.trim() || source.elements.some(el => el.id === draft.seed.id)) return source;
+  const sourceArrow = source.elements.find(el => el.id === draft.arrowId);
+  if (!isArrowElement(sourceArrow) || sourceArrow.isDeleted || sourceArrow.locked ||
+      sourceArrow.version !== draft.version || sourceArrow.versionNonce !== draft.nonce) return source;
   const text = previewNativeEndpointText(source, draft, value);
   if (!text) return source;
   const tx = new DocumentActionTransaction(source.elements, state);
   try {
     const core = tx.scene;
     const arrow = core.getNonDeletedElement(draft.arrowId);
-    if (!isArrowElement(arrow) || arrow.locked || arrow.version !== draft.version || arrow.versionNonce !== draft.nonce ||
+    if (!isArrowElement(arrow) || arrow.locked ||
         arrow[draft.end === "start" ? "startBinding" : "endBinding"]) return source;
     const map = core.getNonDeletedElementsMap();
     const beforePoints = arrow.points.map((_, i) => LinearElementEditor.getPointAtIndexGlobalCoordinates(arrow, i, map));

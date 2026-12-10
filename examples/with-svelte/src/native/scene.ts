@@ -10,7 +10,12 @@ import {
   newTextElement,
   normalizeText,
   refreshTextDimensions,
+  updateBoundElements,
+  isArrowElement,
+  isCoreGraphTransitionValid,
+  deleteCoreDocumentElements,
 } from "@excalidraw/element";
+import { getEditableCaption } from "@excalidraw/excalidraw/headless";
 import { DEFAULT_STROKE_STREAMLINE, DEFAULT_STROKE_STREAMLINE_PRECISE, getStrokeWidthByKey, ROUNDNESS } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 
@@ -22,7 +27,7 @@ import type {
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 import type { AppState } from "@excalidraw/excalidraw/types";
 
-import { nativeElementsMap, updateNativeElement } from "./coreAdapter";
+import { nativeElementsMap, updateNativeElement, withNativeCoreScene } from "./coreAdapter";
 import { nativeImageSource } from "./images";
 import { nativeLabelBox } from "./boundText";
 
@@ -266,23 +271,42 @@ export const createText = (
     fontSize: state?.currentItemFontSize ?? 20, fontFamily: state?.currentItemFontFamily,
     textAlign: state?.currentItemTextAlign, ...alignment });
 
-/** Standalone text editing is safe only when the text does not own or
- * participate in an external binding graph. The core text dimension solver
- * may change its bounds; connected arrows require their own transaction. */
+/** Resolve the original direct text-to-arrow relationships. A text which
+ * serves as an arrow endpoint remains standalone (not a container caption).
+ * Validate every inbound reference before asking the core to resize it. */
+function standaloneTextArrowIds(scene: SceneFile, element: ExcalidrawTextElement): Set<string> | null {
+  const refs = element.boundElements ?? [];
+  const ids = new Set(refs.map(ref => ref.id));
+  if (ids.size !== refs.length || refs.some(ref => ref.type !== "arrow")) return null;
+  const affected = new Set<string>([element.id]);
+  for (const other of scene.elements) {
+    if (other.id === element.id || other.isDeleted) continue;
+    if (other.boundElements?.some(ref => ref.id === element.id) ||
+        (other.type === "text" && other.containerId === element.id)) return null;
+    if (isArrowElement(other) && (other.startBinding?.elementId === element.id || other.endBinding?.elementId === element.id)) {
+      if (!ids.has(other.id) || other.locked || other.points.length < 2 ||
+          !other.points.every(p => p.length === 2 && p.every(Number.isFinite))) return null;
+      const caption = getEditableCaption(scene, other);
+      if (caption === undefined) return null;
+      affected.add(other.id);
+      if (caption) affected.add(caption.id);
+      ids.delete(other.id);
+    }
+  }
+  return ids.size === 0 ? affected : null;
+}
+
 export function canEditNativeStandaloneText(
   scene: SceneFile,
   element: ExcalidrawElement,
 ): element is ExcalidrawTextElement {
   return element.type === "text" && element.containerId === null &&
-    !element.isDeleted && !element.locked && !element.boundElements?.length &&
+    !element.isDeleted && !element.locked &&
     [element.x, element.y, element.width, element.height, element.angle, element.fontSize, element.lineHeight].every(Number.isFinite) &&
     element.width > 0 && element.height > 0 && element.fontSize > 0 && element.lineHeight > 0 &&
     scene.elements.filter(other => other.id === element.id).length === 1 &&
     scene.elements.includes(element) &&
-    !scene.elements.some(other => other.id !== element.id && !other.isDeleted &&
-      (other.boundElements?.some(ref => ref.id === element.id) ||
-        (other.type === "text" && other.containerId === element.id) ||
-        (other.type === "arrow" && (other.startBinding?.elementId === element.id || other.endBinding?.elementId === element.id))));
+    standaloneTextArrowIds(scene, element) !== null;
 }
 
 /** Original React text editing also calls refreshTextDimensions. Reuse its
@@ -312,9 +336,43 @@ export function replaceText(scene: SceneFile, id: string, value: string): SceneF
   if (normalizeText(value) === (element.originalText ?? element.text)) return scene;
   const layout = getNativeStandaloneTextLayout(scene, element, value);
   if (!layout) return scene;
-  const updated = updateNativeElement(element, layout);
-  if (updated === element) return scene;
-  return { ...scene, elements: scene.elements.map(el => el === element ? updated : el) };
+  if (!element.boundElements?.length) {
+    const updated = updateNativeElement(element, layout);
+    return updated === element ? scene : { ...scene, elements: scene.elements.map(el => el === element ? updated : el) };
+  }
+  // Like AppText's onChange, update the resized text and let the existing
+  // binding engine update the arrows (and their captions) in one transaction.
+  const allowed = standaloneTextArrowIds(scene, element);
+  if (!allowed) return scene;
+  try {
+    const next = withNativeCoreScene(scene, core => {
+      const current = core.getNonDeletedElement(id);
+      if (!current || current.type !== "text") return;
+      core.mutateElement(current, layout);
+      updateBoundElements(current, core);
+    });
+    if (next === scene || !isCoreGraphTransitionValid(scene.elements, next.elements) ||
+        next.elements.some((el, index) => !allowed.has(el.id) && el !== scene.elements[index])) return scene;
+    const updated = next.elements.find(el => el.id === id);
+    if (!updated || updated.type !== "text" || updated.originalText !== layout.originalText ||
+        JSON.stringify(updated.boundElements) !== JSON.stringify(element.boundElements)) return scene;
+    for (const before of scene.elements) {
+      if (before.type !== "arrow" || !allowed.has(before.id)) continue;
+      const after = next.elements.find(el => el.id === before.id);
+      if (!after || after.type !== "arrow" ||
+          JSON.stringify(before.startBinding) !== JSON.stringify(after.startBinding) ||
+          JSON.stringify(before.endBinding) !== JSON.stringify(after.endBinding)) return scene;
+    }
+    return next;
+  } catch { return scene; }
+}
+
+export function deleteNativeStandaloneText(scene: SceneFile, id: string): SceneFile {
+  const element = scene.elements.find(el => el.id === id);
+  if (!element || !canEditNativeStandaloneText(scene, element)) return scene;
+  const next = deleteCoreDocumentElements(scene, new Set([id]));
+  return next.elements.some((el, index) => scene.elements[index]?.locked && el !== scene.elements[index])
+    ? scene : next;
 }
 
 /**
