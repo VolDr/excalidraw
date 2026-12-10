@@ -1,5 +1,12 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Framed embed interaction and keyboard ownership — 2026-12-10
+
+- Double-click activation now uses validated frame ownership and respects the active group selection scope. Enter opens an eligible selected embed or its link editor; focused DOM buttons retain normal Space/Enter behavior instead of triggering canvas gestures.
+- Active content is resolved against a unique current element ID and the explicitly activated link. Deleted, replaced, ambiguous or invalid targets revoke activation; restoring the old element through undo or room updates does not automatically reopen it.
+- Navigation keeps an explicitly activated iframe mounted during canvas panning, with pointer interaction disabled for the duration of the pan, avoiding unnecessary provider reloads. No change to the URL allowlist, sandbox permissions or explicit activation requirement.
+- Added regression fixtures for current-target resolution, frame loss, duplicate IDs, deleted or changed links and malformed geometry. Source implementation only: tests, build, typecheck and CI have not been executed. Full passive embed rendering, original overlay ordering and cross-origin iframe keyboard behavior remain open.
+
 ## Bucket eyedropper and keyboard interaction — 2026-12-04
 
 - Native bucket fill now supports a temporary Alt eyedropper: live swatch from the original static canvas (excluding selection/collaborator overlays), actual backing-store pixel coordinates, original RGB/dark-mode color conversion, and color selection through the existing bucket color action. The picking gesture cannot commit a fill. Release of Alt, Escape, blur, cancelled pointers and document replacement discard an unfinished pick; canvas read errors and off-canvas releases do not change color.

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import { blankScene } from "./scene";
 import { nativeFrameFromDrag } from "./frames";
-import { canActivateNativeEmbed, canEditNativeEmbed, commitNativeEmbed, nativeEmbedClip, nativeEmbedDraft } from "./embeds";
+import { canActivateNativeEmbed, canEditNativeEmbed, commitNativeEmbed, getNativeActiveEmbedElement, nativeEmbedClip, nativeEmbedDraft } from "./embeds";
 
 const link = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 const frameFixture = () => {
@@ -27,6 +27,25 @@ describe("native framed embeds", () => {
     expect(edited).not.toBe(next);
     expect(edited.elements.find(el => el.id === embed.id)?.frameId).toBe(frame.id);
   });
+  it("resolves an explicit activation only against an unambiguous current embed", () => {
+    const { frame, draft, source } = frameFixture();
+    const embed = { ...draft, frameId: frame.id, link };
+    const scene = { ...source, elements: [frame, embed] };
+    expect(getNativeActiveEmbedElement(scene, embed.id, link)).toBe(embed);
+    const moved = { ...embed, x: embed.x + 10 };
+    expect(getNativeActiveEmbedElement({ ...scene, elements: [frame, moved] }, embed.id, link)).toBe(moved);
+    for (const elements of [
+      [frame],
+      [embed],
+      [frame, embed, { ...embed, isDeleted: true }],
+      [frame, { ...embed, isDeleted: true }],
+      [frame, { ...embed, link: "https://example.com" }],
+      [frame, { ...embed, width: Number.NaN }],
+    ]) {
+      expect(getNativeActiveEmbedElement({ ...scene, elements }, embed.id, link)).toBeUndefined();
+    }
+  });
+
   it("uses stable frame clipping only when both original flags are enabled", () => {
     const { frame, draft, source } = frameFixture();
     const embed = { ...draft, frameId: frame.id, angle: Math.PI / 4 };

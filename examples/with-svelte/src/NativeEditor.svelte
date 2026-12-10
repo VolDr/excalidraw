@@ -4,7 +4,7 @@
   import EmbedLinkDialog from "./EmbedLinkDialog.svelte";
   import NativeModal from "./NativeModal.svelte";
   import NativeContextMenu from "./NativeContextMenu.svelte";
-  import { canEditNativeEmbed, canActivateNativeEmbed, nativeEmbedClip, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
+  import { canEditNativeEmbed, canActivateNativeEmbed, getNativeActiveEmbedElement, nativeEmbedClip, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
@@ -521,10 +521,16 @@
   let activeEmbed = $state.raw<{ id: string; link: string; epoch: number } | null>(null);
   let selectedEmbed = $derived(durableScene.elements.find(el => el.id === selectedId && el.type === "embeddable" && !el.isDeleted));
   let activeEmbedElement = $derived(activeEmbed && activeEmbed.epoch === documentEpoch
-    ? durableScene.elements.find(el => el.id === activeEmbed?.id && el.type === "embeddable" && canActivateNativeEmbed(durableScene, el) && el.link === activeEmbed?.link) : undefined);
+    ? getNativeActiveEmbedElement(durableScene, activeEmbed.id, activeEmbed.link) : undefined);
   let activeEmbedData = $derived(activeEmbedElement ? resolveNativeEmbed(activeEmbedElement.link) : null);
 
   let activeEmbedClip = $derived(activeEmbedElement ? nativeEmbedClip(durableScene, activeEmbedElement, appState) : null);
+
+  // Losing the current target revokes the explicit activation. Restoring an
+  // old scene through undo or a later room update must not reopen an iframe.
+  $effect(() => {
+    if (activeEmbed && (!activeEmbedElement || !activeEmbedData)) activeEmbed = null;
+  });
 
   function openEmbedEditor(draft: ExcalidrawEmbeddableElement, editing: boolean, source = durableScene, start?: Point) {
     if (source !== durableScene || appState.viewModeEnabled || textEditor || (editing && !canEditNativeEmbed(source, draft))) return;
@@ -549,8 +555,8 @@
     } catch { return false; }
   }
   function activateEmbed(element: ExcalidrawElement) {
-    if (!canActivateNativeEmbed(durableScene, element) || !element.link ||
-        gesture || multiDraft || textEditor || !resolveNativeEmbed(element.link)) return;
+    if (!element.link || !getNativeActiveEmbedElement(durableScene, element.id, element.link) ||
+        gesture || multiDraft || textEditor || embedDraft || !resolveNativeEmbed(element.link)) return;
     activeEmbed = { id: element.id, link: element.link, epoch: documentEpoch };
   }
   function closeActiveEmbed() {
@@ -1861,16 +1867,18 @@
     if (!hit) {
       return;
     }
-    if (hit.type === "embeddable" && !hit.groupIds.length && !hit.frameId) {
-      setSelectedIds([hit.id]);
-      if (resolveNativeEmbed(hit.link)) activateEmbed(hit);
-      else openEmbedEditor(hit, true);
-      return;
-    }
     const nextGroupId = coreController.enterGroupForElement(hit.id);
     if (nextGroupId) {
       setEditingGroupId(nextGroupId);
       setSelectedIds(coreController.getSelectionUnit(hit.id, nextGroupId));
+      return;
+    }
+    if (hit.type === "embeddable" && canActivateNativeEmbed(durableScene, hit)) {
+      const unit = coreController.getSelectionUnit(hit.id, editingGroupId);
+      if (unit.length !== 1 || unit[0] !== hit.id) return;
+      setSelectedIds(unit);
+      if (resolveNativeEmbed(hit.link)) activateEmbed(hit);
+      else if (canEditNativeEmbed(durableScene, hit)) openEmbedEditor(hit, true);
       return;
     }
     if (hit.type === "image") {
@@ -3195,6 +3203,12 @@
     if (paletteOpen || exportOpen || helpOpen || embedDraft || target.closest("input,textarea,[contenteditable=true]")) {
       return;
     }
+    // A focused DOM control owns its native keyboard activation. In
+    // particular Space must not start a canvas pan instead of closing an embed.
+    if (target.closest("button,a[href],select,iframe")) {
+      if (activeEmbed && event.key === "Escape") { event.preventDefault(); closeActiveEmbed(); }
+      return;
+    }
     if (event.key === "PageUp" || event.key === "PageDown") {
       // Like the original editor, page navigation is a viewport action.
       // Consume the browser key even if an isolated document gesture blocks it.
@@ -3296,6 +3310,18 @@
       const source = durableScene;
       const hit = source.elements.find(el => el.id === selectedId && !el.isDeleted && !el.locked);
       if (hit) {
+        if (!cmd && hit.type === "embeddable" && canActivateNativeEmbed(source, hit)) {
+          if (resolveNativeEmbed(hit.link)) {
+            event.preventDefault();
+            activateEmbed(hit);
+            return;
+          }
+          if (canEditNativeEmbed(source, hit)) {
+            event.preventDefault();
+            openEmbedEditor(hit, true);
+            return;
+          }
+        }
         if (cmd || hit.type === "line") {
           if ((hit.type === "line" || hit.type === "arrow" && !hit.elbowed) &&
               canEditLinearInDocument(source, hit)) {
@@ -4192,8 +4218,8 @@
         style:left={Math.max(0, Math.min(bucketPickerPreview.x + 12, viewSize.x - 28)) + "px"}
         style:top={Math.max(0, Math.min(bucketPickerPreview.y + 12, viewSize.y - 28)) + "px"}></div>
     {/if}
-    {#if activeEmbedElement && activeEmbedData && !gesture && !embedDraft}
-      <div class="native-embed-clip" class:clipped={!!activeEmbedClip}
+    {#if activeEmbedElement && activeEmbedData && (!gesture || gesture.action === "pan") && !embedDraft}
+      <div class="native-embed-clip" class:clipped={!!activeEmbedClip} class:navigating={gesture?.action === "pan"}
         style:left={activeEmbedClip ? (activeEmbedClip.x * zoom + pan.x) + "px" : "0px"}
         style:top={activeEmbedClip ? (activeEmbedClip.y * zoom + pan.y) + "px" : "0px"}
         style:width={activeEmbedClip ? (activeEmbedClip.width * zoom) + "px" : "100%"}
@@ -4252,6 +4278,7 @@
   .native-embed-clip.clipped { overflow: hidden; }
   .native-embed { position: absolute; pointer-events: auto; background: var(--native-surface, white); border: 1px solid #9995; }
   .native-embed iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .native-embed-clip.navigating .native-embed { pointer-events: none; }
   .embed-close { position: absolute; inset-inline-end: 12px; top: 12px; z-index: 4; min-width: 32px; min-height: 32px; border: 1px solid #9995; border-radius: 6px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); cursor: pointer; }
   .native-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 85%; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #000a; color: white; font-size: 12px; text-align: center; }
   .native-stats { position: absolute; inset-inline-end: 12px; bottom: 12px; z-index: 15; width: min(250px, calc(100% - 24px)); padding: 12px; background: var(--native-surface, white); color: var(--native-text, #1b1b1f); border: 1px solid #9995; border-radius: 10px; }

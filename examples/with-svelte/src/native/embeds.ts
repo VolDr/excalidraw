@@ -52,6 +52,16 @@ export function canActivateNativeEmbed(scene: SceneFile, el: ExcalidrawElement):
     el.width > 0 && el.height > 0 && nativeEmbedFrame(scene, el) !== undefined;
 }
 
+/** Resolve an explicit activation against the current document, not a stale
+ * element object. An ambiguous ID or changed link must not activate remote
+ * content (including after a collaborative replacement or undo). */
+export function getNativeActiveEmbedElement(scene: SceneFile, id: string, link: string) {
+  const matches = scene.elements.filter(el => el.id === id);
+  const el = matches[0];
+  return matches.length === 1 && el && el.link === link && canActivateNativeEmbed(scene, el)
+    ? el : undefined;
+}
+
 /** Active embeds are not dragged; the original renderer clips their stable
  * frame membership only when both frame rendering and clipping are enabled. */
 export function nativeEmbedClip(scene: SceneFile, el: ExcalidrawElement,
