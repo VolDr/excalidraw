@@ -109,3 +109,6 @@ export { getEditableCaption, editDocumentCaption } from "./actions/captionEditin
 export { changeTextIndentation } from "./wysiwyg/textIndentation";
 
 export { getTextMaxWrapWidth } from "./wysiwyg/textViewport";
+
+export { getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection } from "./wysiwyg/textCaret";
+export type { TextCaretLayout } from "./wysiwyg/textCaret";

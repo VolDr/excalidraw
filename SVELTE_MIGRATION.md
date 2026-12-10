@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Shared WYSIWYG caret geometry and viewport following — 2026-12-10
+
+- Extracted the original browser bidi line measurements, visual-line offset mapping and rotated caret geometry into a framework-independent shared module. React retains its original caret behavior; Svelte text-tool and double-click edits now position the caret at the clicked scene coordinate using the same functions.
+- Native standalone text follows an out-of-view caret by moving the original viewport and avoids the floating stats panel. Input normalization preserves UTF-16 selection offsets when pasted tabs expand; composing IME input is not rewritten. Added pure normalization and camera delta fixtures. Bound-caption caret following and original native-browser paste special cases remain open.
+- No repository tests, builds, typecheck or CI executed. Browser selection, bidi and mobile keyboard acceptance remain required.
+
 ## Click and drag text creation, shared viewport wrapping — 2026-12-10
 
 - Native text-tool pointer-down now starts an isolated draft. Pointer-up opens editing; a horizontal drag uses original `dragNewTextElement` for free or endpoint-bound fixed-width text, including original minimum width, zoom threshold and anchored growth. Cancel/pinch promotion leaves the source untouched.

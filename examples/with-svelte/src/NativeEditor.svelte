@@ -14,7 +14,7 @@
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canEditCoreLinearIndices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, isValidTextContainer, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
-  import { changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
+  import { getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderSelectionBorder, renderInteractiveScene, renderTransformHandles, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandles, TransformHandleDirection } from "@excalidraw/element";
   import type { EditorInterface } from "@excalidraw/common";
@@ -947,6 +947,62 @@
     return element ? getNativeStandaloneTextLayout(durableScene, element, textEditor.value, textWrapWidth) : null;
   });
 
+  function nativeCaretLayout(): TextCaretLayout | null {
+    if (!textEditor || !standaloneTextLayout) return null;
+    return {
+      x: standaloneTextLayout.x, y: standaloneTextLayout.y,
+      width: standaloneTextLayout.width, height: standaloneTextLayout.height,
+      angle: textEditor.angle as ExcalidrawElement["angle"],
+      font: getFontString(textEditor),
+      lineHeightPx: textEditor.fontSize * textEditor.lineHeight,
+      textAlign: textEditor.textAlign,
+    };
+  }
+  async function followNativeCaret() {
+    const session = textEditor;
+    await tick();
+    if (!session || textEditor !== session || !textInput || textInput.ownerDocument.activeElement !== textInput || !standaloneTextLayout) return;
+    const layout = nativeCaretLayout();
+    if (!layout) return;
+    const caret = textInput.selectionDirection === "backward" ? textInput.selectionStart : textInput.selectionEnd;
+    const bounds = getTextCaretViewportBounds(layout, session.value, caret, !standaloneTextLayout.autoResize,
+      textInput.ownerDocument, (x, y) => [x * zoom + pan.x, y * zoom + pan.y]);
+    if (!bounds) return;
+    const delta = getCaretViewportPan(bounds, viewSize.x, viewSize.y, 5);
+    // Native panels outside the viewport need no adjustment. Stats is the
+    // one overlay which may cover a text caret within the canvas.
+    const stats = viewport.parentElement?.querySelector(".native-stats")?.getBoundingClientRect();
+    const view = viewport.getBoundingClientRect();
+    if (stats) {
+      const covered = getCaretPanelPanX(
+        { left: bounds.left + delta.x, right: bounds.right + delta.x, top: bounds.top + delta.y, bottom: bounds.bottom + delta.y },
+        { left: stats.left - view.left, right: stats.right - view.left, top: stats.top - view.top, bottom: stats.bottom - view.top },
+        viewSize.x, 5);
+      delta.x += covered;
+    }
+    if (Math.abs(delta.x) > .25 || Math.abs(delta.y) > .25) {
+      if (followedId) onUnfollow?.();
+      coreController.setViewport(zoom, { x: pan.x + delta.x, y: pan.y + delta.y });
+    }
+  }
+  function handleNativeTextInput(event: Event) {
+    if (!textEditor) return;
+    const input = event.currentTarget as HTMLTextAreaElement;
+    // Do not change DOM input while an IME candidate is still composing.
+    if ("isComposing" in event && event.isComposing) {
+      textEditor.value = input.value;
+      return;
+    }
+    const normalized = normalizeTextInputSelection(input);
+    if (normalized.value !== input.value) {
+      const direction = input.selectionDirection;
+      input.value = normalized.value;
+      input.setSelectionRange(normalized.selectionStart, normalized.selectionEnd, direction);
+    }
+    textEditor.value = normalized.value;
+    void followNativeCaret();
+  }
+
   const imageCache = new NativeImageCache();
 
   // Imported and newly inserted files are decoded lazily and cached by fileId.
@@ -1748,6 +1804,7 @@
     boxId: string | null = null,
     endpoint?: NativeEndpointTextDraft,
     draft?: NativeTextDraft,
+    caretPoint?: Point,
   ) {
     if (
       existing &&
@@ -1795,8 +1852,13 @@
     const session = textEditor;
     await tick();
     if (textEditor !== session) return;
-    textInput?.focus();
-    textInput?.select();
+    textInput?.focus({ preventScroll: true });
+    const layout = nativeCaretLayout();
+    if (textInput && layout && caretPoint && standaloneTextLayout) {
+      const index = getTextCaretIndexAtScenePoint(layout, session.value, caretPoint, !standaloneTextLayout.autoResize, textInput.ownerDocument);
+      if (index !== null) textInput.setSelectionRange(index, index);
+      else textInput.select();
+    } else textInput?.select();
   }
 
   function finishText() {
@@ -1860,6 +1922,7 @@
       textEditor.value = next.value;
       input.value = next.value;
       input.setSelectionRange(next.selectionStart, next.selectionEnd);
+      void followNativeCaret();
     } else if (cmd && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
       finishText();
@@ -1892,7 +1955,7 @@
       const at = getPoint(event);
       const hit = event.altKey ? null : pickElement(scene.elements, at, 8 / zoom);
       if (!hit) void beginText(at);
-      else if (canEditNativeStandaloneText(durableScene, hit)) void beginText({ x: hit.x, y: hit.y }, hit);
+      else if (canEditNativeStandaloneText(durableScene, hit)) void beginText({ x: hit.x, y: hit.y }, hit, null, undefined, undefined, at);
       else if (!hit.locked) void beginCaption(hit);
       return;
     }
@@ -1937,7 +2000,7 @@
       return;
     }
     if (canEditNativeStandaloneText(durableScene, hit)) {
-      void beginText({ x: hit.x, y: hit.y }, hit);
+      void beginText({ x: hit.x, y: hit.y }, hit, null, undefined, undefined, getPoint(event));
       return;
     }
     void beginCaption(hit);
@@ -2619,7 +2682,7 @@
       const endpoint = bindingEnabled(event) ? beginNativeEndpointText(durableScene, start, { ...appState, isBindingEnabled: true }) : null;
       const hit = !endpoint && !event.altKey ? pickElement(durableScene.elements, start, 8 / zoom) : null;
       if (hit && canEditNativeStandaloneText(durableScene, hit)) {
-        void beginText(start, hit);
+        void beginText(start, hit, null, undefined, undefined, start);
         return;
       }
       const textDraft = endpoint ? { seed: endpoint.seed, start } : beginNativeFreeText(start, appState, effectiveGrid(event));
@@ -4342,6 +4405,10 @@
         style:white-space={standaloneTextLayout?.autoResize ? "pre" : undefined}
         style:overflow-wrap={standaloneTextLayout && !standaloneTextLayout.autoResize ? "anywhere" : undefined}
         onpointerdown={(event) => event.stopPropagation()}
+        onpointerup={() => void followNativeCaret()}
+        oninput={handleNativeTextInput}
+        oncompositionend={handleNativeTextInput}
+        onkeyup={(event) => { if (!event.isComposing) void followNativeCaret(); }}
         onkeydown={textKeyDown}
         onblur={finishText}
       ></textarea>
