@@ -7,31 +7,27 @@ import { reconcileNativeResizedFrameMembership } from "./frameMembership";
 
 import type { Point, SceneFile } from "./scene";
 
-export type NativeFrameHandle = "nw" | "ne" | "sw" | "se";
-const cornerHandles: NativeFrameHandle[] = ["nw", "ne", "sw", "se"];
+export type NativeFrameHandle = "nw" | "ne" | "sw" | "se" | "n" | "s" | "e" | "w";
+const cornerHandles: NativeFrameHandle[] = ["nw", "ne", "sw", "se", "n", "s", "e", "w"];
 
 const eligibleFrame = (
   scene: SceneFile, id: string,
 ): ExcalidrawFrameElement | null => {
   const item = scene.elements.find((e) => e.id === id);
   if (!item || item.type !== "frame" || item.isDeleted || item.locked ||
-      !!item.frameId || item.groupIds.length > 0 ||
-      !!item.boundElements?.length ||
       item.angle !== 0 ||
       ![item.x, item.y, item.width, item.height].every(Number.isFinite) ||
-      item.width < 30 || item.height < 30 ||
-      scene.elements.some((el) => !el.isDeleted &&
-        el.id !== id && (
-          el.type === "arrow" && (
-            el.startBinding?.elementId === id ||
-            el.endBinding?.elementId === id
-          ) || el.boundElements?.some((ref) => ref.id === id)
-        ))) return null;
-  const children = scene.elements.filter((el) => el.frameId === id);
-  return children.every((el) =>
-    !el.isDeleted && el.type !== "frame" && el.type !== "magicframe" &&
-    [el.x, el.y, el.width, el.height].every(Number.isFinite)
-  ) ? item : null;
+      item.width <= 0 || item.height <= 0) return null;
+  const byId = new Map(scene.elements.map(el => [el.id, el]));
+  if (byId.size !== scene.elements.length) return null;
+  const seen = new Set([id]);
+  let parent = item.frameId;
+  while (parent) {
+    const frame = byId.get(parent);
+    if (!frame || frame.isDeleted || (frame.type !== "frame" && frame.type !== "magicframe") || seen.has(parent)) return null;
+    seen.add(parent); parent = frame.frameId;
+  }
+  return item;
 };
 
 /** Excalidraw core handle coordinates, without rotation: frames cannot rotate. */
@@ -103,13 +99,10 @@ export const resizeNativeFrameWithCore = (
     );
     const after = eligibleFrame(next, id);
     if (!after || next === scene ||
-        after.width < 30 || after.height < 30 ||
+        after.width <= 0 || after.height <= 0 ||
         after.name !== before.name ||
         after.frameId !== before.frameId ||
-        after.index !== before.index ||
-        next.elements.some((el, index) =>
-          el.id !== id && el !== scene.elements[index]
-        )) return scene;
+        after.index !== before.index) return scene;
 
     return reconcileNativeResizedFrameMembership(scene, next, id);
   } catch {

@@ -31,6 +31,7 @@
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
+  import { reconcileNativeResizedFrameMembership } from "./native/frameMembership";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
   import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft, nativeFocusEditor, nativeFocusPointHit, nativeArrowLabelGrab } from "./native/bindingFeedback";
   import {
@@ -481,7 +482,7 @@
   function previewMultiDraft(point?: Point, event?: PointerEvent) {
     const draft = multiDraft;
     if (!draft) return;
-    const points = point && draft.points.length < 128 ? [...draft.points, point] : draft.points;
+    const points = point ? [...draft.points, point] : draft.points;
     preview = buildLinearDraft(draft.template, points);
     if (preview?.type === "arrow" && point && event) {
       updateArrowDraftFeedback(draft.original, preview, points[0], point, event, draft.binding && bindingEnabled(event));
@@ -500,7 +501,7 @@
     const points = [...draft.points, point];
     multiDraft = { ...draft, points, binding: draft.binding && binding };
     const candidate = buildLinearDraft(draft.template, points);
-    if ((candidate?.type === "line" && points.length >= 4 && isPathALoop(candidate.points, zoom)) || points.length >= 128) {
+    if (candidate?.type === "line" && points.length >= 4 && isPathALoop(candidate.points, zoom)) {
       finishMultiDraft();
     } else {
       preview = candidate;
@@ -3064,8 +3065,7 @@
         );
         applyGesturePreview(g, next);
       }
-    } else if (g.action === "frame-transform" && g.id &&
-               (g.handle === "nw" || g.handle === "ne" || g.handle === "sw" || g.handle === "se")) {
+    } else if (g.action === "frame-transform" && g.id && g.handle && g.handle !== "rotate") {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = resizeNativeFrameWithCore(
           g.original, g.id, g.handle, resizePoint(g, point, event, g.latest), editorSession,
@@ -3074,10 +3074,16 @@
       }
     } else if (g.action === "group-transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
-        const next = editorSession.previewTransformDocument(
+        let next = editorSession.previewTransformDocument(
           g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest), true,
           { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
         );
+        if (next !== g.original && g.handle !== "rotate") {
+          for (const frame of g.original.elements.filter(el => g.ids.includes(el.id) && (el.type === "frame" || el.type === "magicframe"))) {
+            next = reconcileNativeResizedFrameMembership(g.original, next, frame.id, appState);
+            if (next === g.original) break;
+          }
+        }
         applyGesturePreview(g, next);
       }
     } else if (g.action === "elbow-segment" && g.id &&

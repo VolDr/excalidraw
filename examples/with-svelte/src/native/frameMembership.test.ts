@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { blankScene, createShape } from "./scene";
 import { createNativeFrameWithCore } from "./frames";
 import { resizeNativeFrameWithCore } from "./frameResize";
+import { editDocumentCaption, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 
 describe("frame resize membership uses original Excalidraw frame APIs", () => {
   it("captures an independently editable rectangle as the frame grows", () => {
@@ -42,5 +43,25 @@ describe("frame resize membership uses original Excalidraw frame APIs", () => {
     expect(result.elements.find((el) => el.id === box.id)?.frameId)
       .toBeNull();
     expect(result.elements.find((el) => el.id === box.id)?.x).toBe(box.x);
+  });
+});
+
+describe("complex frame resize membership", () => {
+  it("adopts and releases a whole nested captioned group without changing graph geometry", () => {
+    const a = { ...createShape("rectangle", {x: 240, y: 40}, {x: 320,y: 100}), groupIds: ["inner","outer"] };
+    const b = { ...createShape("ellipse", {x: 340,y:40}, {x:420,y:100}), groupIds: ["inner","outer"] };
+    const c = { ...createShape("diamond", {x:440,y:40}, {x:520,y:100}), groupIds: ["outer"] };
+    const initial = editDocumentCaption({...blankScene(), elements:[a,b,c]}, a.id, "Caption", getDefaultAppState());
+    const framed = createNativeFrameWithCore(initial, {x: 10,y:10}, {x:180,y:170});
+    if (!framed) throw Error("Expected frame");
+    const grown = resizeNativeFrameWithCore(framed.scene, framed.frame.id, "se", {x:550,y:180});
+    expect(grown).not.toBe(framed.scene);
+    for (const el of grown.elements.filter(el => el.id !== framed.frame.id)) {
+      expect(el.frameId).toBe(framed.frame.id);
+      expect(el.groupIds).toEqual(initial.elements.find(old=>old.id===el.id)?.groupIds);
+    }
+    const shrunk = resizeNativeFrameWithCore(grown, framed.frame.id, "se", {x:180,y:170});
+    expect(shrunk).not.toBe(grown);
+    for (const el of shrunk.elements.filter(el=>el.id!==framed.frame.id)) expect(el.frameId).toBeNull();
   });
 });

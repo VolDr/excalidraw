@@ -28,7 +28,7 @@ describe("frame resize uses original geometry and membership calculations", () =
       .toBe(scene.elements.find((el) => el.id === box.id));
   });
 
-  it("refuses a frame resize that would orphan its existing child", () => {
+  it("releases an existing child when the frame shrinks past it", () => {
     const box = createShape("rectangle", { x: 130, y: 100 }, { x: 195, y: 175 });
     const created = createNativeFrameWithCore(
       { ...blankScene(), elements: [box] },
@@ -38,6 +38,8 @@ describe("frame resize uses original geometry and membership calculations", () =
     const result = resizeNativeFrameWithCore(
       created.scene, created.frame.id, "se", { x: 75, y: 65 },
     );
-    expect(result).toBe(created.scene);
+    expect(result).not.toBe(created.scene);
+    expect(result.elements.find(el => el.id === box.id)?.frameId).toBeNull();
+    expect(result.elements.find(el => el.id === box.id)?.x).toBe(box.x);
   });
 });
