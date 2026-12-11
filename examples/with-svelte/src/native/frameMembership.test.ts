@@ -53,7 +53,7 @@ describe("complex frame resize membership", () => {
     const a = { ...createShape("rectangle", {x: 240, y: 40}, {x: 320,y: 100}), groupIds: ["inner","outer"] };
     const b = { ...createShape("ellipse", {x: 340,y:40}, {x:420,y:100}), groupIds: ["inner","outer"] };
     const c = { ...createShape("diamond", {x:440,y:40}, {x:520,y:100}), groupIds: ["outer"] };
-    const initial = editDocumentCaption({...blankScene(), elements:[a,b,c]}, a.id, "Caption", getDefaultAppState());
+    const initial = editDocumentCaption({...blankScene(), elements:[a,b,c]}, a.id, "Caption", { ...getDefaultAppState(), offsetTop: 0, offsetLeft: 0, width: 800, height: 600, });
     const framed = createNativeFrameWithCore(initial, {x: 10,y:10}, {x:180,y:170});
     if (!framed) throw Error("Expected frame");
     const grown = resizeNativeFrameWithCore(framed.scene, framed.frame.id, "se", {x:550,y:180});
@@ -78,7 +78,7 @@ describe("shared live frame-resize lifecycle", () => {
     if (!created) throw Error("Expected frame");
     const { scene, frame } = created;
     const source = JSON.stringify(scene);
-    const state = { ...getDefaultAppState(), selectedElementIds: { [frame.id]: true } };
+    const state = { ...getDefaultAppState(), offsetTop: 0, offsetLeft: 0, width: 800, height: 600, selectedElementIds: { [frame.id]: true } };
     const session = new CoreEditorSession(scene);
     try {
       const preview = session.previewTransformDocument(scene, [frame.id], "se", { x: 330, y: 170 }, false);

@@ -461,7 +461,7 @@ it("uses the original midpoint visibility rules when the line topology changes",
   if (line.type !== "line" || !isNonDeletedElement(line)) throw Error("Expected a live line fixture");
   const scene = { ...blankScene(), elements: [line] };
   const editor = new LinearElementEditor(line, nativeElementsMap(scene));
-  const state = { ...getDefaultAppState(), selectedLinearElement: editor };
+  const state = { ...getDefaultAppState(), offsetTop: 0, offsetLeft: 0, width: 800, height: 600, selectedLinearElement: editor };
   const middle = linearSegmentMidpoints(line)![0];
   expect(pickNativeOrdinaryMidpoint(scene, line, middle, state)).toBe(0);
   expect(pickNativeOrdinaryMidpoint(scene, line, { x: 30, y: 40 }, state)).toBeNull();
