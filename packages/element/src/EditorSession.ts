@@ -444,15 +444,13 @@ export class CoreEditorSession<
     if (selected.length !== selectedIds.length) return original;
 
     try {
-      const [left, top, right, bottom] = getCommonBounds(
-        selected,
-        new Map<string, ExcalidrawElement>(
-          original.elements.map((element) => [element.id, element]),
-        ),
-      );
+      // Match the original selection tool's initialPointerDownState center.
+      // Rotation needs only a finite center, not a nonzero-area rectangle:
+      // collinear horizontal/vertical selections are valid rotation targets.
+      const [left, top, right, bottom] = getCommonBounds(selected);
       if (
         ![left, top, right, bottom].every(Number.isFinite) ||
-        right <= left || bottom <= top
+        (handle !== "rotate" && (right <= left || bottom <= top))
       ) return original;
       const tx = this.controller.previewTransformSelection(
         original.elements, ids,

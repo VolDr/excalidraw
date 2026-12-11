@@ -1,4 +1,4 @@
-import { CoreEditorSession, changeCoreDocumentGroups, deleteCoreDocumentElements, validateFractionalIndices, getCoreLinearVertexSelection, canDeleteCoreLinearVertices } from "@excalidraw/element";
+import { getCommonBounds, CoreEditorSession, changeCoreDocumentGroups, deleteCoreDocumentElements, validateFractionalIndices, getCoreLinearVertexSelection, canDeleteCoreLinearVertices } from "@excalidraw/element";
 import { describe, expect, it } from "vitest";
 import type { NullableGridSize } from "@excalidraw/excalidraw/types";
 
@@ -395,5 +395,33 @@ describe("terminal vertex topology", () => {
     expect(canDeleteCoreLinearVertices(polygon,[0,4])).toBe(true);
     expect(canDeleteCoreLinearVertices(polygon,[0,1,4])).toBe(false);
     expect(getCoreLinearVertexSelection(polygon,[0,1,2,3])?.all).toBe(true);
+  });
+});
+
+
+describe("original selection rotation center", () => {
+  it.each(["horizontal", "vertical"] as const)("rotates collinear %s lines through the original solver", (direction) => {
+    const horizontal = direction === "horizontal";
+    const a = createShape("line", { x: 10, y: 10 }, horizontal ? { x: 110, y: 10 } : { x: 10, y: 110 });
+    const b = createShape("line", horizontal ? { x: 150, y: 10 } : { x: 10, y: 150 },
+      horizontal ? { x: 250, y: 10 } : { x: 10, y: 250 });
+    const source = { ...blankScene(), elements: [a, b] };
+    const [left, top, right, bottom] = getCommonBounds(source.elements);
+    const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
+    const pointer = { x: center.x + 120, y: center.y };
+    const ids = [a.id, b.id];
+    const session = new CoreEditorSession(source);
+    try {
+      const expected = session.controller.previewTransformSelection(source.elements, new Set(ids),
+        "rotation", pointer, center, false);
+      const next = session.previewTransformDocument(source, ids, "rotate", pointer, false);
+      expect(next).not.toBe(source);
+      for (const element of next.elements) {
+        const original = expected.elements.find(el => el.id === element.id)!;
+        expect([element.x, element.y, element.angle]).toEqual([original.x, original.y, original.angle]);
+      }
+      expect(source.elements[0]).toBe(a);
+      expect(source.elements[1]).toBe(b);
+    } finally { session.destroy(); }
   });
 });

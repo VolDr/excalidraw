@@ -1,5 +1,9 @@
 # Svelte 5 migration strategy
 
+## Selection rotation center parity — 2026-12-11
+
+- Native session now obtains the rotation center exactly as original initialPointerDownState does. Removed the nonzero-area eligibility restriction for rotation (retained for resizing); horizontal and vertical collinear selections can reach the original rotation solver. Added comparison fixtures against the original controller. Runtime validation pending.
+
 ## Shared selection transform handle admission — 2026-12-11
 
 - Extracted the original AppSelectionTool.getTransformHandleAt into the element package. Both React and live native Svelte now call it for single and multi-selection, including mobile/linear/point-hover/link-selector exclusions. Removed the separate Svelte selection bounds and handle-admission branch; crop handles retain their original dedicated handling. Existing native mutation transaction eligibility is retained.
