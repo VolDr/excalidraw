@@ -90,6 +90,7 @@
     convertArrowToElbow,
     deleteLinearMidpoint,
     insertLinearMidpoint,
+    stageNativeMidpointDrag,
     pickLinearPoint,
     pickLinearSegmentMidpoint,
     translateLinearPoints,
@@ -1106,6 +1107,7 @@
     pointIndex: number | null;
     pointIndices?: readonly number[];
     pointBaseline?: SceneFile;
+    pendingMidpoint?: number;
     recognitionMap?: ElementsMap;
     priorLinearSelection?: AppState["selectedLinearElement"];
     initialSelection: string[];
@@ -2603,6 +2605,31 @@
         }
       }
     }
+    // The original editor also exposes segment midpoint drags outside
+    // point-editing mode. A click alone must not change the path or history.
+    // Keep vertices and elbow handles ahead of ordinary midpoint handles.
+    if (tool === "selection" && event.button === 0 && !event.altKey &&
+        !event.shiftKey && selectedId && lineEditor?.elementId === selectedId &&
+        !lineEditor.isEditing) {
+      const el = scene.elements.find(item => item.id === selectedId);
+      if (el && canEditLinearInDocument(scene, el) &&
+          pickLinearPoint(el, start, 9 / zoom, scene) === null) {
+        const segment = pickLinearSegmentMidpoint(el, start, 9 / zoom, scene, appState);
+        if (segment !== null) {
+          event.preventDefault();
+          viewport.setPointerCapture(event.pointerId);
+          gesture = {
+            pointerId: event.pointerId, action: "endpoint", start, original: scene, latest: scene,
+            initialPan: { ...pan }, id: el.id, ids: [el.id], handle: null,
+            endpoint: null, pointIndex: segment + 1, pointIndices: [segment + 1],
+            pendingMidpoint: segment, priorLinearSelection: lineEditor,
+            initialSelection: [...selectedIds], draft: null, changed: false,
+            points: [start], pressures: [],
+          };
+          return;
+        }
+      }
+    }
     // Alt-click on a selected internal point removes it; Alt-click on a
     // visible segment midpoint inserts a point. Both are atomic history
     // operations, not drag gestures, and are implemented by core Scene APIs.
@@ -2983,6 +3010,7 @@
       if (Math.hypot(dx, dy) > 0.2) {
         const next = resizeNativeFrameWithCore(
           g.original, g.id, g.handle, resizePoint(g, point, event, g.latest), editorSession,
+          { shouldMaintainAspectRatio: shouldMaintainAspectRatio(event), shouldResizeFromCenter: shouldResizeFromCenter(event), editorState: appState },
         );
         applyGesturePreview(g, next);
       }
@@ -3024,6 +3052,17 @@
     } else if (g.action === "endpoint" && g.id &&
                (g.endpoint || g.pointIndex !== null)) {
       if (Math.hypot(dx, dy) > 0.2) {
+        if (g.pendingMidpoint !== undefined && !g.pointBaseline) {
+          const baseline = stageNativeMidpointDrag(
+            g.original, g.id, g.pendingMidpoint, g.start, point, zoom, editorSession,
+          );
+          if (baseline === g.original) return;
+          g.pointBaseline = baseline;
+          const current = coreController.getAppState().selectedLinearElement;
+          if (current?.elementId === g.id) {
+            coreController.setAppState({ selectedLinearElement: { ...current, selectedPointsIndices: [g.pendingMidpoint + 1] } });
+          }
+        }
         const element = g.original.elements.find((item) => item.id === g.id);
         const next = g.endpoint && element
           ? editorSession.previewLinearDocument(g.original, g.id, { kind: "elbow-endpoint", end: g.endpoint, pointer: point, bindingEnabled: bindingEnabled(event), midpoint: bindingSnapping(event).midpoint })

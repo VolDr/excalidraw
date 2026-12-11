@@ -1,6 +1,7 @@
 import { CoreEditorSession, getTransformHandles } from "@excalidraw/element";
 
 import type { ExcalidrawFrameLikeElement } from "@excalidraw/element/types";
+import type { AppState } from "@excalidraw/excalidraw/types";
 
 import { nativeElementsMap } from "./coreAdapter";
 import { reconcileNativeResizedFrameMembership } from "./frameMembership";
@@ -87,6 +88,11 @@ export const resizeNativeFrameWithCore = (
   handle: NativeFrameHandle,
   pointer: Point,
   session?: CoreEditorSession<SceneFile>,
+  options: {
+    shouldMaintainAspectRatio?: boolean;
+    shouldResizeFromCenter?: boolean;
+    editorState?: AppState;
+  } = {},
 ): SceneFile => {
   const before = eligibleFrame(scene, id);
   if (!before || !cornerHandles.includes(handle) ||
@@ -95,7 +101,8 @@ export const resizeNativeFrameWithCore = (
   const temporary = session ? null : new CoreEditorSession(scene);
   try {
     const next = (session ?? temporary!).previewTransformDocument(
-      scene, [id], handle, pointer, false,
+      scene, [id], handle, pointer, options.shouldMaintainAspectRatio ?? false,
+      { shouldResizeFromCenter: options.shouldResizeFromCenter },
     );
     const after = eligibleFrame(next, id);
     if (!after || next === scene ||
@@ -104,7 +111,7 @@ export const resizeNativeFrameWithCore = (
         after.frameId !== before.frameId ||
         after.index !== before.index) return scene;
 
-    return reconcileNativeResizedFrameMembership(scene, next, id);
+    return reconcileNativeResizedFrameMembership(scene, next, id, options.editorState);
   } catch {
     return scene;
   } finally {

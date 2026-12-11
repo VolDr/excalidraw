@@ -1,5 +1,5 @@
 import { LinearElementEditor, isInvisiblySmallElement, isNonDeletedElement, canEditCoreLinearGraph, canEditCoreElbowGraph, canDragCoreLinearIndices, canEditCoreLinearIndices, type CoreEditorSession } from "@excalidraw/element";
-import { getSizeFromPoints } from "@excalidraw/common";
+import { DRAGGING_THRESHOLD, getSizeFromPoints } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
 import type { LocalPoint, GlobalPoint } from "@excalidraw/math";
 import { finalizePathGeometry } from "@excalidraw/excalidraw/headless";
@@ -238,6 +238,29 @@ export function insertLinearMidpoint(
   session?: CoreEditorSession<SceneFile>,
 ): SceneFile {
   return session ? session.previewLinearDocument(scene, id, { kind: "insert", segment: segmentIndex }) : insertNativeLinearMidpointWithCore(scene, id, segmentIndex);
+}
+
+/**
+ * Outside point-editing mode, an ordinary midpoint is a drag handle, not
+ * a click-to-insert command. Use the original screen-space drag threshold.
+ * Return a private insertion baseline only once the gesture is admitted.
+ * The caller keeps that baseline for subsequent core vertex-drag previews.
+ */
+export function stageNativeMidpointDrag(
+  scene: SceneFile,
+  id: string,
+  segmentIndex: number,
+  start: Point,
+  pointer: Point,
+  zoom: number,
+  session: CoreEditorSession<SceneFile>,
+): SceneFile {
+  if (![start.x, start.y, pointer.x, pointer.y, zoom].every(Number.isFinite) ||
+      zoom <= 0 ||
+      Math.hypot(pointer.x - start.x, pointer.y - start.y) < DRAGGING_THRESHOLD / zoom) {
+    return scene;
+  }
+  return insertLinearMidpoint(scene, id, segmentIndex, session);
 }
 
 /** The shared graph transaction also supports deleting terminal vertices. */

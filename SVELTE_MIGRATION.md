@@ -1,5 +1,11 @@
 # Svelte 5 migration strategy
 
+## Ordinary midpoint drag and frame resize modifiers — 2026-12-11
+
+- The native selection tool now starts ordinary line/arrow midpoint dragging without entering vertex-editing mode. It uses the original zoom-scaled drag threshold, original graph insertion, and existing core vertex movement; a click alone does not insert a point. Repeated previews reuse one inserted baseline, and the existing gesture cancellation/history lifecycle owns the complete edit. Point-editing and elbow paths retain their existing handling.
+- Single-frame and magic-frame resize now forward the same aspect-ratio and center-resize modifiers as other transforms, along with current editor state to the original frame membership reconciliation. No new geometry solver.
+- Added source-level regression fixtures for threshold admission, repeated midpoint previews, endpoint preservation, locked/invalid paths, and original constrained/centered frame geometry. Runtime/build/typecheck/browser acceptance has not been executed.
+
 ## Complex binding and transformation continuation — 2026-12-10
 
 Source changes on the migration branch:

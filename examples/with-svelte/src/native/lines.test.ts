@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { DRAGGING_THRESHOLD } from "@excalidraw/common";
+import { CoreEditorSession } from "@excalidraw/element";
 
 import { blankScene, createShape, parseScene, serializeScene } from "./scene";
 import { SceneHistory } from "./history";
@@ -8,6 +10,8 @@ import {
   deleteLinearMidpoint,
   endpointLocations,
   insertLinearMidpoint,
+  stageNativeMidpointDrag,
+  dragLinearPoints,
   linearPointLocations,
   linearSegmentMidpoints,
   moveEndpoint,
@@ -398,5 +402,52 @@ describe("two-point native line endpoints", () => {
     const line = createShape("line", { x: 0, y: 0 }, { x: 100, y: 100 });
     expect(pickEndpoint(line, { x: 100, y: 99 }, 8)).toBe("end");
     expect(pickEndpoint(line, { x: 50, y: 50 }, 8)).toBeNull();
+  });
+});
+
+
+describe("ordinary-selection midpoint drag", () => {
+  it("waits for the zoom-scaled threshold and inserts exactly one vertex across previews", () => {
+    const arrow = createShape("arrow", { x: 30, y: 40 }, { x: 230, y: 140 });
+    const scene = { ...blankScene(), elements: [arrow] };
+    const source = JSON.stringify(scene);
+    const midpoint = linearSegmentMidpoints(arrow)![0];
+    const session = new CoreEditorSession(scene);
+    try {
+      const zoom = 2;
+      expect(stageNativeMidpointDrag(scene, arrow.id, 0, midpoint, midpoint, zoom, session)).toBe(scene);
+      expect(stageNativeMidpointDrag(scene, arrow.id, 0, midpoint,
+        { x: midpoint.x + DRAGGING_THRESHOLD / zoom / 2, y: midpoint.y }, zoom, session)).toBe(scene);
+      const pointer = { x: midpoint.x + 30, y: midpoint.y + 45 };
+      const baseline = stageNativeMidpointDrag(scene, arrow.id, 0, midpoint, pointer, zoom, session);
+      expect(baseline).not.toBe(scene);
+      const preview = dragLinearPoints(baseline, arrow.id, [1], 1, midpoint, pointer, null, false, session);
+      const next = preview.elements.find(el => el.id === arrow.id)!;
+      const actual = linearPointLocations(next, preview)!;
+      const initial = linearPointLocations(arrow, scene)!;
+      expect(actual).toHaveLength(3);
+      expect(actual[0].x).toBeCloseTo(initial[0].x);
+      expect(actual[0].y).toBeCloseTo(initial[0].y);
+      expect(actual[2].x).toBeCloseTo(initial[1].x);
+      expect(actual[2].y).toBeCloseTo(initial[1].y);
+      expect(actual[1].x).toBeCloseTo(pointer.x);
+      expect(actual[1].y).toBeCloseTo(pointer.y);
+      const second = dragLinearPoints(baseline, arrow.id, [1], 1, midpoint,
+        { x: pointer.x + 20, y: pointer.y - 10 }, null, false, session);
+      expect(linearPointLocations(second.elements.find(el => el.id === arrow.id)!, second)).toHaveLength(3);
+      expect(JSON.stringify(scene)).toBe(source);
+    } finally { session.destroy(); }
+  });
+
+  it("does not stage a midpoint for a locked path or invalid input", () => {
+    const line = { ...createShape("line", { x: 10, y: 20 }, { x: 150, y: 90 }), locked: true };
+    const scene = { ...blankScene(), elements: [line] };
+    const session = new CoreEditorSession(scene);
+    try {
+      expect(stageNativeMidpointDrag(scene, line.id, 0, { x: 80, y: 55 },
+        { x: 100, y: 90 }, 1, session)).toBe(scene);
+      expect(stageNativeMidpointDrag(scene, line.id, 0, { x: 80, y: 55 },
+        { x: Infinity, y: 90 }, 1, session)).toBe(scene);
+    } finally { session.destroy(); }
   });
 });
