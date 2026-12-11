@@ -389,6 +389,16 @@
     }
   }
 
+  function replaceImportedDocument(imported: SceneFile, file: File, before: SceneFile, epoch: number): boolean {
+    if (!ready || room || roomBusy || epoch !== documentEpoch || committedScene !== before || scene !== committedScene) return false;
+    scene = committedScene = imported;
+    activeFileHandle = file.handle && getFileHandleType(file.handle) ? file.handle : null;
+    persistWorkspace();
+    documentEpoch++;
+    status = t("native.fileOpened", { name: file.name });
+    return true;
+  }
+
   async function openFile() {
     if (!ready || room || roomBusy || fileBusy || snapshotBusy) return;
     const before = committedScene;
@@ -402,14 +412,9 @@
         : /\.svg$/i.test(file.name) ? "image/svg+xml" : file.type;
       const blob = mime === file.type ? file : new Blob([file], { type: mime });
       const imported = parseScene(await parseFileContents(blob));
-      if (room || roomBusy || epoch !== documentEpoch || committedScene !== before || scene !== committedScene) {
+      if (!replaceImportedDocument(imported, file, before, epoch)) {
         throw new Error(t("native.importChanged"));
       }
-      scene = committedScene = imported;
-      activeFileHandle = file.handle && getFileHandleType(file.handle) ? file.handle : null;
-      persistWorkspace();
-      documentEpoch++;
-      status = t("native.fileOpened", { name: file.name });
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) status = error instanceof Error ? error.message : t("native.importFailed");
     } finally { fileBusy = false; }
@@ -522,6 +527,8 @@
         onThemeChange={(next) => { theme = next; persistWorkspace(); }}
         onSaveDocument={(name, saveAs) => { if (ready && (!roomLink || roomReady) && !roomBusy) void saveFile(name, saveAs); }}
         onOpenDocument={() => { if (ready && !roomLink && !roomBusy) void openFile(); }}
+        onImportDocument={(imported, file, before, epoch) => !fileBusy && !snapshotBusy &&
+          replaceImportedDocument(imported, file, before, epoch)}
         {library}
         onLibraryChange={libraryChanged}
         {roomCursors}

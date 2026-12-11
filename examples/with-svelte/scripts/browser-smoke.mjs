@@ -481,6 +481,21 @@ try {
   await page.locator(".native-viewport").press("Control+z");
   assertRestored(await saveScene(), beforePaste);
 
+  // Drop a whole scene through the native host, rather than a picker.
+  await page.locator(".native-viewport").evaluate((viewport, drawing) => {
+    const data = new DataTransfer();
+    data.items.add(new File([JSON.stringify(drawing)], "drop.excalidraw", {
+      type: "application/vnd.excalidraw+json",
+    }));
+    const rect = viewport.getBoundingClientRect();
+    viewport.dispatchEvent(new DragEvent("drop", {
+      bubbles: true, cancelable: true, dataTransfer: data,
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+    }));
+  }, beforePaste);
+  await page.getByText("drop.excalidraw", { exact: false }).first().waitFor();
+  assertRestored(await saveScene(), beforePaste);
+
   // New parity slice: imported rotated text must be editable by keyboard,
   // keep its angle and identity, and make one undoable content edit.
   const rotatedText = { ...structuredClone(edited), x: 120, y: 120, angle: Math.PI / 4, groupIds: [], frameId: null, isDeleted: false, boundElements: null };

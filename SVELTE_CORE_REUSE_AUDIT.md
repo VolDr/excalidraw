@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Original scene and library file drops — 2026-12-12
+
+- Drop now uses original MIME normalization and embedded PNG/SVG scene decoding before image insertion. Ordinary images fall through using the original EncodingError behavior; scene JSON and libraries use the existing import/merge paths. Shift-drop inserts restored scene elements at the cursor with original placement and retained seeds/order. Ordinary document replacement shares the same stale-document guard and persistence path as the file picker; room replacement is still blocked.
+- Added source-level dropped-file classification and browser scene-drop fixture. Test/build/typecheck/browser checks not run.
+
 ## Original paste/library positioning — 2026-12-12
 
 - Extracted AppDuplicate's original duplicate-at-scene-coordinates operation, including grid placement, fresh IDs and groups, fractional indices and frame adoption. Both React and live native Svelte invoke it. Native paste and library insertion restore source elements and redraw bound captions using original core; matching embedded file IDs are retained and only genuine collisions remapped. Legacy numeric-offset clipboard helper remains for existing compatibility consumers, not the live tool.

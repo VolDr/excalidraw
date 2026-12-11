@@ -103,6 +103,7 @@
     rectangleBetween,
   } from "./native/selection";
   import { copyNativeSelection, cutNativeSelection, pasteNativeAt, insertNativeExternalElements } from "./native/clipboard";
+  import { readNativeDroppedFile } from "./native/fileDrop";
 
 
   type Props = {
@@ -117,6 +118,7 @@
     onCommit?: (scene: SceneFile) => void;
     onSaveDocument?: (name?: string, saveAs?: boolean) => void;
     onOpenDocument?: () => void;
+    onImportDocument?: (imported: SceneFile, file: File, expected: SceneFile, epoch: number) => boolean;
     onThemeChange?: (theme: AppState["theme"]) => void;
     library?: LibraryItems;
     onLibraryChange?: (items: LibraryItems) => void;
@@ -128,7 +130,7 @@
     onRoomCursor?: (pointer: RoomCursor["pointer"], button: RoomCursor["button"], selected: RoomCursor["selectedElementIds"]) => void;
   };
 
-  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, compatibilityEditorAvailable = false, onChange, onCommit, onSaveDocument, onOpenDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor, followedId = null, followedViewport = null, onUnfollow, onViewportChange }: Props = $props();
+  let { scene, theme, documentEpoch, interactionEpoch = 0, committedDocument, collaborative = false, compatibilityEditorAvailable = false, onChange, onCommit, onSaveDocument, onOpenDocument, onImportDocument, onThemeChange, library = [], onLibraryChange, roomCursors = [], onRoomCursor, followedId = null, followedViewport = null, onUnfollow, onViewportChange }: Props = $props();
   const durableScene = $derived(committedDocument ?? scene);
   let libraryOpen = $state(false);
   let canvasActionsOpen = $state(false);
@@ -1526,28 +1528,75 @@
     }
   }
 
-  function dropFile(event: DragEvent) {
+  async function dropFile(event: DragEvent) {
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
-    const files = Array.from(event.dataTransfer.files)
-      .filter((item) => isSupportedImageFileType(item.type) || !item.type);
-    if (!files.length) {
-      imageError = t("errors.unsupportedFileType");
-      return;
-    }
+    if (appState.viewModeEnabled || gesture || multiDraft || textEditor) return;
+    const files = Array.from(event.dataTransfer.files);
     const rect = viewport.getBoundingClientRect();
     const at = { x: (event.clientX - rect.left - pan.x) / zoom,
       y: (event.clientY - rect.top - pan.y) / zoom };
-    void insertImageFiles(files, at);
+    const shift = event.shiftKey;
+    const epoch = documentEpoch;
+    const interaction = interactionEpoch;
+    const expected = durableScene;
+    imageError = "";
+    try {
+      if (files.length === 1) {
+        const dropped = await readNativeDroppedFile(files[0]);
+        if (!editorAlive || epoch !== documentEpoch || interaction !== interactionEpoch ||
+            appState.viewModeEnabled || gesture || multiDraft || textEditor) return;
+        if (dropped.kind === "document") {
+          if (shift) {
+            const source = durableScene;
+            const result = insertNativeExternalElements(source, dropped.scene.elements,
+              dropped.scene.files, at, coreController.getAppState(),
+              { retainSeed: true, preserveFrameChildrenOrder: true });
+            if (!result.ids.length) throw Error(t("native.importFailed"));
+            commitWithSelection(source, result.scene, result.ids);
+            setTool("selection");
+          } else if (!onImportDocument?.(dropped.scene, dropped.file, expected, epoch)) {
+            throw Error(t("native.importChanged"));
+          }
+          return;
+        }
+        if (dropped.kind === "library") {
+          await importLibraryFile(dropped.file);
+          return;
+        }
+        if (dropped.kind === "image") {
+          await insertImageFiles([dropped.file], at);
+          return;
+        }
+        throw Error(t("errors.unsupportedFileType"));
+      }
+      const normalized = await Promise.all(files.map(file => normalizeFile(file)));
+      if (!editorAlive || epoch !== documentEpoch || interaction !== interactionEpoch ||
+          appState.viewModeEnabled || gesture || multiDraft || textEditor) return;
+      const images = normalized.filter(file => isSupportedImageFileType(file.type));
+      if (!images.length) throw Error(t("errors.unsupportedFileType"));
+      await insertImageFiles(images, at);
+    } catch (error) {
+      if (editorAlive && epoch === documentEpoch && interaction === interactionEpoch) {
+        imageError = error instanceof Error ? error.message : t("native.importFailed");
+      }
+    }
   }
 
   async function importLibrary(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file || !onLibraryChange) return;
+    if (file) await importLibraryFile(file);
+  }
+
+  async function importLibraryFile(file: File) {
+    if (!onLibraryChange) return;
+    const epoch = documentEpoch;
+    const interaction = interactionEpoch;
     try {
       const incoming = await loadLibraryFromBlob(file);
+      if (!editorAlive || epoch !== documentEpoch || interaction !== interactionEpoch) return;
       const merged = mergeLibraryItems(library, incoming);
       // A repeated ID may refer to a changed version. Keep both versions
       // addressable rather than deleting an existing library item.

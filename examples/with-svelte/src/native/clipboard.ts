@@ -268,8 +268,9 @@ export function insertNativeExternalElements(
         files[id] = { ...(structuredClone(record) as Record<string, unknown>), id };
       }
     }
+    const duplicatedIds = new Set(duplicatedElements.map(copy => copy.id));
     const remapped = nextElements.map(el =>
-      el.type === "image" && el.fileId && duplicatedElements.some(copy => copy.id === el.id) &&
+      el.type === "image" && el.fileId && duplicatedIds.has(el.id) &&
       fileIds.has(el.fileId) && fileIds.get(el.fileId) !== el.fileId
         ? { ...el, fileId: fileIds.get(el.fileId)! } : el);
     tx.scene.replaceAllElements(remapped);
