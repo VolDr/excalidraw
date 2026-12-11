@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Original multi-image placement — 2026-12-12
+
+- Native image picker, paste and drop now accept multiple files. Use the original MIME normalization, image preparation, placeholder style and positionElementsOnGrid, with one document/selection/history commit. Both hosts share the original placeholder constructor. Successful files can be inserted if another file fails, and stale asynchronous imports cannot affect a replaced scene/interaction epoch.
+- Added source-level grid, deduplication, style and undo/redo fixture. Native file/scene drops and mixed-content clipboard still have separate remaining acceptance. Tests/build/typecheck/browser checks not run.
+
 ## Shared image ingestion and SVG support — 2026-12-12
 
 - Extracted the original React image preparation and viewport sizing, including SVG normalization, original supported MIME types, file digest before compression, existing-file reuse, original size policy and natural dimensions. Both hosts invoke the same implementation. Native file picker, drop and clipboard now use it rather than the separate FileReader/UUID/12 MB path. Imported SVG data is normalized through the original helper when decoding as an image; remote URLs remain rejected.

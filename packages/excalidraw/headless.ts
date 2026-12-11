@@ -14,7 +14,7 @@ export { exportScene } from "./scene/export";
 export { parseFileContents, loadLibraryFromBlob, getFileHandleType, isImageFileHandle } from "./data/blob";
 export { fileOpen, fileSave, nativeFileSystemSupported } from "./data/filesystem";
 export { prepareImageFile, normalizeSVGDataURL } from "./data/imageFileCore";
-export { isSupportedImageFileType } from "./data/blob";
+export { isSupportedImageFileType, normalizeFile } from "./data/blob";
 export { resaveAsImageWithScene } from "./data/resave";
 export { serializeAsJSON, serializeLibraryAsJSON } from "./data/json";
 export { restoreElements, restoreLibraryItems } from "./data/restore";

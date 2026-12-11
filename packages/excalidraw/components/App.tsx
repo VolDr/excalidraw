@@ -110,7 +110,6 @@ import {
   newIframeElement,
   newArrowElement,
   newElement,
-  newImageElement,
   newLinearElement,
   deepCopyElement,
   duplicateElements,
@@ -145,6 +144,7 @@ import {
   getEmbedLink,
   getInitializedImageElements,
   getImageNaturalDimensions,
+  createImagePlaceholder,
   updateImageCache as _updateImageCache,
   getBoundTextElement,
   getContainerCenter,
@@ -8331,25 +8331,9 @@ class App extends React.Component<AppProps, AppState> {
         })
       : null;
 
-    const placeholderSize = 100 / this.state.zoom.value;
-
-    return newImageElement({
-      type: "image",
-      strokeColor: this.state.currentItemStrokeColor,
-      backgroundColor: this.state.currentItemBackgroundColor,
-      fillStyle: this.state.currentItemFillStyle,
-      strokeWidth: this.getCurrentItemStrokeWidth("image"),
-      strokeStyle: this.state.currentItemStrokeStyle,
-      roughness: this.state.currentItemRoughness,
-      roundness: null,
-      opacity: this.state.currentItemOpacity,
-      locked: false,
-      frameId: topLayerFrame ? topLayerFrame.id : null,
-      x: gridX - placeholderSize / 2,
-      y: gridY - placeholderSize / 2,
-      width: placeholderSize,
-      height: placeholderSize,
-    });
+    return createImagePlaceholder(
+      gridX, gridY, topLayerFrame?.id ?? null, this.state,
+    );
   };
 
   private handleLinearElementOnPointerDown = (

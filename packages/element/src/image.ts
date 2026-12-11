@@ -2,7 +2,8 @@
 // ExcalidrawImageElement & related helpers
 // -----------------------------------------------------------------------------
 
-import { MIME_TYPES, SVG_NS } from "@excalidraw/common";
+import { MIME_TYPES, SVG_NS, getStrokeWidthByKey } from "@excalidraw/common";
+import { newImageElement } from "./newElement";
 
 import type {
   AppClassProperties,
@@ -196,3 +197,28 @@ export const getImageNaturalDimensions = (
     crop: null,
   };
 };
+
+
+/** Original image placeholder construction, independent of host pointer state. */
+export function createImagePlaceholder(
+  sceneX: number, sceneY: number, frameId: string | null, state: AppState,
+) {
+  const placeholderSize = 100 / state.zoom.value;
+  return newImageElement({
+    type: "image",
+    strokeColor: state.currentItemStrokeColor,
+    backgroundColor: state.currentItemBackgroundColor,
+    fillStyle: state.currentItemFillStyle,
+    strokeWidth: getStrokeWidthByKey("image", state.currentItemStrokeWidthKey),
+    strokeStyle: state.currentItemStrokeStyle,
+    roughness: state.currentItemRoughness,
+    roundness: null,
+    opacity: state.currentItemOpacity,
+    locked: false,
+    frameId,
+    x: sceneX - placeholderSize / 2,
+    y: sceneY - placeholderSize / 2,
+    width: placeholderSize,
+    height: placeholderSize,
+  });
+}

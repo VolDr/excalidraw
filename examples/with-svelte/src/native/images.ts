@@ -1,6 +1,7 @@
-import { getImageNaturalDimensions, newImageElement } from "@excalidraw/element";
+import { CaptureUpdateAction, createImagePlaceholder, getImageNaturalDimensions, insertElementsWithFrameOrder, newImageElement, positionElementsOnGrid } from "@excalidraw/element";
 import { IMAGE_MIME_TYPES } from "@excalidraw/common";
-import { normalizeSVGDataURL } from "@excalidraw/excalidraw/headless";
+import { DocumentActionTransaction, normalizeSVGDataURL } from "@excalidraw/excalidraw/headless";
+import { frameAtNativePoint } from "./creation";
 import type { AppState, DataURL } from "@excalidraw/excalidraw/types";
 
 import type {
@@ -118,6 +119,49 @@ export function addNativeImage(
       },
     },
   };
+}
+
+type PreparedNativeImage = {
+  file: { mimeType: string; dataURL: string; fileId: FileId };
+  dimensions: { width: number; height: number };
+};
+
+/** One native document transaction for the original multi-image grid.
+ * Decoding and normalization have already completed; the source stays immutable. */
+export function insertNativeImageBatch(
+  source: SceneFile, prepared: readonly PreparedNativeImage[], center: Point, state: AppState,
+): { scene: SceneFile; ids: string[] } {
+  if (!prepared.length || ![center.x, center.y, state.height, state.zoom.value].every(Number.isFinite) ||
+      state.height <= 0 || state.zoom.value <= 0) return { scene: source, ids: [] };
+  const tx = new DocumentActionTransaction(source.elements, state);
+  try {
+    const frame = frameAtNativePoint(tx.scene, center, state);
+    let withFiles = source;
+    const elements: ExcalidrawImageElement[] = [];
+    for (const { file, dimensions } of prepared) {
+      // Reuse the original file record/deduplication path. Only the original
+      // placeholder determines live element styling and natural geometry.
+      const added = addNativeImage(withFiles, file, dimensions, center, state);
+      withFiles = { ...withFiles, files: added.scene.files };
+      const placeholder = createImagePlaceholder(center.x, center.y, frame?.id ?? null, state);
+      const bounds = getImageNaturalDimensions(placeholder, {
+        naturalWidth: dimensions.width, naturalHeight: dimensions.height,
+      }, state);
+      elements.push({ ...placeholder, ...bounds, fileId: file.fileId, status: "saved" });
+    }
+    const positioned = positionElementsOnGrid(elements, center.x, center.y, 50 / state.zoom.value);
+    insertElementsWithFrameOrder(tx.scene, positioned);
+    const adopted = tx.adopt("finalize", {
+      elements: tx.scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    const ids = positioned.map(el => el.id);
+    if (adopted === source.elements || ids.some(id => !adopted.some(el => el.id === id && !el.isDeleted))) {
+      return { scene: source, ids: [] };
+    }
+    return { scene: { ...withFiles, elements: [...adopted] }, ids };
+  } catch {
+    return { scene: source, ids: [] };
+  } finally { tx.destroy(); }
 }
 
 export function imageSourceRect(

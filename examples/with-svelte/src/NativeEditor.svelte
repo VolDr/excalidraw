@@ -23,7 +23,7 @@
   import { createNativeActionRuntime } from "./native/actions";
   import { NativeSnapSession } from "./native/snapping";
   import type { SnapLine } from "@excalidraw/excalidraw/headless";
-  import { prepareImageFile, isSupportedImageFileType, getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
+  import { prepareImageFile, isSupportedImageFileType, normalizeFile, getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { beginNativeEndpointText, previewNativeEndpointText, commitNativeEndpointText, type NativeEndpointTextDraft } from "./native/endpointText";
   import { beginNativeFreeText, resizeNativeTextDraft, layoutNativeTextDraft, nativeTextWrapWidth, nativeTextEditorMinWidth, type NativeTextDraft } from "./native/textDraft";
@@ -53,7 +53,7 @@
   import type { NativeTypographyChange } from "./native/textStyles";
   import { applyNativeCropGesture, resetNativeImageCrop } from "./native/imageCrop";
   import {
-    addNativeImage,
+    insertNativeImageBatch,
     NativeImageCache,
     nativeImageSource,
     getNativeImageFile,
@@ -1024,40 +1024,45 @@
 
   async function importImage(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
+    const files = Array.from(input.files ?? []);
     input.value = "";
-    if (file) await insertImageFile(file);
+    if (files.length) await insertImageFiles(files);
   }
 
   let editorAlive = true;
-  async function insertImageFile(file: File, at?: Point) {
-    if (appState.viewModeEnabled || gesture || textEditor) return;
+  async function insertImageFiles(files: readonly File[], at?: Point) {
+    if (!files.length || appState.viewModeEnabled || gesture || multiDraft || textEditor) return;
     const epoch = documentEpoch;
+    const interaction = interactionEpoch;
+    const sourceAtStart = durableScene;
+    const center = at ?? {
+      x: (viewSize.x / 2 - pan.x) / zoom,
+      y: (viewSize.y / 2 - pan.y) / zoom,
+    };
     imageError = "";
-    try {
-      const prepared = await prepareImageFile(file, undefined,
-        (id) => getNativeImageFile(durableScene, id)?.dataURL);
-      const decoded = await loadHTMLImageElement(prepared.dataURL);
-      if (!editorAlive || epoch !== documentEpoch || appState.viewModeEnabled || gesture || textEditor) return;
-      const center = at ?? {
-        x: (viewSize.x / 2 - pan.x) / zoom,
-        y: (viewSize.y / 2 - pan.y) / zoom,
-      };
-      const source = durableScene;
-      const result = addNativeImage(
-        source,
-        prepared,
-        { width: decoded.naturalWidth, height: decoded.naturalHeight },
-        center, coreController.getAppState(),
-      );
-      const withFiles = { ...source, files: result.scene.files };
-      const next = insertNativeCreatedElement(withFiles, result.element, coreController.getAppState(), { start: center });
-      if (next === withFiles) throw new Error(t("native.imageInsertFailed"));
-      commitWithSelection(source, next, [result.element.id]);
-      setTool("selection");
-    } catch (error) {
-      imageError = error instanceof Error ? error.message : t("native.imageLoadFailed");
+    const prepared = await Promise.allSettled(files.map(async file => {
+      const normalized = await normalizeFile(file);
+      const data = await prepareImageFile(normalized, undefined,
+        (id) => getNativeImageFile(sourceAtStart, id)?.dataURL);
+      const decoded = await loadHTMLImageElement(data.dataURL);
+      return { file: data, dimensions: { width: decoded.naturalWidth, height: decoded.naturalHeight } };
+    }));
+    if (!editorAlive || epoch !== documentEpoch || interaction !== interactionEpoch ||
+        appState.viewModeEnabled || gesture || multiDraft || textEditor) return;
+    const successful = prepared.flatMap(result => {
+      if (result.status === "fulfilled") return [result.value];
+      imageError = result.reason instanceof Error ? result.reason.message : t("native.imageLoadFailed");
+      return [];
+    });
+    if (!successful.length) return;
+    const source = durableScene;
+    const next = insertNativeImageBatch(source, successful, center, coreController.getAppState());
+    if (!next.ids.length) {
+      imageError = t("native.imageInsertFailed");
+      return;
     }
+    commitWithSelection(source, next.scene, next.ids);
+    setTool("selection");
   }
 
   type Gesture = {
@@ -1492,10 +1497,10 @@
       return;
     }
     const files = Array.from(event.clipboardData.files);
-    const image = files.find((file) => isSupportedImageFileType(file.type));
-    if (image) {
+    const images = files.filter((file) => isSupportedImageFileType(file.type) || !file.type);
+    if (images.length) {
       event.preventDefault();
-      void insertImageFile(image);
+      void insertImageFiles(images);
       return;
     }
     const canonical = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json");
@@ -1535,16 +1540,16 @@
   function dropFile(event: DragEvent) {
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
-    const file = Array.from(event.dataTransfer.files)
-      .find((item) => isSupportedImageFileType(item.type));
-    if (!file) {
+    const files = Array.from(event.dataTransfer.files)
+      .filter((item) => isSupportedImageFileType(item.type) || !item.type);
+    if (!files.length) {
       imageError = t("errors.unsupportedFileType");
       return;
     }
     const rect = viewport.getBoundingClientRect();
     const at = { x: (event.clientX - rect.left - pan.x) / zoom,
       y: (event.clientY - rect.top - pan.y) / zoom };
-    void insertImageFile(file, at);
+    void insertImageFiles(files, at);
   }
 
   async function importLibrary(event: Event) {
@@ -3733,6 +3738,7 @@
       class="file-input"
       type="file"
       accept={NATIVE_IMAGE_TYPES.join(",")}
+      multiple
       bind:this={imageInput}
       onchange={importImage}
       aria-label={t("toolBar.image")}

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ExcalidrawImageElement, FileId } from "@excalidraw/element/types";
-import { getImageNaturalDimensions } from "@excalidraw/element";
+import { CoreEditorSession, getImageNaturalDimensions, positionElementsOnGrid } from "@excalidraw/element";
 
 import {
   addNativeImage,
+  insertNativeImageBatch,
   imageSourceRect,
   NativeImageCache,
   nativeImageSource,
@@ -459,4 +460,32 @@ describe("shared image import geometry and file identity", () => {
     expect(b.scene.files).toBe(a.scene.files);
     expect(Object.keys(b.scene.files)).toHaveLength(1);
   });
+});
+
+
+it("inserts multiple images using the original centered grid, shared files and one history entry", () => {
+  const source = blankScene();
+  const session = new CoreEditorSession(source);
+  const state = { ...session.controller.getAppState(), height: 600, width: 800, currentItemOpacity: 70 };
+  const center = { x: 400, y: 300 };
+  const file = { mimeType: "image/png", dataURL: sample, fileId: "shared" as FileId };
+  try {
+    const result = insertNativeImageBatch(source, [
+      { file, dimensions: { width: 1200, height: 600 } },
+      { file, dimensions: { width: 1200, height: 600 } },
+      { file: { ...file, fileId: "other" as FileId }, dimensions: { width: 300, height: 500 } },
+    ], center, state);
+    expect(result.ids).toHaveLength(3);
+    expect(Object.keys(result.scene.files)).toHaveLength(2);
+    expect(source.elements).toHaveLength(0);
+    const inserted = result.scene.elements.filter(el => result.ids.includes(el.id));
+    expect(inserted.every(el => el.opacity === 70)).toBe(true);
+    const expected = positionElementsOnGrid(inserted.map(el => ({ ...el, x: 0, y: 0 })),
+      center.x, center.y, 50 / state.zoom.value);
+    expect(inserted.map(el => [el.x, el.y, el.width, el.height])).toEqual(
+      expected.map(el => [el.x, el.y, el.width, el.height]));
+    session.commit(source, result.scene);
+    expect(session.undo().elements).toHaveLength(0);
+    expect(session.redo().elements).toHaveLength(3);
+  } finally { session.destroy(); }
 });
