@@ -39,7 +39,7 @@ import {
   isBoundToContainer,
 } from "./typeChecks";
 
-import { getNonDeletedElements } from ".";
+import { getNonDeletedElements, isNonDeletedElement } from ".";
 
 import type { ExcalidrawElementsIncludingDeleted, Scene } from "./Scene";
 
@@ -765,6 +765,51 @@ export const updateFrameMembershipOfSelectedElements = <
     removeElementsFromFrame(elementsToRemove, elementsMap);
   }
   return allElements;
+};
+
+/** Original selection-tool resize highlight calculation, shared by both hosts.
+ * It only proposes membership; it never mutates the document. */
+export const getResizingFrameHighlights = (
+  elements: readonly NonDeletedExcalidrawElement[],
+  selectedFrames: readonly ExcalidrawFrameLikeElement[],
+  state: AppState,
+  elementsMap: ElementsMap,
+): NonDeletedExcalidrawElement[] => {
+  const elementsToHighlight = new Set<NonDeletedExcalidrawElement>();
+  selectedFrames.forEach((frame) => {
+    getElementsInResizingFrame(elements, frame, state, elementsMap).forEach((element) => {
+      if (isNonDeletedElement(element)) {
+        elementsToHighlight.add(element);
+      } else {
+        console.error(
+          "[NONDELETED][INVARIANT] Skipped highlighting deleted element in resizing frame",
+        );
+      }
+    });
+  });
+  return [...elementsToHighlight];
+};
+
+/** Original pointer-up frame membership handler, independent of the UI host. */
+export const finalizeResizeFrameMembership = (
+  scene: Scene,
+  state: AppState,
+) => {
+  let nextElements = updateFrameMembershipOfSelectedElements(
+    scene.getElementsIncludingDeleted(), state, { scene },
+  );
+  const selectedFrames = scene.getSelectedElements(state).filter(isFrameLikeElement);
+  const elementsMap = scene.getNonDeletedElementsMap();
+  for (const frame of selectedFrames) {
+    nextElements = replaceAllElementsInFrame(
+      nextElements,
+      getElementsInResizingFrame(
+        scene.getElementsIncludingDeleted(), frame, state, elementsMap,
+      ),
+      frame,
+    );
+  }
+  scene.replaceAllElements(nextElements);
 };
 
 /**

@@ -1,6 +1,6 @@
 import {
   addElementsToFrame, getElementsInResizingFrame, removeElementsFromFrame,
-  isBoundToContainer, isFrameLikeElement, CaptureUpdateAction,
+  isBoundToContainer, isFrameLikeElement, CaptureUpdateAction, finalizeResizeFrameMembership,
 } from "@excalidraw/element";
 import { DocumentActionTransaction, getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
@@ -78,4 +78,31 @@ export function reconcileNativeResizedFrameMembership(
     }
     return adopted === resized.elements ? resized : { ...resized, elements: [...adopted] };
   } catch { return source; } finally { tx.destroy(); }
+}
+
+
+/** Live resize finalization: the same pointer-up handler as React.
+ * The existing document transaction protects the immutable preview and
+ * retains document metadata. No independent membership calculation. */
+export function finalizeNativeResizeMembership(
+  resized: SceneFile, ids: readonly string[], editorState: AppState,
+): SceneFile {
+  if (!ids.length || !resized.elements.some(el => !el.isDeleted && isFrameLikeElement(el))) return resized;
+  const state = {
+    ...editorState,
+    selectedElementIds: Object.fromEntries(ids.map(id => [id, true] as const)),
+  };
+  const tx = new DocumentActionTransaction(resized.elements, state);
+  try {
+    finalizeResizeFrameMembership(tx.scene, state);
+    const elements = tx.adopt("finalize", {
+      elements: tx.scene.getElementsIncludingDeleted(),
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    return elements === resized.elements ? resized : { ...resized, elements: [...elements] };
+  } catch {
+    // The geometry preview is already validated. Do not lose that resize
+    // because an imported relationship could not be adopted atomically.
+    return resized;
+  } finally { tx.destroy(); }
 }

@@ -158,13 +158,12 @@ import {
   insertElementsWithFrameOrder,
   isCursorInFrame,
   addElementsToFrame,
-  replaceAllElementsInFrame,
+  finalizeResizeFrameMembership,
   removeElementsFromFrame,
   getElementsInResizingFrame,
   getElementsInNewFrame,
   getContainingFrame,
   elementOverlapsWithFrame,
-  updateFrameMembershipOfSelectedElements,
   getFrameLikeTitle,
   getElementsOverlappingFrame,
   hitElementBoundText,
@@ -9900,30 +9899,7 @@ class App extends React.Component<AppProps, AppState> {
 
       // handle frame membership for resizing frames and/or selected elements
       if (pointerDownState.resize.isResizing) {
-        let nextElements = updateFrameMembershipOfSelectedElements(
-          this.scene.getElementsIncludingDeleted(),
-          this.state,
-          this,
-        );
-
-        const selectedFrames = this.scene
-          .getSelectedElements(this.state)
-          .filter(isFrameLikeElement);
-
-        for (const frame of selectedFrames) {
-          nextElements = replaceAllElementsInFrame(
-            nextElements,
-            getElementsInResizingFrame(
-              this.scene.getElementsIncludingDeleted(),
-              frame,
-              this.state,
-              elementsMap,
-            ),
-            frame,
-          );
-        }
-
-        this.scene.replaceAllElements(nextElements);
+        finalizeResizeFrameMembership(this.scene, this.state);
       }
 
       // Code below handles selection when element(s) weren't

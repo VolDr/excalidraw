@@ -9,9 +9,9 @@
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, DRAGGING_THRESHOLD, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
-  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio } from "@excalidraw/element";
+  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio, getResizingFrameHighlights } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, canEditCoreElbowGraph, hasBoundingBox, getTransformHandleTypeFromCoords, isFrameLikeElement, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { getCoreTextBindingPair, getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderInteractiveScene, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
@@ -31,7 +31,7 @@
   import { elementsInNativeLasso, type NativeLassoMode } from "./native/lasso";
   import { NativeLaserStroke } from "./native/laser";
   import { previewNativeFrameDrop, reconcileNativeFrameDropWithState } from "./native/frameDrop";
-  import { reconcileNativeResizedFrameMembership } from "./native/frameMembership";
+  import { finalizeNativeResizeMembership } from "./native/frameMembership";
   import { insertNativeCreatedElement, frameAtNativePoint } from "./native/creation";
   import { nativeBindingHover, nativeBoundEndpointFeedback, stageNativeArrowDraft, nativeFocusEditor, nativeFocusPointHit, nativeArrowLabelGrab } from "./native/bindingFeedback";
   import {
@@ -39,9 +39,6 @@
     nativeFrameFromDrag,
     renameNativeFrame,
   } from "./native/frames";
-  import {
-    resizeNativeFrameWithCore,
-  } from "./native/frameResize";
   import { missingNativeImportedBindings, repairNativeImportedBindings } from "./native/importedBindings";
   import {
     missingNativeImportedOrbitBindings,
@@ -1160,7 +1157,13 @@
   let snapSession: NativeSnapSession | null = null;
   let snapLines: SnapLine[] = [];
   function showSnapLines(lines: SnapLine[]) { if (!lines.length && !snapLines.length) return; snapLines = lines; redraw(); }
-  function clearSnapping() { snapSession = null; showSnapLines([]); clearBindingFeedback(); }
+  function clearTransformState() {
+    const state = coreController.getAppState();
+    if (state.isResizing || state.isRotating) {
+      coreController.setAppState({ isResizing: false, isRotating: false, elementsToHighlight: null });
+    }
+  }
+  function clearSnapping() { snapSession = null; showSnapLines([]); clearBindingFeedback(); clearTransformState(); }
   function clearFrameDrag() {
     if (appState.frameToHighlight || appState.selectedElementsAreBeingDragged) {
       coreController.setAppState({ frameToHighlight: null, selectedElementsAreBeingDragged: false });
@@ -2928,6 +2931,9 @@
     if (Math.hypot(dx, dy) <= 0.2 && ["move", "transform", "group-transform", "frame-transform", "endpoint", "focus", "label-drag", "elbow-segment", "crop"].includes(g.action)) {
       applyGesturePreview(g, g.pointBaseline ?? g.original);
       if (g.action === "move") clearFrameDrag();
+      if (["transform", "group-transform", "frame-transform"].includes(g.action)) {
+        coreController.setAppState({ elementsToHighlight: null });
+      }
       if (g.action === "endpoint" || g.action === "focus") clearBindingFeedback();
       showSnapLines([]);
       return;
@@ -3009,35 +3015,27 @@
           coreController.setAppState(frameDrag);
         }
       }
-    } else if (g.action === "transform" && g.id && g.handle) {
+    } else if ((g.action === "transform" || g.action === "frame-transform" || g.action === "group-transform") && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
+        // Match the original selection tool: Alt-resize starts only after
+        // a deliberate drag, and frame membership is finalized on release.
+        const rotating = g.handle === "rotate";
+        if (event.altKey && !rotating && !appState.isResizing &&
+            Math.hypot(dx, dy) * zoom < DRAGGING_THRESHOLD) return;
+        coreController.setAppState({ isResizing: !rotating, isRotating: rotating, activeEmbeddable: null });
         const next = editorSession.previewTransformDocument(
-          g.original, [g.id], g.handle, resizePoint(g, point, event, g.latest), resizeAspectRatio(g, event),
-          { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
-        );
-        applyGesturePreview(g, next);
-      }
-    } else if (g.action === "frame-transform" && g.id && g.handle && g.handle !== "rotate") {
-      if (Math.hypot(dx, dy) > 0.2) {
-        const next = resizeNativeFrameWithCore(
-          g.original, g.id, g.handle, resizePoint(g, point, event, g.latest), editorSession,
-          { shouldMaintainAspectRatio: resizeAspectRatio(g, event), shouldResizeFromCenter: shouldResizeFromCenter(event), editorState: appState },
-        );
-        applyGesturePreview(g, next);
-      }
-    } else if (g.action === "group-transform" && g.id && g.handle) {
-      if (Math.hypot(dx, dy) > 0.2) {
-        let next = editorSession.previewTransformDocument(
           g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest), resizeAspectRatio(g, event),
-          { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
+          { shouldRotateWithDiscreteAngle: shouldRotateWithDiscreteAngle(event), shouldResizeFromCenter: shouldResizeFromCenter(event) },
         );
-        if (next !== g.original && g.handle !== "rotate") {
-          for (const frame of g.original.elements.filter(el => g.ids.includes(el.id) && (el.type === "frame" || el.type === "magicframe"))) {
-            next = reconcileNativeResizedFrameMembership(g.original, next, frame.id, appState);
-            if (next === g.original) break;
-          }
-        }
         applyGesturePreview(g, next);
+        const live = next.elements.filter(isNonDeletedElement);
+        const frames = live.filter(isFrameLikeElement).filter(el => g.ids.includes(el.id));
+        coreController.setAppState({
+          elementsToHighlight: next !== g.original && frames.length && !rotating
+            ? getResizingFrameHighlights(live, frames, coreController.getAppState(),
+                new Map(live.map(el => [el.id, el])) as ElementsMap)
+            : null,
+        });
       }
     } else if (g.action === "elbow-segment" && g.id &&
                g.pointIndex !== null) {
@@ -3209,6 +3207,7 @@
     pointerMove(event, false);
     // Transient drag state must never be part of the durable history entry.
     if (g.action === "move") clearFrameDrag();
+    clearTransformState();
     if (viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
     }
@@ -3239,7 +3238,8 @@
       const drop = g.action === "move"
         ? reconcileNativeFrameDropWithState(g.original, g.latest, g.ids, getPoint(event), state)
         : { scene: g.latest, editingGroupId: state.editingGroupId };
-      const next = drop.scene;
+      const resizing = (g.action === "transform" || g.action === "frame-transform" || g.action === "group-transform") && g.handle !== "rotate";
+      const next = resizing ? finalizeNativeResizeMembership(drop.scene, g.ids, state) : drop.scene;
       const before = { ...state, selectedElementIds: Object.fromEntries(g.initialSelection.map(id => [id, true] as const)), selectedLinearElement: g.priorLinearSelection ?? state.selectedLinearElement };
       const after = drop.editingGroupId === state.editingGroupId ? state : {
         ...state, editingGroupId: drop.editingGroupId,

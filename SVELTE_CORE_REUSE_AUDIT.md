@@ -1,5 +1,11 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Shared frame resize gesture lifecycle — 2026-12-11
+
+- Extracted the existing React selection-tool frame highlighting and pointer-up frame membership handlers into the original element package, and call them from both hosts. Live Svelte single/group/frame transforms now use one geometry-preview path, highlight proposed children, and finalize membership only on pointer-up in the existing document transaction. The old specialized frame resize adapter remains for compatibility consumers, not the live tool.
+- Native resize/rotation state and deliberate Alt-resize threshold now follow the original handler. Transient highlights and flags clear on cancellation/release; membership changes share the transform's history entry. Existing transaction protections can still reject malformed or protected membership changes; validated geometry is retained in that case.
+- Added source-level regression coverage for deferred membership, highlights, immutability and undo/redo. Tests/build/typecheck/browser acceptance not executed.
+
 ## Shared selection resize modifier policy — 2026-12-11
 
 - Moved the existing React selection-tool image/sticky-note aspect-ratio policy into the element package without altering the rule. React and Svelte invoke the same function for single and mixed selection transforms. Images and sticky-note corners preserve aspect by default, Shift frees them; note edges and other selections retain the original behavior. No geometry algorithm replaced.

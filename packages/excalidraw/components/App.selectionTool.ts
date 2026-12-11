@@ -17,7 +17,7 @@ import {
   getCommonBounds,
   getCommonFrameId,
   getElementsInGroup,
-  getElementsInResizingFrame,
+  getResizingFrameHighlights,
   getElementWithTransformHandleType,
   getFrameChildren,
   getResizeArrowDirection,
@@ -34,7 +34,6 @@ import {
   isImageElement,
   isInitializedImageElement,
   isLinearElement,
-  isNonDeletedElement,
   isSelectedViaGroup,
   LinearElementEditor,
   makeNextSelectedElementIds,
@@ -684,27 +683,13 @@ export class AppSelectionTool {
         this.app.renderEnvironment,
       )
     ) {
-      const elementsToHighlight = new Set<NonDeletedExcalidrawElement>();
-      selectedFrames.forEach((frame) => {
-        getElementsInResizingFrame(
+      this.app.setState({
+        elementsToHighlight: getResizingFrameHighlights(
           this.app.scene.getNonDeletedElements(),
-          frame,
+          selectedFrames,
           this.app.state,
           this.app.scene.getNonDeletedElementsMap(),
-        ).forEach((element) => {
-          if (isNonDeletedElement(element)) {
-            elementsToHighlight.add(element);
-          } else {
-            // SAFETY: This should never happen, but log it just in case
-            console.error(
-              "[NONDELETED][INVARIANT] Skipped highlighting deleted element in resizing frame",
-            );
-          }
-        });
-      });
-
-      this.app.setState({
-        elementsToHighlight: [...elementsToHighlight],
+        ),
       });
 
       return true;
