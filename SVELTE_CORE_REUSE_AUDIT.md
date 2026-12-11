@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Shared selection resize modifier policy — 2026-12-11
+
+- Moved the existing React selection-tool image/sticky-note aspect-ratio policy into the element package without altering the rule. React and Svelte invoke the same function for single and mixed selection transforms. Images and sticky-note corners preserve aspect by default, Shift frees them; note edges and other selections retain the original behavior. No geometry algorithm replaced.
+- Added source-level modifier and image geometry regression fixtures. Tests, build and typecheck are not executed in this session.
+
 ## Ordinary midpoint drag and frame resize modifiers — 2026-12-11
 
 - The native selection tool now starts ordinary line/arrow midpoint dragging without entering vertex-editing mode. It uses the original zoom-scaled drag threshold, original graph insertion, and existing core vertex movement; a click alone does not insert a point. Repeated previews reuse one inserted baseline, and the existing gesture cancellation/history lifecycle owns the complete edit. Point-editing and elbow paths retain their existing handling.

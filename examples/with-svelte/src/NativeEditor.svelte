@@ -11,7 +11,7 @@
 
   import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
-  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId } from "@excalidraw/element";
+  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, canEditCoreElbowGraph, hasBoundingBox, getTransformHandleTypeFromCoords, isFrameLikeElement, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { getCoreTextBindingPair, getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderInteractiveScene, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
@@ -2855,6 +2855,16 @@
     onChange(next);
   }
 
+  function resizeAspectRatio(g: Gesture, event: PointerEvent) {
+    return resolveResizeAspectRatio(
+      getSelectedElements(g.original.elements, {
+        selectedElementIds: Object.fromEntries(g.ids.map(id => [id, true] as const)),
+      }),
+      g.handle === "rotate" ? "rotation" : g.handle ?? false,
+      shouldMaintainAspectRatio(event),
+    );
+  }
+
   function resizePoint(g: Gesture, point: Point, event: PointerEvent, latest?: SceneFile) {
     if (!g.handle || g.handle === "rotate") return point;
     const adjusted = { x: point.x - (g.resizeOffset?.x ?? 0), y: point.y - (g.resizeOffset?.y ?? 0) };
@@ -3002,7 +3012,7 @@
     } else if (g.action === "transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         const next = editorSession.previewTransformDocument(
-          g.original, [g.id], g.handle, resizePoint(g, point, event, g.latest), shouldMaintainAspectRatio(event),
+          g.original, [g.id], g.handle, resizePoint(g, point, event, g.latest), resizeAspectRatio(g, event),
           { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
         );
         applyGesturePreview(g, next);
@@ -3011,14 +3021,14 @@
       if (Math.hypot(dx, dy) > 0.2) {
         const next = resizeNativeFrameWithCore(
           g.original, g.id, g.handle, resizePoint(g, point, event, g.latest), editorSession,
-          { shouldMaintainAspectRatio: shouldMaintainAspectRatio(event), shouldResizeFromCenter: shouldResizeFromCenter(event), editorState: appState },
+          { shouldMaintainAspectRatio: resizeAspectRatio(g, event), shouldResizeFromCenter: shouldResizeFromCenter(event), editorState: appState },
         );
         applyGesturePreview(g, next);
       }
     } else if (g.action === "group-transform" && g.id && g.handle) {
       if (Math.hypot(dx, dy) > 0.2) {
         let next = editorSession.previewTransformDocument(
-          g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest), shouldMaintainAspectRatio(event),
+          g.original, g.ids, g.handle, resizePoint(g, point, event, g.latest), resizeAspectRatio(g, event),
           { shouldRotateWithDiscreteAngle: event.shiftKey, shouldResizeFromCenter: shouldResizeFromCenter(event) },
         );
         if (next !== g.original && g.handle !== "rotate") {

@@ -93,6 +93,25 @@ import type {
 } from "./types";
 import type { ElementUpdate } from "./mutateElement";
 
+/**
+ * Original selection-tool resize modifier policy, shared by both hosts.
+ * Images and sticky-note corners are proportional by default; Shift frees
+ * them. Sticky-note side handles and other shapes are free by default.
+ */
+export const resolveResizeAspectRatio = (
+  selectedElements: readonly ExcalidrawElement[],
+  transformHandleType: MaybeTransformHandleType,
+  maintainAspectRatio: boolean,
+): boolean => {
+  const proportionalByDefault =
+    selectedElements.some((element) => isImageElement(element)) ||
+    (selectedElements.length === 1 &&
+      isStickyNoteElement(selectedElements[0]) &&
+      typeof transformHandleType === "string" &&
+      transformHandleType.length === 2);
+  return proportionalByDefault ? !maintainAspectRatio : maintainAspectRatio;
+};
+
 // Returns true when transform (resizing/rotation) happened
 export const transformElements = (
   originalElements: PointerDownState["originalElements"],

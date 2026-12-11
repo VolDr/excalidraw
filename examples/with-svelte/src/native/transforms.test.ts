@@ -1,4 +1,4 @@
-import { getNextSingleWidthAndHeightFromPointer } from "@excalidraw/element";
+import { getNextSingleWidthAndHeightFromPointer, newImageElement, resolveResizeAspectRatio, CoreEditorSession } from "@excalidraw/element";
 
 import { describe, expect, it } from "vitest";
 
@@ -118,5 +118,49 @@ describe("native transforms", () => {
       expect(resizeElement(element, "se", { x: 100, y: 100 })).toBe(element);
       expect(rotateElement(element, { x: 100, y: 100 })).toBe(element);
     }
+  });
+});
+
+
+describe("shared original selection resize modifiers", () => {
+  const rect = () => createShape("rectangle", { x: 10, y: 20 }, { x: 110, y: 70 });
+  const image = () => newImageElement({ type: "image", x: 10, y: 20, width: 100, height: 50, status: "saved" });
+
+  it("uses the original image, sticky-note and mixed-selection modifier policy", () => {
+    const box = rect();
+    const raster = image();
+    const note = createShape("stickynote", { x: 10, y: 20 }, { x: 210, y: 120 });
+    for (const handle of ["se", "e"] as const) {
+      expect(resolveResizeAspectRatio([box], handle, false)).toBe(false);
+      expect(resolveResizeAspectRatio([box], handle, true)).toBe(true);
+      expect(resolveResizeAspectRatio([raster], handle, false)).toBe(true);
+      expect(resolveResizeAspectRatio([raster], handle, true)).toBe(false);
+      expect(resolveResizeAspectRatio([box, raster], handle, false)).toBe(true);
+      expect(resolveResizeAspectRatio([box, raster], handle, true)).toBe(false);
+    }
+    expect(resolveResizeAspectRatio([note], "se", false)).toBe(true);
+    expect(resolveResizeAspectRatio([note], "se", true)).toBe(false);
+    expect(resolveResizeAspectRatio([note], "e", false)).toBe(false);
+    expect(resolveResizeAspectRatio([note], "e", true)).toBe(true);
+    expect(resolveResizeAspectRatio([note, box], "se", false)).toBe(false);
+  });
+
+  it("preserves image aspect by default and frees it when Shift is held", () => {
+    const raster = image();
+    const scene = { ...blankScene(), elements: [raster] };
+    const session = new CoreEditorSession(scene);
+    try {
+      const pointer = { x: 210, y: 90 };
+      const proportional = session.previewTransformDocument(scene, [raster.id], "se", pointer,
+        resolveResizeAspectRatio([raster], "se", false));
+      const free = session.previewTransformDocument(scene, [raster.id], "se", pointer,
+        resolveResizeAspectRatio([raster], "se", true));
+      expect(proportional).not.toBe(scene);
+      expect(free).not.toBe(scene);
+      const a = proportional.elements[0], b = free.elements[0];
+      expect(a.width / a.height).toBeCloseTo(raster.width / raster.height);
+      expect(b.width / b.height).not.toBeCloseTo(raster.width / raster.height);
+      expect(scene.elements[0]).toBe(raster);
+    } finally { session.destroy(); }
   });
 });

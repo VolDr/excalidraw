@@ -36,10 +36,10 @@ import {
   isLinearElement,
   isNonDeletedElement,
   isSelectedViaGroup,
-  isStickyNoteElement,
   LinearElementEditor,
   makeNextSelectedElementIds,
   transformElements,
+  resolveResizeAspectRatio,
   uncropElementSides,
   updateBoundElements,
 } from "@excalidraw/element";
@@ -666,16 +666,6 @@ export class AppSelectionTool {
       });
     }
 
-    // images are proportional by default, and so is a sticky note's corner
-    // (its label's font ceiling scales with it); Shift frees them. A note's
-    // edges stay free by default — Shift constrains them like any shape.
-    const proportionalByDefault =
-      selectedElements.some((element) => isImageElement(element)) ||
-      (selectedElements.length === 1 &&
-        isStickyNoteElement(selectedElements[0]) &&
-        typeof transformHandleType === "string" &&
-        transformHandleType.length === 2);
-
     if (
       transformElements(
         pointerDownState.originalElements,
@@ -684,9 +674,9 @@ export class AppSelectionTool {
         this.app.scene,
         shouldRotateWithDiscreteAngle(event),
         shouldResizeFromCenter(event),
-        proportionalByDefault
-          ? !shouldMaintainAspectRatio(event)
-          : shouldMaintainAspectRatio(event),
+        resolveResizeAspectRatio(
+          selectedElements, transformHandleType, shouldMaintainAspectRatio(event),
+        ),
         resizeX,
         resizeY,
         pointerDownState.resize.center.x,
