@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExcalidrawImageElement } from "@excalidraw/element/types";
+import type { ExcalidrawImageElement, FileId } from "@excalidraw/element/types";
+import { getImageNaturalDimensions } from "@excalidraw/element";
 
 import {
   addNativeImage,
@@ -79,7 +80,7 @@ describe("native Excalidraw raster images", () => {
     expect(deleted.files).toEqual(scene.files);
   });
 
-  it("refuses remote URLs, mismatched MIME, missing images, and SVG", () => {
+  it("refuses remote URLs, mismatched MIME and missing images, but accepts embedded SVG", () => {
     const { scene, element } = setup();
     const remote = {
       ...scene,
@@ -101,18 +102,13 @@ describe("native Excalidraw raster images", () => {
         },
       },
     };
-    expect(nativeImageSource(svg, element)).toBeNull();
-    expect(unsupportedCount(svg)).toBe(1);
+    expect(nativeImageSource(svg, element)?.mimeType).toBe("image/svg+xml");
+    expect(unsupportedCount(svg)).toBe(0);
+    expect(nativeImageSource({ ...scene, files: {} }, element)).toBeNull();
     expect(() =>
-      addNativeImage(
-        scene,
-        {
-          mimeType: "image/svg+xml",
-          dataURL: "data:image/svg+xml;base64,AAAA",
-        },
-        { width: 100, height: 100 },
-        { x: 0, y: 0 },
-      ),
+      addNativeImage(scene,
+        { mimeType: "image/svg+xml", dataURL: sample },
+        { width: 100, height: 100 }, { x: 0, y: 0 }),
     ).toThrow();
     expect(() =>
       addNativeImage(
@@ -443,5 +439,24 @@ describe("native Excalidraw raster images", () => {
     expect(onReady).toHaveBeenCalledTimes(2);
     expect(cache.get(element.fileId)).toBeNull();
     cache.clear();
+  });
+});
+
+
+describe("shared image import geometry and file identity", () => {
+  it("uses original viewport dimensions and deduplicates files by original ID", () => {
+    const viewport = { height: 600, zoom: { value: 1 } } as Parameters<typeof getImageNaturalDimensions>[2];
+    const center = { x: 300, y: 200 };
+    const dimensions = { width: 1200, height: 600 };
+    const file = { mimeType: "image/png", dataURL: sample, fileId: "canonical-file-id" as FileId };
+    const a = addNativeImage(blankScene(), file, dimensions, center, viewport);
+    const expected = getImageNaturalDimensions({ ...center, width: 0, height: 0 },
+      { naturalWidth: 1200, naturalHeight: 600 }, viewport);
+    expect(a.element).toMatchObject(expected);
+    const b = addNativeImage(a.scene, file, dimensions, { x: 100, y: 100 }, viewport);
+    expect(b.element.fileId).toBe(a.element.fileId);
+    expect(b.element.id).not.toBe(a.element.id);
+    expect(b.scene.files).toBe(a.scene.files);
+    expect(Object.keys(b.scene.files)).toHaveLength(1);
   });
 });

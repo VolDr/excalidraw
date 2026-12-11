@@ -6,6 +6,7 @@ import { MIME_TYPES, SVG_NS } from "@excalidraw/common";
 
 import type {
   AppClassProperties,
+  AppState,
   DataURL,
   BinaryFiles,
 } from "@excalidraw/excalidraw/types";
@@ -15,6 +16,7 @@ import { isInitializedImageElement } from "./typeChecks";
 
 import type {
   ExcalidrawElement,
+  ExcalidrawImageElement,
   FileId,
   InitializedExcalidrawImageElement,
 } from "./types";
@@ -162,4 +164,35 @@ export const normalizeSVG = (SVGString: string) => {
 
     return svg.outerHTML;
   }
+};
+
+
+/** Original viewport-relative image insertion geometry. */
+export const getImageNaturalDimensions = (
+  imageElement: Pick<ExcalidrawImageElement, "x" | "y" | "width" | "height">,
+  imageHTML: Pick<HTMLImageElement, "naturalWidth" | "naturalHeight">,
+  state: Pick<AppState, "height" | "zoom">,
+) => {
+  const minHeight = Math.max(state.height - 120, 160);
+  // max 65% of canvas height, clamped to <300px, vh - 120px>
+  const maxHeight = Math.min(
+    minHeight,
+    Math.floor(state.height * 0.5) / state.zoom.value,
+  );
+
+  const height = Math.min(imageHTML.naturalHeight, maxHeight);
+  const width = height * (imageHTML.naturalWidth / imageHTML.naturalHeight);
+
+  // add current imageElement width/height to account for previous centering
+  // of the placeholder image
+  const x = imageElement.x + imageElement.width / 2 - width / 2;
+  const y = imageElement.y + imageElement.height / 2 - height / 2;
+
+  return {
+    x,
+    y,
+    width,
+    height,
+    crop: null,
+  };
 };

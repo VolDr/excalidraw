@@ -144,7 +144,7 @@ import {
   embeddableURLValidator,
   getEmbedLink,
   getInitializedImageElements,
-  normalizeSVG,
+  getImageNaturalDimensions,
   updateImageCache as _updateImageCache,
   getBoundTextElement,
   getContainerCenter,
@@ -319,19 +319,14 @@ import {
   isSomeElementSelected,
 } from "../scene";
 import {
-  dataURLToString,
-  generateIdFromFile,
-  getDataURL,
-  getDataURL_sync,
   isImageFileHandle,
   isSupportedImageFile,
   loadSceneOrLibraryFromBlob,
   normalizeFile,
   parseLibraryJSON,
-  resizeImageFile,
-  SVGStringToFile,
 } from "../data/blob";
 
+import { prepareImageFile, normalizeSVGDataURL } from "../data/imageFileCore";
 import { fileOpen } from "../data/filesystem";
 import {
   showHyperlinkTooltip,
@@ -4952,10 +4947,7 @@ class App extends React.Component<AppProps, AppState> {
 
       if (fileData.mimeType === MIME_TYPES.svg) {
         try {
-          const restoredDataURL = getDataURL_sync(
-            normalizeSVG(dataURLToString(fileData.dataURL)),
-            MIME_TYPES.svg,
-          );
+          const restoredDataURL = normalizeSVGDataURL(fileData.dataURL);
           if (fileData.dataURL !== restoredDataURL) {
             // bump version so persistence layer can update the store
             fileData.version = (fileData.version ?? 1) + 1;
@@ -10209,66 +10201,13 @@ class App extends React.Component<AppProps, AppState> {
     placeholderImageElement: ExcalidrawImageElement,
     imageFile: File,
   ) => {
-    // at this point this should be guaranteed image file, but we do this check
-    // to satisfy TS down the line
-    if (!isSupportedImageFile(imageFile)) {
-      throw new Error(t("errors.unsupportedFileType"));
-    }
-    const mimeType = imageFile.type;
-
     this.cursor.set("wait");
-
-    if (mimeType === MIME_TYPES.svg) {
-      try {
-        imageFile = SVGStringToFile(
-          normalizeSVG(await imageFile.text()),
-          imageFile.name,
-        );
-      } catch (error: any) {
-        console.warn(error);
-        throw new Error(t("errors.svgImageInsertError"));
-      }
-    }
-
-    // generate image id (by default the file digest) before any
-    // resizing/compression takes place to keep it more portable
-    const fileId = await ((this.props.generateIdForFile?.(
+    const { mimeType, fileId, dataURL } = await prepareImageFile(
       imageFile,
-    ) as Promise<FileId>) || generateIdFromFile(imageFile));
-
-    if (!fileId) {
-      console.warn(
-        "Couldn't generate file id or the supplied `generateIdForFile` didn't resolve to one.",
-      );
-      throw new Error(t("errors.imageInsertError"));
-    }
-
-    const existingFileData = this.files[fileId];
-    if (!existingFileData?.dataURL) {
-      const { maxWidthOrHeight, maxFileSizeBytes } = this.props.imageOptions;
-
-      try {
-        imageFile = await resizeImageFile(imageFile, {
-          maxWidthOrHeight,
-        });
-      } catch (error: any) {
-        console.error(
-          "Error trying to resizing image file on insertion",
-          error,
-        );
-      }
-
-      if (imageFile.size > maxFileSizeBytes) {
-        throw new Error(
-          t("errors.fileTooBig", {
-            maxSize: `${Math.trunc(maxFileSizeBytes / 1024 / 1024)}MB`,
-          }),
-        );
-      }
-    }
-
-    const dataURL =
-      this.files[fileId]?.dataURL || (await getDataURL(imageFile));
+      this.props.imageOptions,
+      (id) => this.files[id]?.dataURL,
+      this.props.generateIdForFile,
+    );
 
     return new Promise<NonDeleted<InitializedExcalidrawImageElement>>(
       async (resolve, reject) => {
@@ -10311,9 +10250,8 @@ class App extends React.Component<AppProps, AppState> {
               fileId,
             );
 
-            const naturalDimensions = this.getImageNaturalDimensions(
-              initializedImageElement,
-              imageHTML,
+            const naturalDimensions = getImageNaturalDimensions(
+              initializedImageElement, imageHTML, this.state,
             );
 
             // no need to create a new instance anymore, just assign the natural dimensions
@@ -10388,33 +10326,6 @@ class App extends React.Component<AppProps, AppState> {
     }
   };
 
-  private getImageNaturalDimensions = (
-    imageElement: ExcalidrawImageElement,
-    imageHTML: HTMLImageElement,
-  ) => {
-    const minHeight = Math.max(this.state.height - 120, 160);
-    // max 65% of canvas height, clamped to <300px, vh - 120px>
-    const maxHeight = Math.min(
-      minHeight,
-      Math.floor(this.state.height * 0.5) / this.state.zoom.value,
-    );
-
-    const height = Math.min(imageHTML.naturalHeight, maxHeight);
-    const width = height * (imageHTML.naturalWidth / imageHTML.naturalHeight);
-
-    // add current imageElement width/height to account for previous centering
-    // of the placeholder image
-    const x = imageElement.x + imageElement.width / 2 - width / 2;
-    const y = imageElement.y + imageElement.height / 2 - height / 2;
-
-    return {
-      x,
-      y,
-      width,
-      height,
-      crop: null,
-    };
-  };
 
   /** updates image cache, refreshing updated elements and/or setting status
       to error for images that fail during <img> element creation */

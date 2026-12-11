@@ -1,4 +1,7 @@
-import { newImageElement } from "@excalidraw/element";
+import { getImageNaturalDimensions, newImageElement } from "@excalidraw/element";
+import { IMAGE_MIME_TYPES } from "@excalidraw/common";
+import { normalizeSVGDataURL } from "@excalidraw/excalidraw/headless";
+import type { AppState, DataURL } from "@excalidraw/excalidraw/types";
 
 import type {
   ExcalidrawElement,
@@ -8,15 +11,10 @@ import type {
 
 import type { Point, SceneFile } from "./scene";
 
-export const NATIVE_IMAGE_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-] as const;
+export const NATIVE_IMAGE_TYPES = Object.values(IMAGE_MIME_TYPES);
 
 type ImageMime = typeof NATIVE_IMAGE_TYPES[number];
-type ImageFile = { id: string; mimeType: ImageMime; dataURL: string };
+type ImageFile = { id: string; mimeType: ImageMime; dataURL: DataURL };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -24,10 +22,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isMime = (value: unknown): value is ImageMime =>
   NATIVE_IMAGE_TYPES.some((mime) => mime === value);
 
-/**
- * Only decode embedded raster data URLs. Never load arbitrary external URLs
- * from a scene, and leave unsupported SVG/binary records untouched for React.
- */
+/** Only decode embedded image data URLs, never arbitrary remote URLs. */
 export function nativeImageSource(
   scene: SceneFile,
   element: ExcalidrawElement,
@@ -35,7 +30,11 @@ export function nativeImageSource(
   if (element.type !== "image" || !element.fileId || element.isDeleted) {
     return null;
   }
-  const record: unknown = scene.files[element.fileId];
+  return getNativeImageFile(scene, element.fileId);
+}
+
+export function getNativeImageFile(scene: SceneFile, id: string): ImageFile | null {
+  const record: unknown = scene.files[id];
   if (
     !isRecord(record) ||
     !isMime(record.mimeType) ||
@@ -51,17 +50,18 @@ export function nativeImageSource(
     return null;
   }
   return {
-    id: element.fileId,
+    id,
     mimeType: record.mimeType,
-    dataURL: record.dataURL,
+    dataURL: record.dataURL as DataURL,
   };
 }
 
 export function addNativeImage(
   scene: SceneFile,
-  file: { mimeType: string; dataURL: string },
+  file: { mimeType: string; dataURL: string; fileId?: FileId },
   dimensions: { width: number; height: number },
   center: Point,
+  viewport?: Pick<AppState, "height" | "zoom">,
 ): { scene: SceneFile; element: ExcalidrawImageElement } {
   if (
     !isMime(file.mimeType) ||
@@ -79,13 +79,24 @@ export function addNativeImage(
   );
   const width = Math.max(1, dimensions.width * scale);
   const height = Math.max(1, dimensions.height * scale);
-  const fileId = crypto.randomUUID() as FileId;
+  const fileId = file.fileId ?? crypto.randomUUID() as FileId;
+  const bounds = viewport ? getImageNaturalDimensions(
+    { x: center.x, y: center.y, width: 0, height: 0 },
+    { naturalWidth: dimensions.width, naturalHeight: dimensions.height },
+    viewport,
+  ) : { x: center.x - width / 2, y: center.y - height / 2, width, height };
+  if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) ||
+      bounds.width <= 0 || bounds.height <= 0) {
+    throw new Error("Invalid image dimensions");
+  }
+  const existing = getNativeImageFile(scene, fileId);
+  if (scene.files[fileId] && (!existing || existing.mimeType !== file.mimeType ||
+      existing.dataURL !== file.dataURL)) {
+    throw new Error("Image file ID conflict");
+  }
   const image = newImageElement({
     type: "image",
-    x: center.x - width / 2,
-    y: center.y - height / 2,
-    width,
-    height,
+    ...bounds,
     fileId,
     status: "saved",
   });
@@ -95,13 +106,14 @@ export function addNativeImage(
     scene: {
       ...scene,
       elements: [...scene.elements, image],
-      files: {
+      files: existing ? scene.files : {
         ...scene.files,
         [fileId]: {
           id: fileId,
           mimeType: file.mimeType,
           dataURL: file.dataURL,
           created: now,
+          lastRetrieved: now,
         },
       },
     },
@@ -193,7 +205,7 @@ type CachedImage = {
   status: "loading" | "ready" | "error";
 };
 
-/** Scene-scoped raster cache: reuse decoded images, invalidate on file change. */
+/** Scene-scoped image cache: reuse decoded images, invalidate on file change. */
 export class NativeImageCache {
   private readonly cache = new Map<string, CachedImage>();
 
@@ -232,7 +244,13 @@ export class NativeImageCache {
           onReady();
         }
       };
-      image.src = source.dataURL;
+      try {
+        image.src = source.mimeType === IMAGE_MIME_TYPES.svg
+          ? normalizeSVGDataURL(source.dataURL) : source.dataURL;
+      } catch {
+        cached.status = "error";
+        onReady();
+      }
     }
     for (const id of this.cache.keys()) {
       if (!used.has(id)) {

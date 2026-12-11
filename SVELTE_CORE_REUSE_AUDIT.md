@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Shared image ingestion and SVG support — 2026-12-12
+
+- Extracted the original React image preparation and viewport sizing, including SVG normalization, original supported MIME types, file digest before compression, existing-file reuse, original size policy and natural dimensions. Both hosts invoke the same implementation. Native file picker, drop and clipboard now use it rather than the separate FileReader/UUID/12 MB path. Imported SVG data is normalized through the original helper when decoding as an image; remote URLs remain rejected.
+- Added source-level fixtures for SVG admission, mismatched MIME rejection, original insertion sizing and file-ID deduplication. No browser/build/typecheck/test execution in this session. Native multi-file placement and SVG-text clipboard parity still require acceptance.
+
 ## Selection rotation center parity — 2026-12-11
 
 - Native session now obtains the rotation center exactly as original initialPointerDownState does. Removed the nonzero-area eligibility restriction for rotation (retained for resizing); horizontal and vertical collinear selections can reach the original rotation solver. Added comparison fixtures against the original controller. Runtime validation pending.

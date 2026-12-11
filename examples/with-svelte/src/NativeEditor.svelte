@@ -11,7 +11,7 @@
 
   import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, DRAGGING_THRESHOLD, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
-  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio, getResizingFrameHighlights } from "@excalidraw/element";
+  import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio, getResizingFrameHighlights, loadHTMLImageElement } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
   import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, canEditCoreElbowGraph, getSelectionTransformHandleAt, isFrameLikeElement, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { getCoreTextBindingPair, getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderInteractiveScene, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
@@ -23,7 +23,7 @@
   import { createNativeActionRuntime } from "./native/actions";
   import { NativeSnapSession } from "./native/snapping";
   import type { SnapLine } from "@excalidraw/excalidraw/headless";
-  import { getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
+  import { prepareImageFile, isSupportedImageFileType, getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { beginNativeEndpointText, previewNativeEndpointText, commitNativeEndpointText, type NativeEndpointTextDraft } from "./native/endpointText";
   import { beginNativeFreeText, resizeNativeTextDraft, layoutNativeTextDraft, nativeTextWrapWidth, nativeTextEditorMinWidth, type NativeTextDraft } from "./native/textDraft";
@@ -56,6 +56,7 @@
     addNativeImage,
     NativeImageCache,
     nativeImageSource,
+    getNativeImageFile,
     NATIVE_IMAGE_TYPES,
   } from "./native/images";
   import {
@@ -1025,32 +1026,18 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (file) await insertRasterFile(file);
+    if (file) await insertImageFile(file);
   }
 
   let editorAlive = true;
-  async function insertRasterFile(file: File, at?: Point) {
+  async function insertImageFile(file: File, at?: Point) {
     if (appState.viewModeEnabled || gesture || textEditor) return;
     const epoch = documentEpoch;
     imageError = "";
-    if (!NATIVE_IMAGE_TYPES.some((type) => type === file.type) ||
-        file.size > 12 * 1024 * 1024) {
-      imageError = t("native.imageLimit");
-      return;
-    }
     try {
-      const dataURL = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error(t("native.imageReadFailed")));
-        reader.onload = () => resolve(String(reader.result));
-        reader.readAsDataURL(file);
-      });
-      const decoded = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error(t("native.imageDecodeFailed")));
-        image.src = dataURL;
-      });
+      const prepared = await prepareImageFile(file, undefined,
+        (id) => getNativeImageFile(durableScene, id)?.dataURL);
+      const decoded = await loadHTMLImageElement(prepared.dataURL);
       if (!editorAlive || epoch !== documentEpoch || appState.viewModeEnabled || gesture || textEditor) return;
       const center = at ?? {
         x: (viewSize.x / 2 - pan.x) / zoom,
@@ -1059,9 +1046,9 @@
       const source = durableScene;
       const result = addNativeImage(
         source,
-        { mimeType: file.type, dataURL },
+        prepared,
         { width: decoded.naturalWidth, height: decoded.naturalHeight },
-        center,
+        center, coreController.getAppState(),
       );
       const withFiles = { ...source, files: result.scene.files };
       const next = insertNativeCreatedElement(withFiles, result.element, coreController.getAppState(), { start: center });
@@ -1505,10 +1492,10 @@
       return;
     }
     const files = Array.from(event.clipboardData.files);
-    const raster = files.find((file) => NATIVE_IMAGE_TYPES.some((type) => type === file.type));
-    if (raster) {
+    const image = files.find((file) => isSupportedImageFileType(file.type));
+    if (image) {
       event.preventDefault();
-      void insertRasterFile(raster);
+      void insertImageFile(image);
       return;
     }
     const canonical = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json");
@@ -1549,15 +1536,15 @@
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
     const file = Array.from(event.dataTransfer.files)
-      .find((item) => NATIVE_IMAGE_TYPES.some((type) => type === item.type));
+      .find((item) => isSupportedImageFileType(item.type));
     if (!file) {
-      imageError = t("native.dropRaster");
+      imageError = t("errors.unsupportedFileType");
       return;
     }
     const rect = viewport.getBoundingClientRect();
     const at = { x: (event.clientX - rect.left - pan.x) / zoom,
       y: (event.clientY - rect.top - pan.y) / zoom };
-    void insertRasterFile(file, at);
+    void insertImageFile(file, at);
   }
 
   async function importLibrary(event: Event) {
