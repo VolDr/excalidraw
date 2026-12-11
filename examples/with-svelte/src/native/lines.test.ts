@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DRAGGING_THRESHOLD } from "@excalidraw/common";
-import { CoreEditorSession, LinearElementEditor } from "@excalidraw/element";
+import { CoreEditorSession, LinearElementEditor, isNonDeletedElement } from "@excalidraw/element";
 import { getDefaultAppState } from "@excalidraw/excalidraw/headless";
 import { nativeElementsMap } from "./coreAdapter";
 
@@ -458,7 +458,7 @@ describe("ordinary-selection midpoint drag", () => {
 
 it("uses the original midpoint visibility rules when the line topology changes", () => {
   const line = createShape("line", { x: 30, y: 40 }, { x: 230, y: 140 });
-  if (line.type !== "line") throw Error("Expected a line fixture");
+  if (line.type !== "line" || !isNonDeletedElement(line)) throw Error("Expected a live line fixture");
   const scene = { ...blankScene(), elements: [line] };
   const editor = new LinearElementEditor(line, nativeElementsMap(scene));
   const state = { ...getDefaultAppState(), selectedLinearElement: editor };
@@ -469,7 +469,7 @@ it("uses the original midpoint visibility rules when the line topology changes",
   try {
     const next = insertLinearMidpoint(scene, line.id, 0, session);
     const changed = next.elements.find(el => el.id === line.id)!;
-    if (changed.type !== "line") throw Error("Expected a line fixture");
+    if (changed.type !== "line" || !isNonDeletedElement(changed)) throw Error("Expected a live line fixture");
     const segment = linearSegmentMidpoints(changed, next)![0]!;
     const changedEditor = new LinearElementEditor(changed, nativeElementsMap(next));
     const ordinary = { ...state, selectedLinearElement: changedEditor };
