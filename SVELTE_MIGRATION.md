@@ -4,7 +4,8 @@
 
 - The native selection tool now starts ordinary line/arrow midpoint dragging without entering vertex-editing mode. It uses the original zoom-scaled drag threshold, original graph insertion, and existing core vertex movement; a click alone does not insert a point. Repeated previews reuse one inserted baseline, and the existing gesture cancellation/history lifecycle owns the complete edit. Point-editing and elbow paths retain their existing handling.
 - Single-frame and magic-frame resize now forward the same aspect-ratio and center-resize modifiers as other transforms, along with current editor state to the original frame membership reconciliation. No new geometry solver.
-- Added source-level regression fixtures for threshold admission, repeated midpoint previews, endpoint preservation, locked/invalid paths, and original constrained/centered frame geometry. Runtime/build/typecheck/browser acceptance has not been executed.
+- Midpoint hit testing delegates to the original editor's visibility and hover rules. Binding feedback uses the insertion baseline's vertex count, so a newly inserted interior vertex cannot be mistaken for the original final endpoint.
+- Added source-level regression fixtures for threshold admission, repeated midpoint previews, endpoint preservation, locked/invalid paths, original midpoint visibility, and original constrained/centered frame geometry. Runtime/build/typecheck/browser acceptance has not been executed.
 
 ## Complex binding and transformation continuation — 2026-12-10
 

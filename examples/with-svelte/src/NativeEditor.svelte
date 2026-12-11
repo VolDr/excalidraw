@@ -93,6 +93,7 @@
     stageNativeMidpointDrag,
     pickLinearPoint,
     pickLinearSegmentMidpoint,
+    pickNativeOrdinaryMidpoint,
     translateLinearPoints,
     dragLinearPoints,
     buildLinearDraft,
@@ -2536,7 +2537,7 @@
           !pickCoreElbowEndpoint(scene, selected, start, 9 / zoom) &&
           pickLinearPoint(selected, start, 9 / zoom, scene) === null &&
           pickCoreElbowSegment(scene, selected, start, 9 / zoom, appState) === null &&
-          pickLinearSegmentMidpoint(selected, start, 9 / zoom, scene, appState) === null) {
+          pickNativeOrdinaryMidpoint(scene, selected, start, appState) === null) {
         const offset = nativeArrowLabelGrab(scene, selectedId, start, appState);
         if (offset) {
           event.preventDefault();
@@ -2572,7 +2573,7 @@
           };
           return;
         } else if (index === null && !event.altKey) {
-          const segment = pickLinearSegmentMidpoint(el, start, 9 / zoom, scene, appState);
+          const segment = pickNativeOrdinaryMidpoint(scene, el, start, appState);
           if (segment !== null) {
             event.preventDefault();
             const next = insertLinearMidpoint(scene, el.id, segment, editorSession);
@@ -2614,7 +2615,7 @@
       const el = scene.elements.find(item => item.id === selectedId);
       if (el && canEditLinearInDocument(scene, el) &&
           pickLinearPoint(el, start, 9 / zoom, scene) === null) {
-        const segment = pickLinearSegmentMidpoint(el, start, 9 / zoom, scene, appState);
+        const segment = pickNativeOrdinaryMidpoint(scene, el, start, appState);
         if (segment !== null) {
           event.preventDefault();
           viewport.setPointerCapture(event.pointerId);
@@ -3063,7 +3064,9 @@
             coreController.setAppState({ selectedLinearElement: { ...current, selectedPointsIndices: [g.pendingMidpoint + 1] } });
           }
         }
-        const element = g.original.elements.find((item) => item.id === g.id);
+        // Inserting a vertex shifts the old final endpoint index. Classify
+        // binding feedback against the same topology used by the drag solver.
+        const element = (g.pointBaseline ?? g.original).elements.find((item) => item.id === g.id);
         const next = g.endpoint && element
           ? editorSession.previewLinearDocument(g.original, g.id, { kind: "elbow-endpoint", end: g.endpoint, pointer: point, bindingEnabled: bindingEnabled(event), midpoint: bindingSnapping(event).midpoint })
           : g.pointIndex !== null

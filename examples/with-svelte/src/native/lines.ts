@@ -231,6 +231,29 @@ export function pickLinearSegmentMidpoint(
   return closest;
 }
 
+/**
+ * Hit-test ordinary midpoint handles with the original editor's visibility,
+ * zoom tolerance, vertex precedence and hovered-midpoint retention.
+ * The legacy nearest-midpoint helper remains available for explicit
+ * topology commands and headless geometry consumers.
+ */
+export function pickNativeOrdinaryMidpoint(
+  scene: SceneFile, element: ExcalidrawElement, pointer: Point, state: AppState,
+): number | null {
+  const editor = state.selectedLinearElement;
+  if (!editor || editor.elementId !== element.id ||
+      !canEditCoreLinearGraph(scene.elements, element) ||
+      ![pointer.x, pointer.y, state.zoom.value].every(Number.isFinite) ||
+      state.zoom.value <= 0) return null;
+  try {
+    const map = nativeElementsMap({ elements: scene.elements.filter(isNonDeletedElement) });
+    const midpoint = LinearElementEditor.getSegmentMidpointHitCoords(editor, pointer, state, map);
+    if (!midpoint) return null;
+    const index = LinearElementEditor.getSegmentMidPointIndex(editor, state, midpoint, map);
+    return index > 0 && index < element.points.length ? index - 1 : null;
+  } catch { return null; }
+}
+
 export function insertLinearMidpoint(
   scene: SceneFile,
   id: string,
