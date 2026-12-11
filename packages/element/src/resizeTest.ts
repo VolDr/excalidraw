@@ -15,14 +15,14 @@ import type { GlobalPoint, LineSegment, LocalPoint } from "@excalidraw/math";
 import type { AppState, Zoom } from "@excalidraw/excalidraw/types";
 import type { Bounds } from "@excalidraw/common";
 
-import { getElementAbsoluteCoords } from "./bounds";
+import { getCommonBounds, getElementAbsoluteCoords } from "./bounds";
 import {
   getTransformHandlesFromCoords,
   getTransformHandles,
   getOmitSidesForEditorInterface,
   canResizeFromSides,
 } from "./transformHandles";
-import { isImageElement, isLinearElement } from "./typeChecks";
+import { isElbowArrow, isImageElement, isLinearElement } from "./typeChecks";
 
 import type {
   TransformHandleType,
@@ -216,6 +216,74 @@ export const getTransformHandleTypeFromCoords = <
   }
 
   return false;
+};
+
+/** Selection-tool handle hit testing, shared by React and Svelte.
+ * Extracted from the original AppSelectionTool without a geometry fork. */
+export const getSelectionTransformHandleAt = (
+  selectedElements: readonly NonDeletedExcalidrawElement[],
+  elements: readonly NonDeletedExcalidrawElement[],
+  state: AppState,
+  elementsMap: ElementsMap,
+  sceneX: number,
+  sceneY: number,
+  pointerType: PointerType,
+  editorInterface: EditorInterface,
+): {
+  element?: NonDeletedExcalidrawElement;
+  transformHandleType: TransformHandleType;
+} | null => {
+  if (state.openDialog?.name === "elementLinkSelector") {
+    return null;
+  }
+
+  if (selectedElements.length === 1) {
+    const [element] = selectedElements;
+    if (
+      state.selectedLinearElement?.isEditing ||
+      (state.selectedLinearElement &&
+        state.selectedLinearElement.hoverPointIndex !== -1) ||
+      isElbowArrow(element) ||
+      // HACK: Disable transform handles for linear elements on mobile until a
+      // better way of showing them is found
+      (isLinearElement(element) &&
+        (editorInterface.userAgent.isMobileDevice ||
+          element.points.length === 2))
+    ) {
+      return null;
+    }
+    const elementWithTransformHandleType = getElementWithTransformHandleType(
+      elements,
+      state,
+      sceneX,
+      sceneY,
+      state.zoom,
+      pointerType,
+      elementsMap,
+      editorInterface,
+    );
+    return elementWithTransformHandleType?.transformHandleType
+      ? {
+          element: elementWithTransformHandleType.element,
+          transformHandleType:
+            elementWithTransformHandleType.transformHandleType,
+        }
+      : null;
+  }
+
+  if (selectedElements.length > 1) {
+    const transformHandleType = getTransformHandleTypeFromCoords(
+      getCommonBounds(selectedElements),
+      sceneX,
+      sceneY,
+      state.zoom,
+      pointerType,
+      editorInterface,
+    );
+    return transformHandleType ? { transformHandleType } : null;
+  }
+
+  return null;
 };
 
 const RESIZE_CURSORS = ["ns", "nesw", "ew", "nwse"];

@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Shared selection transform handle admission — 2026-12-11
+
+- Extracted the original AppSelectionTool.getTransformHandleAt into the element package. Both React and live native Svelte now call it for single and multi-selection, including mobile/linear/point-hover/link-selector exclusions. Removed the separate Svelte selection bounds and handle-admission branch; crop handles retain their original dedicated handling. Existing native mutation transaction eligibility is retained.
+- Added source-level handle-admission regression coverage. Tests/build/typecheck/browser acceptance not executed.
+
 ## Shared frame resize gesture lifecycle — 2026-12-11
 
 - Extracted the existing React selection-tool frame highlighting and pointer-up frame membership handlers into the original element package, and call them from both hosts. Live Svelte single/group/frame transforms now use one geometry-preview path, highlight proposed children, and finalize membership only on pointer-up in the existing document transaction. The old specialized frame resize adapter remains for compatibility consumers, not the live tool.

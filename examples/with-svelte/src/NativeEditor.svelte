@@ -13,7 +13,7 @@
 
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio, getResizingFrameHighlights } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
-  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, canEditCoreElbowGraph, hasBoundingBox, getTransformHandleTypeFromCoords, isFrameLikeElement, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
+  import { getTextFromElements, getSelectedElements, getStickyNoteCreationGeometry, getTextElementWithAccuratePosition, LinearElementEditor, canDeleteCoreLinearVertices, canDragCoreLinearIndices, canMutateCoreSelection, getBoundTextMaxWidth, canEditCoreElbowGraph, getSelectionTransformHandleAt, isFrameLikeElement, newElementWith, convertToShape, insertElementsWithFrameOrder, CaptureUpdateAction, CoreEditorSession, type CoreHistoryStateTransition, elementWithCanvasCache, getCommonBounds, renderSelectionElement, getResizeOffsetXY, resizeTest, isNonDeletedElement, isBoundToContainer, ShapeCache, charWidth, getVisibleSceneBounds, isPathALoop, isElementLink, parseElementLinkFromURL, getElementsInGroup, selectGroupsFromGivenElements, getLinkIdAndTypeFromSelection, defaultGetElementLinkFromSelection } from "@excalidraw/element";
   import { getCoreTextBindingPair, getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection, type TextCaretLayout, changeTextIndentation, resolveWheelNavigation, wheelZoomViewport, WHEEL_BUTTON_MASK, getStaticCanvasAppState, getVisibleCanvasElements, getRenderableElementsMap, sortSelectedElementsIntoHighlightedFrame, DocumentActionTransaction, finalizeRecognizedShape, fillBucketRegion, getBucketFillBackgroundColor, cycleBucketFillColor, TOOL_CONFIG, findToolByKey, getShortcutKey, searchScene, type SearchMatchItem, canConvertIndependentShape, isSafeNativeLink, prepareElementsForExport, exportCanvas, copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, t as translate, subscribeLanguage, Fonts, renderStaticScene, renderInteractiveScene, snapScrollToDevicePixels, loadLibraryFromBlob, serializeLibraryAsJSON, mergeLibraryItems, getViewportForZoomWithScrollConstraints, zoomToFitBounds } from "@excalidraw/excalidraw/headless";
   import type { AppState, BinaryFiles, LibraryItem, LibraryItems, NullableGridSize } from "@excalidraw/excalidraw/types";
   import type { TransformHandleDirection } from "@excalidraw/element";
@@ -369,17 +369,6 @@
       coreController.setAppState({ theme });
     }
   });
-  function coreTransformBounds(ids: readonly string[]) {
-    if (ids.length < 2 || !nativeGraphSelection(scene, ids, editingGroupId)) return null;
-    const selected = new Set(ids);
-    const elements = scene.elements.filter((element) => !element.isDeleted && selected.has(element.id));
-    if (elements.length !== selected.size) return null;
-    const [x, y, right, bottom] = getCommonBounds(elements, new Map(scene.elements.map((element) => [element.id, element])));
-    return [x, y, right, bottom].every(Number.isFinite) &&
-      right > x && bottom > y
-      ? { x, y, width: right - x, height: bottom - y }
-      : null;
-  }
 
   let selectedFrame = $derived(
     scene.elements.find((element) =>
@@ -2721,21 +2710,21 @@
     let draft: ExcalidrawElement | null = null;
 
     if (action === "move") {
-      const groupBounds = coreTransformBounds(selectedIds);
-      const selection = scene.elements.filter(isNonDeletedElement).filter(el => selectedIds.includes(el.id));
+      const live = scene.elements.filter(isNonDeletedElement);
+      const selection = live.filter(el => selectedIds.includes(el.id));
       const pointerType = event.pointerType === "pen" || event.pointerType === "touch" ? event.pointerType : "mouse";
       const editorInterface = currentEditorInterface();
-      const groupHandleRaw = groupBounds
-        ? getTransformHandleTypeFromCoords([groupBounds.x, groupBounds.y, groupBounds.x + groupBounds.width, groupBounds.y + groupBounds.height], start.x, start.y, appState.zoom, pointerType, editorInterface)
-        : false;
+      const selected = selection.length === 1 ? selection[0] : undefined;
+      const map = new Map(live.map(el => [el.id, el])) as ElementsMap;
+      const hitHandle = nativeGraphSelection(scene, selectedIds, editingGroupId)
+        ? getSelectionTransformHandleAt(selection, live, appState, map,
+            start.x, start.y, pointerType, editorInterface)
+        : null;
+      const handleType = hitHandle?.transformHandleType ?? false;
+      const groupHandleRaw = selection.length > 1 ? handleType : false;
       const groupHandle = groupHandleRaw === "rotation" && selection.some(isFrameLikeElement) ? null
         : groupHandleRaw === "rotation" ? "rotate" : groupHandleRaw || null;
-      const selected = selection.length === 1 ? selection[0] : undefined;
-      const map = new Map(scene.elements.map(el => [el.id, el])) as ElementsMap;
-      const rawHandle = selected && !selected.locked && nativeGraphSelection(scene, selectedIds, editingGroupId) &&
-        hasBoundingBox(selection, appState, editorInterface)
-        ? resizeTest(selected, map, appState, start.x, start.y, appState.zoom, pointerType, editorInterface)
-        : false;
+      const rawHandle = selected ? handleType : false;
       const frameHandle = selected && isFrameLikeElement(selected) && rawHandle !== "rotation" ? rawHandle || null : null;
       endpoint = !event.shiftKey && selected ? pickCoreElbowEndpoint(scene, selected, start, 9 / zoom) : null;
       pointIndex = !event.shiftKey && selected && !endpoint
@@ -2749,7 +2738,7 @@
         id = selectedId;
         handle = frameHandle;
         ids = [selectedId];
-      } else if (groupHandle && groupBounds) {
+      } else if (groupHandle) {
         action = "group-transform";
         id = selectedIds[0];
         handle = groupHandle;

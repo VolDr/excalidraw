@@ -14,15 +14,13 @@ import {
   applyFrameDropToSelection,
   cropElement,
   dragSelectedElements,
-  getCommonBounds,
   getCommonFrameId,
   getElementsInGroup,
   getResizingFrameHighlights,
-  getElementWithTransformHandleType,
+  getSelectionTransformHandleAt,
   getFrameChildren,
   getResizeArrowDirection,
   getResizeOffsetXY,
-  getTransformHandleTypeFromCoords,
   moveCropRegion,
   handleFocusPointPointerDown,
   hitElementBoundingBoxOnly,
@@ -1065,58 +1063,13 @@ export class AppSelectionTool {
     element?: NonDeletedExcalidrawElement;
     transformHandleType: TransformHandleType;
   } | null {
-    const { state, editorInterface } = this.app;
-    if (state.openDialog?.name === "elementLinkSelector") {
-      return null;
-    }
-
-    if (selectedElements.length === 1) {
-      const [element] = selectedElements;
-      if (
-        state.selectedLinearElement?.isEditing ||
-        (state.selectedLinearElement &&
-          state.selectedLinearElement.hoverPointIndex !== -1) ||
-        isElbowArrow(element) ||
-        // HACK: Disable transform handles for linear elements on mobile until a
-        // better way of showing them is found
-        (isLinearElement(element) &&
-          (editorInterface.userAgent.isMobileDevice ||
-            element.points.length === 2))
-      ) {
-        return null;
-      }
-      const elementWithTransformHandleType = getElementWithTransformHandleType(
-        this.app.scene.getNonDeletedElements(),
-        state,
-        sceneX,
-        sceneY,
-        state.zoom,
-        pointerType,
-        this.app.scene.getNonDeletedElementsMap(),
-        editorInterface,
-      );
-      return elementWithTransformHandleType?.transformHandleType
-        ? {
-            element: elementWithTransformHandleType.element,
-            transformHandleType:
-              elementWithTransformHandleType.transformHandleType,
-          }
-        : null;
-    }
-
-    if (selectedElements.length > 1) {
-      const transformHandleType = getTransformHandleTypeFromCoords(
-        getCommonBounds(selectedElements),
-        sceneX,
-        sceneY,
-        state.zoom,
-        pointerType,
-        editorInterface,
-      );
-      return transformHandleType ? { transformHandleType } : null;
-    }
-
-    return null;
+    return getSelectionTransformHandleAt(
+      selectedElements,
+      this.app.scene.getNonDeletedElements(),
+      this.app.state,
+      this.app.scene.getNonDeletedElementsMap(),
+      sceneX, sceneY, pointerType, this.app.editorInterface,
+    );
   }
 
   /**
