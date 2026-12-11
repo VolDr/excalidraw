@@ -440,7 +440,7 @@ try {
   assert.notEqual(added[0].groupIds[0], liveBefore[0].groupIds[0]);
   assert.deepEqual(afterPaste.elements.filter(e => beforeIds.has(e.id)).map(e => e.id), beforePaste.elements.map(e => e.id));
 
-  // Repeating the same paste should cascade in world-space, not overlap.
+  // The original paste path centers at the same cursor on repeated paste.
   await page.locator(".native-viewport").evaluate((viewport, text) => {
     const data = new DataTransfer();
     data.setData("text/plain", text);
@@ -455,8 +455,8 @@ try {
   for (const element of addedAgain) {
     const first = added.find(e => e.type === element.type);
     assert.ok(first);
-    assert.equal(element.x, first.x + 24);
-    assert.equal(element.y, first.y + 24);
+    assert.ok(Math.abs(element.x - first.x) < 0.0001);
+    assert.ok(Math.abs(element.y - first.y) < 0.0001);
   }
   await page.locator(".native-viewport").press("Control+z");
   assertRestored(await saveScene(), afterPaste);

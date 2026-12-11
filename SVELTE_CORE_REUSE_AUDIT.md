@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Original paste/library positioning — 2026-12-12
+
+- Extracted AppDuplicate's original duplicate-at-scene-coordinates operation, including grid placement, fresh IDs and groups, fractional indices and frame adoption. Both React and live native Svelte invoke it. Native paste and library insertion restore source elements and redraw bound captions using original core; matching embedded file IDs are retained and only genuine collisions remapped. Legacy numeric-offset clipboard helper remains for existing compatibility consumers, not the live tool.
+- Repeated paste now targets the same cursor as the original editor instead of the native-only 24-unit cascade. Updated browser fixture to assert this behavior and added source-level placement/file identity coverage. Tests/build/typecheck/browser checks not run.
+
 ## Original multi-image placement — 2026-12-12
 
 - Native image picker, paste and drop now accept multiple files. Use the original MIME normalization, image preparation, placeholder style and positionElementsOnGrid, with one document/selection/history commit. Both hosts share the original placeholder constructor. Successful files can be inserted if another file fails, and stale asynchronous imports cannot affect a replaced scene/interaction epoch.

@@ -2,20 +2,16 @@ import { flushSync } from "react-dom";
 
 import {
   arrayToMap,
-  distance,
-  getGridPoint,
   randomInteger,
   viewportCoordsToSceneCoords,
 } from "@excalidraw/common";
 
 import {
-  addElementsToFrame,
   advanceDuplicatedListMarkers,
   applyListMarkerAdvances,
   deepCopyElement,
   duplicateElements,
-  filterElementsEligibleAsFrameChildren,
-  getCommonBounds,
+  duplicateElementsAtSceneCoords,
   isBindableElement,
   isLinearElement,
   isTextElement,
@@ -275,56 +271,13 @@ export class AppDuplicate {
       preserveFrameChildrenOrder?: boolean;
     },
   ) => {
-    const [minX, minY, maxX, maxY] = getCommonBounds(elements);
-
-    const elementsCenterX = distance(minX, maxX) / 2;
-    const elementsCenterY = distance(minY, maxY) / 2;
-
-    const dx = x - elementsCenterX;
-    const dy = y - elementsCenterY;
-
-    const [gridX, gridY] = getGridPoint(
-      dx,
-      dy,
-      this.app.getEffectiveGridSize(),
-    );
-
-    const duplication = duplicateElements({
-      type: "everything",
-      elements: elements.map((element) => {
-        return newElementWith(element, {
-          x: element.x + gridX - minX,
-          y: element.y + gridY - minY,
-        });
-      }),
-      randomizeSeed: !opts?.retainSeed,
-      preserveFrameChildrenOrder: opts?.preserveFrameChildrenOrder,
-    });
-    let { duplicatedElements } = duplication;
-
     const prevElements = this.app.scene.getElementsIncludingDeleted();
-    let nextElements: ExcalidrawElement[] = [
-      ...prevElements,
-      ...duplicatedElements,
-    ];
-
-    syncMovedIndices(nextElements, arrayToMap(duplicatedElements));
-
-    // resolved ahead of `onDuplicate` so that the host sees the duplicates
-    // the way they end up in the scene
-    const topLayerFrame = this.app.getTopLayerFrameAtSceneCoords({ x, y });
-
-    if (topLayerFrame) {
-      const eligibleElements = filterElementsEligibleAsFrameChildren(
-        duplicatedElements,
-        topLayerFrame,
-      );
-      nextElements = addElementsToFrame(
-        nextElements,
-        eligibleElements,
-        topLayerFrame,
-      );
-    }
+    const placed = duplicateElementsAtSceneCoords(
+      elements, { x, y }, prevElements, this.app.getEffectiveGridSize(),
+      this.app.getTopLayerFrameAtSceneCoords({ x, y }), opts,
+    );
+    const { duplication } = placed;
+    let { nextElements, duplicatedElements } = placed;
 
     if (this.app.props.onDuplicate) {
       ({ elements: nextElements, duplicatedElements } = this.runOnDuplicate(

@@ -102,7 +102,7 @@
     elementsInMarquee,
     rectangleBetween,
   } from "./native/selection";
-  import { copyNativeSelection, cutNativeSelection, pasteNativeSelection } from "./native/clipboard";
+  import { copyNativeSelection, cutNativeSelection, pasteNativeAt, insertNativeExternalElements } from "./native/clipboard";
 
 
   type Props = {
@@ -1158,8 +1158,6 @@
     showSnapLines(result.snapLines);
     return { x: point.x + result.originOffset.x, y: point.y + result.originOffset.y };
   }
-  let lastPastedText: string | null = null;
-  let pasteNumber = 0;
 
   // Room updates advance the original Store baseline without capturing a
   // local change. Only document replacement (not a peer update) clears history.
@@ -1186,8 +1184,6 @@
     const epoch = documentEpoch;
     interactionEpoch;
     untrack(() => {
-      lastPastedText = null;
-      pasteNumber = 0;
       const activePointer = gesture?.pointerId;
       cancelStatsDrag(false);
       clearSnapping();
@@ -1470,8 +1466,6 @@
       event.clipboardData.setData("text/plain", payload);
       event.clipboardData.setData("application/vnd.excalidraw.clipboard+json", payload);
       event.preventDefault();
-      lastPastedText = null;
-      pasteNumber = 0;
     }
   }
 
@@ -1485,8 +1479,6 @@
       event.clipboardData.setData("text/plain", result.text);
       event.clipboardData.setData("application/vnd.excalidraw.clipboard+json", result.text);
       event.preventDefault();
-      lastPastedText = null;
-      pasteNumber = 0;
       commitWithSelection(scene, result.scene, []);
     }
   }
@@ -1505,11 +1497,9 @@
     }
     const canonical = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json");
     const encoded = canonical || event.clipboardData.getData("text/plain");
-    const nextPasteNumber = encoded === lastPastedText ? pasteNumber + 1 : 1;
-    const result = pasteNativeSelection(scene, encoded, nextPasteNumber * 24);
+    const center = lastPointerMoveCoords ?? { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
+    const result = pasteNativeAt(durableScene, encoded, center, coreController.getAppState());
     if (result.ids.length) {
-      lastPastedText = encoded;
-      pasteNumber = nextPasteNumber;
       event.preventDefault();
       commitWithSelection(scene, result.scene, result.ids);
       setTool("selection");
@@ -1522,7 +1512,6 @@
       const parsed = JSON.parse(encoded);
       if (typeof parsed?.type === "string" && parsed.type.startsWith("excalidraw")) return;
     } catch { /* ordinary text */ }
-    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
     const text = createText(center, encoded, coreController.getAppState());
     const next = insertNativeCreatedElement(durableScene, text, coreController.getAppState(), { start: center });
     if (next !== durableScene) commitWithSelection(durableScene, next, [text.id]);
@@ -1615,20 +1604,14 @@
 
   function insertLibraryItem(item: LibraryItem) {
     if (appState.viewModeEnabled || gesture || textEditor) return;
-    const result = pasteNativeSelection(scene, JSON.stringify({
-      type: "excalidraw/clipboard", elements: item.elements, files: {},
-    }), 0);
+    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
+    const source = durableScene;
+    const result = insertNativeExternalElements(source, item.elements, {}, center, coreController.getAppState());
     if (!result.ids.length) {
       libraryError = t("native.libraryItemUnsupported");
       return;
     }
-    const previousIds = new Set(scene.elements.map((element) => element.id));
-    const inserted = result.scene.elements.filter((element) => !previousIds.has(element.id));
-    const [left, top, right, bottom] = getCommonBounds(inserted);
-    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
-    const next = editorSession.previewDragDocument(result.scene, result.ids,
-      center.x - (left + right) / 2, center.y - (top + bottom) / 2);
-    commitWithSelection(scene, next, result.ids);
+    commitWithSelection(source, result.scene, result.ids);
     setTool("selection");
     libraryError = "";
     viewport.focus({ preventScroll: true });

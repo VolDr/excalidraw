@@ -266,3 +266,28 @@ describe("Svelte native scene clipboard", () => {
     expect(pasteNativeSelection(scene, JSON.stringify(partial)).scene).toBe(scene);
   });
 });
+
+
+it("places original clipboard geometry at the requested scene point and reuses embedded file IDs", async () => {
+  const { CoreEditorSession, getCommonBounds } = await import("@excalidraw/element");
+  const { pasteNativeAt } = await import("./clipboard");
+  const source = blankScene();
+  const created = addNativeImage(source, { mimeType: "image/png", dataURL: "data:image/png;base64,AAAA" },
+    { width: 200, height: 100 }, { x: 100, y: 100 });
+  const session = new CoreEditorSession(created.scene);
+  try {
+    const state = session.controller.getAppState();
+    const result = pasteNativeAt(created.scene, JSON.stringify({
+      type: "excalidraw/clipboard", elements: [created.element], files: created.scene.files,
+    }), { x: 400, y: 300 }, state);
+    expect(result.ids).toHaveLength(1);
+    const copied = result.scene.elements.find(el => el.id === result.ids[0])!;
+    expect(copied.type).toBe("image");
+    if (copied.type !== "image") throw Error("Expected image");
+    expect(copied.fileId).toBe(created.element.fileId);
+    expect(Object.keys(result.scene.files)).toHaveLength(1);
+    const [left, top, right, bottom] = getCommonBounds([copied]);
+    expect((left + right) / 2).toBeCloseTo(400);
+    expect((top + bottom) / 2).toBeCloseTo(300);
+  } finally { session.destroy(); }
+});

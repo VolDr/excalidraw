@@ -7,11 +7,15 @@ import {
   findLastIndex,
   getUpdatedTimestamp,
   isTestEnv,
+  distance,
+  getGridPoint,
 } from "@excalidraw/common";
 
 import type { Mutable } from "@excalidraw/common/utility-types";
 
-import type { AppState } from "@excalidraw/excalidraw/types";
+import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
+import { getCommonBounds } from "./bounds";
+import { syncMovedIndices } from "./fractionalIndex";
 
 import {
   getElementsInGroup,
@@ -21,12 +25,14 @@ import {
 
 import {
   bindElementsToFramesAfterDuplication,
+  addElementsToFrame,
+  filterElementsEligibleAsFrameChildren,
   getFrameChildren,
 } from "./frame";
 
 import { normalizeElementOrder } from "./sortElements";
 
-import { bumpVersion } from "./mutateElement";
+import { bumpVersion, newElementWith } from "./mutateElement";
 
 import {
   hasBoundTextElement,
@@ -48,6 +54,7 @@ import type { ElementUpdate } from "./mutateElement";
 import type {
   ElementsMap,
   ExcalidrawArrowElement,
+  ExcalidrawFrameLikeElement,
   ExcalidrawElement,
   GroupId,
   NonDeletedExcalidrawElement,
@@ -698,4 +705,65 @@ const __test__defineOrigId = (clonedObj: object, origId: string) => {
     writable: false,
     enumerable: false,
   });
+};
+
+
+/** Original paste/library placement, independent of host onDuplicate callbacks. */
+export const duplicateElementsAtSceneCoords = (
+  elements: readonly ExcalidrawElement[],
+  { x, y }: { x: number; y: number },
+  prevElements: readonly ExcalidrawElement[],
+  gridSize: NullableGridSize,
+  topLayerFrame: ExcalidrawFrameLikeElement | null,
+  opts?: { retainSeed?: boolean; preserveFrameChildrenOrder?: boolean },
+) => {
+  const [minX, minY, maxX, maxY] = getCommonBounds(elements);
+
+  const elementsCenterX = distance(minX, maxX) / 2;
+  const elementsCenterY = distance(minY, maxY) / 2;
+
+  const dx = x - elementsCenterX;
+  const dy = y - elementsCenterY;
+
+  const [gridX, gridY] = getGridPoint(
+    dx,
+    dy,
+    gridSize,
+  );
+
+  const duplication = duplicateElements({
+    type: "everything",
+    elements: elements.map((element) => {
+      return newElementWith(element, {
+        x: element.x + gridX - minX,
+        y: element.y + gridY - minY,
+      });
+    }),
+    randomizeSeed: !opts?.retainSeed,
+    preserveFrameChildrenOrder: opts?.preserveFrameChildrenOrder,
+  });
+  const { duplicatedElements } = duplication;
+
+  let nextElements: ExcalidrawElement[] = [
+    ...prevElements,
+    ...duplicatedElements,
+  ];
+
+  syncMovedIndices(nextElements, arrayToMap(duplicatedElements));
+
+  // resolved ahead of `onDuplicate` so that the host sees the duplicates
+  // the way they end up in the scene
+
+  if (topLayerFrame) {
+    const eligibleElements = filterElementsEligibleAsFrameChildren(
+      duplicatedElements,
+      topLayerFrame,
+    );
+    nextElements = addElementsToFrame(
+      nextElements,
+      eligibleElements,
+      topLayerFrame,
+    );
+  }
+  return { duplication, nextElements, duplicatedElements };
 };

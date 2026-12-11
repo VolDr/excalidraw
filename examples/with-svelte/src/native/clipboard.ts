@@ -1,6 +1,9 @@
 import { EXPORT_DATA_TYPES } from "@excalidraw/common";
 import type { ExcalidrawElement, FileId } from "@excalidraw/element/types";
-import { deleteCoreDocumentElements } from "@excalidraw/element";
+import { CaptureUpdateAction, deleteCoreDocumentElements, duplicateElementsAtSceneCoords, excludeElementsInFramesFromSelection, getContainerElement, isBoundToContainer, isNonDeletedElement, isTextElement, redrawTextBoundingBox } from "@excalidraw/element";
+import { DocumentActionTransaction, restoreElements } from "@excalidraw/excalidraw/headless";
+import type { AppState, NullableGridSize } from "@excalidraw/excalidraw/types";
+import { frameAtNativePoint } from "./creation";
 import type { CoreEditorSession } from "@excalidraw/element";
 
 import { editableSelection } from "./groups";
@@ -9,7 +12,7 @@ import { blankScene, parseScene } from "./scene";
 import { duplicateSelection } from "./selection";
 import { deleteSelection } from "./transforms";
 
-import type { SceneFile } from "./scene";
+import type { Point, SceneFile } from "./scene";
 
 const LEGACY_CLIPBOARD_TYPE = "excalidraw/svelte-native-selection";
 const CLIPBOARD_TYPE = EXPORT_DATA_TYPES.excalidrawClipboard;
@@ -220,4 +223,84 @@ export function pasteNativeSelection(
     // the current document.
     return unchanged(scene);
   }
+}
+
+
+/** Live clipboard, library and dropped-scene placement share AppDuplicate's
+ * original duplicate-at-scene-coordinates operation. File records are kept
+ * by identity, except for a genuine collision with unrelated file data. */
+export function insertNativeExternalElements(
+  scene: SceneFile,
+  incoming: readonly ExcalidrawElement[],
+  incomingFiles: Record<string, unknown>,
+  at: Point,
+  state: AppState,
+  opts?: { retainSeed?: boolean; preserveFrameChildrenOrder?: boolean },
+): { scene: SceneFile; ids: string[] } {
+  if (!incoming.length || ![at.x, at.y].every(Number.isFinite)) return unchanged(scene);
+  const tx = new DocumentActionTransaction(scene.elements, state);
+  try {
+    const restored = restoreElements(incoming, null, { deleteInvisibleElements: true });
+    if (!restored.some(el => !el.isDeleted)) return unchanged(scene);
+    const frame = frameAtNativePoint(tx.scene, at, state);
+    const { nextElements, duplicatedElements } = duplicateElementsAtSceneCoords(
+      restored, at, tx.scene.getElementsIncludingDeleted(),
+      state.gridModeEnabled ? state.gridSize as NullableGridSize : null, frame, opts,
+    );
+    if (!duplicatedElements.length) return unchanged(scene);
+    // Preserve original file IDs and records. An imported file ID collision
+    // must not replace the bytes of an image already on the destination canvas.
+    const files = { ...scene.files };
+    const fileIds = new Map<string, FileId>();
+    for (const element of duplicatedElements) {
+      if (element.type !== "image" || !element.fileId || !incomingFiles[element.fileId]) continue;
+      const oldId = element.fileId;
+      if (fileIds.has(oldId)) continue;
+      const record = incomingFiles[oldId];
+      const incomingFile = nativeImageSource({ ...scene, files: incomingFiles }, element);
+      if (!incomingFile) return unchanged(scene);
+      const existing = nativeImageSource(scene, element);
+      const collision = Object.prototype.hasOwnProperty.call(scene.files, oldId) &&
+        (!existing || existing.dataURL !== incomingFile.dataURL || existing.mimeType !== incomingFile.mimeType);
+      const id = collision ? crypto.randomUUID() as FileId : oldId;
+      fileIds.set(oldId, id);
+      if (!Object.prototype.hasOwnProperty.call(files, id)) {
+        files[id] = { ...(structuredClone(record) as Record<string, unknown>), id };
+      }
+    }
+    const remapped = nextElements.map(el =>
+      el.type === "image" && el.fileId && duplicatedElements.some(copy => copy.id === el.id) &&
+      fileIds.has(el.fileId) && fileIds.get(el.fileId) !== el.fileId
+        ? { ...el, fileId: fileIds.get(el.fileId)! } : el);
+    tx.scene.replaceAllElements(remapped);
+    for (const duplicated of duplicatedElements) {
+      const element = tx.scene.getNonDeletedElement(duplicated.id);
+      if (isTextElement(element) && isBoundToContainer(element)) {
+        redrawTextBoundingBox(element, getContainerElement(element, tx.scene.getElementsMapIncludingDeleted()), tx.scene);
+      }
+    }
+    const adopted = tx.adopt("finalize", {
+      elements: tx.scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    const ids = excludeElementsInFramesFromSelection(duplicatedElements)
+      .filter(isNonDeletedElement).filter(el => !isBoundToContainer(el)).map(el => el.id);
+    return ids.length ? { scene: { ...scene, elements: [...adopted], files }, ids } : unchanged(scene);
+  } catch {
+    return unchanged(scene);
+  } finally { tx.destroy(); }
+}
+
+export function pasteNativeAt(
+  scene: SceneFile, encoded: string, at: Point, state: AppState,
+): { scene: SceneFile; ids: string[] } {
+  if (!encoded || encoded.length > MAX_CLIPBOARD_SIZE) return unchanged(scene);
+  try {
+    const payload = JSON.parse(encoded);
+    if (!payload || ![CLIPBOARD_TYPE, LEGACY_CLIPBOARD_TYPE, EXPORT_DATA_TYPES.excalidrawClipboardWithAPI].includes(payload.type) ||
+        !Array.isArray(payload.elements) || !payload.elements.length ||
+        (payload.files != null && (typeof payload.files !== "object" || Array.isArray(payload.files)))) {
+      return unchanged(scene);
+    }
+    return insertNativeExternalElements(scene, payload.elements, payload.files ?? {}, at, state);
+  } catch { return unchanged(scene); }
 }
