@@ -32,3 +32,16 @@ describe("shared original clipboard insertion", () => {
     } finally { session.destroy(); }
   });
 });
+
+
+it("uses the original spreadsheet parsing and chart geometry", async () => {
+  const { tryParseSpreadsheet, renderSpreadsheet, isSpreadsheetValidForChartType, isMaybeMermaidDefinition } = await import("@excalidraw/excalidraw/headless");
+  const parsed = tryParseSpreadsheet("Month\tSales\nJan\t12\nFeb\t20\nMar\t15");
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) throw Error("Expected spreadsheet");
+  expect(isSpreadsheetValidForChartType(parsed.data, "bar")).toBe(true);
+  const elements = renderSpreadsheet("bar", parsed.data, 0, 0, 0.25);
+  expect(elements?.length).toBeGreaterThan(0);
+  expect(isMaybeMermaidDefinition("flowchart TD\nA-->B")).toBe(true);
+  expect(isMaybeMermaidDefinition("plain text")).toBe(false);
+});

@@ -3,6 +3,9 @@
   import StatsNumberInput from "./StatsNumberInput.svelte";
   import EmbedLinkDialog from "./EmbedLinkDialog.svelte";
   import NativeModal from "./NativeModal.svelte";
+  import NativePasteChartDialog from "./NativePasteChartDialog.svelte";
+  import { convertToExcalidrawElements, type ExcalidrawElementSkeleton } from "@excalidraw/element";
+  import { parseMermaidClipboard, isMaybeMermaidDefinition, tryParseSpreadsheet, type Spreadsheet } from "@excalidraw/excalidraw/headless";
   import NativeContextMenu from "./NativeContextMenu.svelte";
   import { canEditNativeEmbed, canActivateNativeEmbed, getNativeActiveEmbedElement, nativeEmbedClip, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
@@ -1195,6 +1198,7 @@
       helpOpen = false;
       contextMenu = null;
       embedDraft = null;
+      chartDraft = null;
       activeEmbed = null;
       searchOpen = false;
       searchItems = [];
@@ -1242,7 +1246,7 @@
     getDocument: () => durableScene,
     getState: () => coreController.getAppState(),
     getInterface: currentEditorInterface,
-    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !statsDrag && !helpOpen && !linkPicker && !multiTouch,
+    canInteract: () => !gesture && !textEditor && !multiDraft && !embedDraft && !chartDraft && !statsDrag && !helpOpen && !linkPicker && !multiTouch,
     history: direction => direction === "undo" ? undo() : redo(),
     hostCommand: (name, value) => {
       switch (name) {
@@ -1485,6 +1489,21 @@
     }
   }
 
+  let chartDraft = $state.raw<{ data: Spreadsheet; rawText: string; epoch: number; interaction: number } | null>(null);
+  function insertPastedChart(elements: readonly ExcalidrawElement[]) {
+    const pending = chartDraft;
+    chartDraft = null;
+    if (!pending || pending.epoch !== documentEpoch || pending.interaction !== interactionEpoch ||
+        appState.viewModeEnabled || gesture || multiDraft || textEditor) return;
+    const source = durableScene;
+    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
+    const result = insertNativeExternalElements(source, elements, {}, center, coreController.getAppState());
+    if (result.ids.length) {
+      commitWithSelection(source, result.scene, result.ids);
+      setTool("selection");
+    }
+  }
+
   let plainPasteUntil = 0;
   async function pasteSelected(event: ClipboardEvent) {
     if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
@@ -1515,6 +1534,13 @@
         pastedText = mixed.text;
         if (mixed.errorMessage) imageError = mixed.errorMessage;
       }
+      if (!isPlainPaste && pastedText && !data.mixedContent) {
+        const spreadsheet = tryParseSpreadsheet(pastedText);
+        if (spreadsheet.ok) {
+          chartDraft = { data: spreadsheet.data, rawText: pastedText, epoch, interaction };
+          return;
+        }
+      }
       if (!images.length) {
         const svg = getPastedSVGFile(pastedText, isPlainPaste);
         if (svg) images.push(svg);
@@ -1535,7 +1561,10 @@
       }
       if (elements) {
         const source = durableScene;
-        const result = insertNativeExternalElements(source, elements, binary ?? {}, at,
+        const restored = data.programmaticAPI
+          ? convertToExcalidrawElements(elements as ExcalidrawElementSkeleton[])
+          : elements;
+        const result = insertNativeExternalElements(source, restored, binary ?? {}, at,
           coreController.getAppState(), { retainSeed: isPlainPaste, preserveFrameChildrenOrder: true });
         if (result.ids.length) {
           commitWithSelection(source, result.scene, result.ids);
@@ -1544,6 +1573,19 @@
         return;
       }
       if (!pastedText || canonical) return;
+      if (!isPlainPaste && isMaybeMermaidDefinition(pastedText)) {
+        const converted = await parseMermaidClipboard(pastedText);
+        if (!stillCurrent()) return;
+        if (converted) {
+          const source = durableScene;
+          const result = insertNativeExternalElements(source, converted.elements, converted.files, at, coreController.getAppState());
+          if (result.ids.length) {
+            commitWithSelection(source, result.scene, result.ids);
+            setTool("selection");
+            return;
+          }
+        }
+      }
       try {
         const parsed = JSON.parse(pastedText);
         if (typeof parsed?.type === "string" && parsed.type.startsWith("excalidraw")) return;
@@ -4534,6 +4576,10 @@
   </div>
   {#if contextMenu}
     <NativeContextMenu commands={contextMenu.commands} x={contextMenu.x} y={contextMenu.y} onRun={runContextCommand} onClose={() => closeContextMenu()} />
+  {/if}
+  {#if chartDraft}
+    <NativePasteChartDialog data={chartDraft.data} rawText={chartDraft.rawText} {theme}
+      onInsert={insertPastedChart} onClose={() => chartDraft = null} />
   {/if}
   {#if embedDraft}
     <EmbedLinkDialog initial={embedDraft.draft.link ?? ""} onSave={saveEmbedLink} onCancel={() => { embedDraft = null; setTool("selection"); }} />

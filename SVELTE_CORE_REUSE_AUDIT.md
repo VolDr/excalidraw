@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Spreadsheet and Mermaid paste — 2026-12-12
+
+- Native paste now uses the original spreadsheet parser, chart renderers and SVG previews with a Svelte chart-choice modal (bar/line/radar/plain text, original color-seed reshuffle). Chart insertion uses the original centered placement path. Mermaid clipboard parsing/conversion is shared with React and retains the original text fallback. Programmatic clipboard skeletons use the original converter.
+- Added source-level parser/geometry regression coverage. Full Mermaid dialog, embed-URL paste and browser/build/typecheck acceptance remain open. The Mermaid lazy dependency must pass the strict native-only graph audit.
+
 ## Shared clipboard text, SVG and mixed content — 2026-12-12
 
 - Extracted the original multiline pasted-text layout, SVG-code recognition and mixed-content resolution from AppClipboard. Both hosts invoke the original functions. Native paste uses original event parsing, normal/Shift plain-paste mode, cursor/viewport placement, original text wrapping and frame insertion. Native-only side-panel relayout, spreadsheet/chart and Mermaid/embeddable URL dispatch still remain.

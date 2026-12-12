@@ -29,7 +29,7 @@ import { tryParseSpreadsheet } from "../charts";
 import { parseClipboard, parseDataTransferEvent } from "../clipboard";
 import { createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent } from "../clipboardInsertionCore";
 import { t } from "../i18n";
-import { isMaybeMermaidDefinition } from "../mermaid";
+import { parseMermaidClipboard } from "../mermaid";
 import { withBatchedUpdates } from "../reactUtils";
 import { getShortcutKey } from "../shortcut";
 
@@ -190,31 +190,14 @@ export class AppClipboard {
     }
 
     // ------------------- Successful Mermaid -------------------
-    if (!isPlainPaste && isMaybeMermaidDefinition(data.text)) {
-      const api = await import("@excalidraw/mermaid-to-excalidraw");
-      try {
-        const { elements: skeletonElements, files = {} } =
-          await api.parseMermaidToExcalidraw(data.text);
-
-        const elements = convertToExcalidrawElements(skeletonElements, {
-          regenerateIds: true,
-          renderEnvironment: this.app.renderEnvironment,
-        });
-
+    if (!isPlainPaste) {
+      const converted = await parseMermaidClipboard(data.text, this.app.renderEnvironment);
+      if (converted) {
         this.app.addElementsFromPasteOrLibrary({
-          elements,
-          files,
-          position:
-            this.app.editorInterface.formFactor === "desktop"
-              ? "cursor"
-              : "center",
+          ...converted,
+          position: this.app.editorInterface.formFactor === "desktop" ? "cursor" : "center",
         });
-
         return;
-      } catch (err: any) {
-        console.warn(
-          `parsing pasted text as mermaid definition failed: ${err.message}`,
-        );
       }
     }
 

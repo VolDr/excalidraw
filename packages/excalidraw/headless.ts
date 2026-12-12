@@ -115,3 +115,7 @@ export { getTextMaxWrapWidth } from "./wysiwyg/textViewport";
 
 export { getTextCaretIndexAtScenePoint, getTextCaretViewportBounds, getCaretViewportPan, getCaretPanelPanX, normalizeTextInputSelection } from "./wysiwyg/textCaret";
 export type { TextCaretLayout } from "./wysiwyg/textCaret";
+
+export { parseMermaidClipboard, isMaybeMermaidDefinition } from "./mermaid";
+export { tryParseSpreadsheet, renderSpreadsheet, isSpreadsheetValidForChartType } from "./charts";
+export type { Spreadsheet, ChartElements } from "./charts";
