@@ -9,7 +9,7 @@
   import rough from "roughjs/bin/rough";
   import { pointFrom, type GlobalPoint } from "@excalidraw/math";
 
-  import { MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, DRAGGING_THRESHOLD, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
+  import { TEXT_VIEWPORT_PADDING, MIN_ZOOM, MAX_ZOOM, FRAME_STYLE, DRAGGING_THRESHOLD, shouldRotateWithDiscreteAngle, ELEMENT_PENDING_DRAW_SHAPE_OPACITY, ELEMENT_TRANSLATE_AMOUNT, ELEMENT_SHIFT_TRANSLATE_AMOUNT, FONT_FAMILY, getFontFamilyString, getFontString, getLineHeight, getGridPoint, getStrokeWidthByKey, STROKE_WIDTH_KEYS, applyDarkModeFilter, removeDarkModeFilter, rgbToHex, getFormFactor, createUserAgentDescriptor, loadDesktopUIModePreference, MQ_RIGHT_SIDEBAR_MIN_WIDTH, shouldMaintainAspectRatio, shouldResizeFromCenter } from "@excalidraw/common";
 
   import { ARROWHEAD_CHOICES, getArrowheadForPicker, getCommonFrameId, resolveResizeAspectRatio, getResizingFrameHighlights, loadHTMLImageElement } from "@excalidraw/element";
   import type { Arrowhead, ElementsMap, ExcalidrawElement, ExcalidrawFrameElement, ExcalidrawTextElement, FontFamilyValues } from "@excalidraw/element/types";
@@ -23,7 +23,7 @@
   import { createNativeActionRuntime } from "./native/actions";
   import { NativeSnapSession } from "./native/snapping";
   import type { SnapLine } from "@excalidraw/excalidraw/headless";
-  import { prepareImageFile, isSupportedImageFileType, normalizeFile, getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
+  import { parseClipboard, parseDataTransferEvent, createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent, prepareImageFile, isSupportedImageFileType, normalizeFile, getNumericStatsFields, applyNumericStats, type NumericStatsProperty, type ActionName } from "@excalidraw/excalidraw/headless";
   import { nativeEraserHit, eraseNativeHits } from "./native/eraser";
   import { beginNativeEndpointText, previewNativeEndpointText, commitNativeEndpointText, type NativeEndpointTextDraft } from "./native/endpointText";
   import { beginNativeFreeText, resizeNativeTextDraft, layoutNativeTextDraft, nativeTextWrapWidth, nativeTextEditorMinWidth, type NativeTextDraft } from "./native/textDraft";
@@ -102,7 +102,7 @@
     elementsInMarquee,
     rectangleBetween,
   } from "./native/selection";
-  import { copyNativeSelection, cutNativeSelection, pasteNativeAt, insertNativeExternalElements } from "./native/clipboard";
+  import { copyNativeSelection, cutNativeSelection, insertNativeExternalElements } from "./native/clipboard";
   import { readNativeDroppedFile } from "./native/fileDrop";
 
 
@@ -1485,40 +1485,88 @@
     }
   }
 
-  function pasteSelected(event: ClipboardEvent) {
+  let plainPasteUntil = 0;
+  async function pasteSelected(event: ClipboardEvent) {
     if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
-    if (appState.viewModeEnabled || gesture || multiDraft || textEditor || !event.clipboardData) {
-      return;
-    }
-    const files = Array.from(event.clipboardData.files);
-    const images = files.filter((file) => isSupportedImageFileType(file.type) || !file.type);
-    if (images.length) {
-      event.preventDefault();
-      void insertImageFiles(images);
-      return;
-    }
+    if (appState.viewModeEnabled || gesture || multiDraft || textEditor || !event.clipboardData) return;
+    const isPlainPaste = performance.now() < plainPasteUntil;
+    plainPasteUntil = 0;
+    const epoch = documentEpoch;
+    const interaction = interactionEpoch;
+    const center = { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
+    const cursor = lastPointerMoveCoords ?? center;
+    const at = currentEditorInterface().formFactor === "desktop" ? cursor : center;
     const canonical = event.clipboardData.getData("application/vnd.excalidraw.clipboard+json");
-    const encoded = canonical || event.clipboardData.getData("text/plain");
-    const center = lastPointerMoveCoords ?? { x: (viewSize.x / 2 - pan.x) / zoom, y: (viewSize.y / 2 - pan.y) / zoom };
-    const result = pasteNativeAt(durableScene, encoded, center, coreController.getAppState());
-    if (result.ids.length) {
-      event.preventDefault();
-      commitWithSelection(scene, result.scene, result.ids);
-      setTool("selection");
-      return;
-    }
-    // Never turn a rejected Excalidraw payload into text or silently paste
-    // part of it. Plain clipboard text uses the original text constructor.
-    if (!encoded.trim() || encoded.length > 100_000 || canonical) return;
-    try {
-      const parsed = JSON.parse(encoded);
-      if (typeof parsed?.type === "string" && parsed.type.startsWith("excalidraw")) return;
-    } catch { /* ordinary text */ }
-    const text = createText(center, encoded, coreController.getAppState());
-    const next = insertNativeCreatedElement(durableScene, text, coreController.getAppState(), { start: center });
-    if (next !== durableScene) commitWithSelection(durableScene, next, [text.id]);
-    setTool("selection");
     event.preventDefault();
+    const stillCurrent = () => editorAlive && epoch === documentEpoch && interaction === interactionEpoch &&
+      !appState.viewModeEnabled && !gesture && !multiDraft && !textEditor;
+    try {
+      // Capture original event data before awaiting; Firefox may clear it.
+      const transfer = await parseDataTransferEvent(event);
+      const data = await parseClipboard(transfer, isPlainPaste);
+      if (!stillCurrent()) return;
+      if (data.errorMessage) throw Error(data.errorMessage);
+      let images = transfer.getFiles().map(item => item.file).filter(file => isSupportedImageFileType(file.type));
+      let pastedText = data.text;
+      if (!images.length && !isPlainPaste && data.mixedContent) {
+        const mixed = await resolvePastedMixedContent(data.mixedContent, false, true);
+        if (!stillCurrent()) return;
+        images = mixed.files;
+        pastedText = mixed.text;
+        if (mixed.errorMessage) imageError = mixed.errorMessage;
+      }
+      if (!images.length) {
+        const svg = getPastedSVGFile(pastedText, isPlainPaste);
+        if (svg) images.push(svg);
+      }
+      if (images.length) {
+        await insertImageFiles(images, cursor);
+        return;
+      }
+      // Canonical clipboard MIME is supported even when text/plain is absent.
+      let elements = data.elements;
+      let binary = data.files;
+      if (!elements && canonical && !isPlainPaste) {
+        const payload = JSON.parse(canonical);
+        if (payload?.type === "excalidraw/clipboard" && Array.isArray(payload.elements)) {
+          elements = payload.elements;
+          binary = payload.files;
+        }
+      }
+      if (elements) {
+        const source = durableScene;
+        const result = insertNativeExternalElements(source, elements, binary ?? {}, at,
+          coreController.getAppState(), { retainSeed: isPlainPaste, preserveFrameChildrenOrder: true });
+        if (result.ids.length) {
+          commitWithSelection(source, result.scene, result.ids);
+          setTool("selection");
+        }
+        return;
+      }
+      if (!pastedText || canonical) return;
+      try {
+        const parsed = JSON.parse(pastedText);
+        if (typeof parsed?.type === "string" && parsed.type.startsWith("excalidraw")) return;
+      } catch { /* ordinary text */ }
+      const source = durableScene;
+      const state = coreController.getAppState();
+      const tx = new DocumentActionTransaction(source.elements, state);
+      try {
+        const padding = TEXT_VIEWPORT_PADDING;
+        const elements = createPastedTextElements(pastedText, isPlainPaste, cursor, state,
+          { top: padding, right: padding, bottom: padding, left: padding },
+          point => frameAtNativePoint(tx.scene, point, state));
+        if (!elements.length) return;
+        insertElementsWithFrameOrder(tx.scene, elements);
+        const adopted = tx.adopt("finalize", {
+          elements: tx.scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+        });
+        commitWithSelection(source, { ...source, elements: [...adopted] }, elements.map(el => el.id));
+        setTool("selection");
+      } finally { tx.destroy(); }
+    } catch (error) {
+      if (stillCurrent()) imageError = error instanceof Error ? error.message : t("native.importFailed");
+    }
   }
 
   function dragOver(event: DragEvent) {
@@ -3463,6 +3511,9 @@
       return;
     }
     const cmd = event.ctrlKey || event.metaKey;
+    if (cmd && event.key.toLowerCase() === "v") {
+      plainPasteUntil = event.shiftKey ? performance.now() + 100 : 0;
+    }
     if (multiDraft) {
       if (event.key === "Escape" || event.key === "Enter") {
         event.preventDefault();

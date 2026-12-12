@@ -1,5 +1,10 @@
 # Svelte migration: Excalidraw core reuse audit
 
+## Shared clipboard text, SVG and mixed content — 2026-12-12
+
+- Extracted the original multiline pasted-text layout, SVG-code recognition and mixed-content resolution from AppClipboard. Both hosts invoke the original functions. Native paste uses original event parsing, normal/Shift plain-paste mode, cursor/viewport placement, original text wrapping and frame insertion. Native-only side-panel relayout, spreadsheet/chart and Mermaid/embeddable URL dispatch still remain.
+- Added source-level fixtures for SVG detection, mixed text and multiline/plain paste. Runtime checks not executed.
+
 ## Original scene and library file drops — 2026-12-12
 
 - Drop now uses original MIME normalization and embedded PNG/SVG scene decoding before image insertion. Ordinary images fall through using the original EncodingError behavior; scene JSON and libraries use the existing import/merge paths. Shift-drop inserts restored scene elements at the cursor with original placement and retained seeds/order. Ordinary document replacement shares the same stale-document guard and persistence path as the file picker; room replacement is still blocked.

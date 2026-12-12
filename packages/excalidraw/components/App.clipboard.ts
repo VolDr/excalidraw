@@ -1,10 +1,6 @@
 import { flushSync } from "react-dom";
 
 import {
-  DEFAULT_TEXT_ALIGN,
-  DEFAULT_VERTICAL_ALIGN,
-  getFontString,
-  getLineHeight,
   isWritableElement,
   normalizeEOL,
   normalizeLink,
@@ -16,33 +12,26 @@ import {
   embeddableURLValidator,
   getCommonBounds,
   getEmbedLink,
-  getLineHeightInPx,
   makeNextSelectedElementIds,
   maybeParseEmbedSrc,
-  measureText,
   newElementWith,
-  newTextElement,
-  normalizeText,
-  wrapText,
 } from "@excalidraw/element";
 
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element";
 import type {
   ExcalidrawElement,
   ExcalidrawEmbeddableElement,
-  ExcalidrawTextElement,
   NonDeleted,
 } from "@excalidraw/element/types";
 
 import { actionCopy, actionCut } from "../actions";
 import { tryParseSpreadsheet } from "../charts";
 import { parseClipboard, parseDataTransferEvent } from "../clipboard";
-import { ImageURLToFile, SVGStringToFile } from "../data/blob";
+import { createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent } from "../clipboardInsertionCore";
 import { t } from "../i18n";
 import { isMaybeMermaidDefinition } from "../mermaid";
 import { withBatchedUpdates } from "../reactUtils";
 import { getShortcutKey } from "../shortcut";
-import { scrollBoundsIntoView } from "../viewport";
 
 import type React from "react";
 
@@ -157,13 +146,9 @@ export class AppClipboard {
     // ------------------- Images or SVG code -------------------
     const imageFiles = dataTransferFiles.map((data) => data.file);
 
-    if (imageFiles.length === 0 && data.text && !isPlainPaste) {
-      const trimmedText = data.text.trim();
-      if (trimmedText.startsWith("<svg") && trimmedText.endsWith("</svg>")) {
-        // ignore SVG validation/normalization which will be done during image
-        // initialization
-        imageFiles.push(SVGStringToFile(trimmedText));
-      }
+    if (!imageFiles.length) {
+      const svg = getPastedSVGFile(data.text, isPlainPaste);
+      if (svg) imageFiles.push(svg);
     }
 
     if (imageFiles.length > 0) {
@@ -380,47 +365,10 @@ export class AppClipboard {
       sceneY,
     }: { isPlainPaste: boolean; sceneX: number; sceneY: number },
   ) {
-    if (
-      !isPlainPaste &&
-      mixedContent.some((node) => node.type === "imageUrl") &&
-      this.app.isToolSupported("image")
-    ) {
-      const imageURLs = mixedContent
-        .filter((node) => node.type === "imageUrl")
-        .map((node) => node.value);
-      const responses = await Promise.all(
-        imageURLs.map(async (url) => {
-          try {
-            return { file: await ImageURLToFile(url) };
-          } catch (error: any) {
-            let errorMessage = error.message;
-            if (error.cause === "FETCH_ERROR") {
-              errorMessage = t("errors.failedToFetchImage");
-            } else if (error.cause === "UNSUPPORTED") {
-              errorMessage = t("errors.unsupportedFileType");
-            }
-            return { errorMessage };
-          }
-        }),
-      );
-
-      const imageFiles = responses
-        .filter((response): response is { file: File } => !!response.file)
-        .map((response) => response.file);
-      await this.app.insertImages(imageFiles, sceneX, sceneY);
-      const error = responses.find((response) => !!response.errorMessage);
-      if (error && error.errorMessage) {
-        this.app.setState({ errorMessage: error.errorMessage });
-      }
-    } else {
-      const textNodes = mixedContent.filter((node) => node.type === "text");
-      if (textNodes.length) {
-        this.addTextFromPaste(
-          textNodes.map((node) => node.value).join("\n\n"),
-          isPlainPaste,
-        );
-      }
-    }
+    const result = await resolvePastedMixedContent(mixedContent, isPlainPaste, this.app.isToolSupported("image"));
+    if (result.files.length) await this.app.insertImages(result.files, sceneX, sceneY);
+    else if (result.text) this.addTextFromPaste(result.text, isPlainPaste);
+    if (result.errorMessage) this.app.setState({ errorMessage: result.errorMessage });
   }
 
   private addTextFromPaste(text: string, isPlainPaste = false) {
@@ -432,134 +380,10 @@ export class AppClipboard {
       this.app.state,
     );
 
-    const textElementProps = {
-      x,
-      y,
-      strokeColor: this.app.state.currentItemStrokeColor,
-      backgroundColor: this.app.state.currentItemBackgroundColor,
-      fillStyle: this.app.state.currentItemFillStyle,
-      strokeWidth: this.app.getCurrentItemStrokeWidth("text"),
-      strokeStyle: this.app.state.currentItemStrokeStyle,
-      roundness: null,
-      roughness: this.app.state.currentItemRoughness,
-      opacity: this.app.state.currentItemOpacity,
-      text,
-      fontSize: this.app.state.currentItemFontSize,
-      fontFamily: this.app.state.currentItemFontFamily,
-      textAlign: DEFAULT_TEXT_ALIGN,
-      verticalAlign: DEFAULT_VERTICAL_ALIGN,
-      locked: false,
-    };
-    const fontString = getFontString({
-      fontSize: textElementProps.fontSize,
-      fontFamily: textElementProps.fontFamily,
-    });
-    const lineHeight = getLineHeight(textElementProps.fontFamily);
-    const LINE_GAP = 10;
-
-    const lines = isPlainPaste ? [text] : text.split("\n");
-    const createTextElements = (maxTextWidth: number) => {
-      let currentY = y;
-      return lines.reduce((acc: ExcalidrawTextElement[], line, idx) => {
-        const originalText = normalizeText(line).trim();
-        if (originalText.length) {
-          const topLayerFrame = this.app.getTopLayerFrameAtSceneCoords({
-            x,
-            y: currentY,
-          });
-
-          let metrics = measureText(
-            originalText,
-            fontString,
-            lineHeight,
-            this.app.renderEnvironment,
-          );
-          const isTextUnwrapped = metrics.width > maxTextWidth;
-
-          const text = isTextUnwrapped
-            ? wrapText(
-                originalText,
-                fontString,
-                maxTextWidth,
-                this.app.renderEnvironment,
-              )
-            : originalText;
-
-          metrics = isTextUnwrapped
-            ? measureText(
-                text,
-                fontString,
-                lineHeight,
-                this.app.renderEnvironment,
-              )
-            : metrics;
-
-          const startX = x - metrics.width / 2;
-          const startY = currentY - metrics.height / 2;
-
-          const element = newTextElement({
-            ...textElementProps,
-            x: startX,
-            y: startY,
-            text,
-            originalText,
-            lineHeight,
-            autoResize: !isTextUnwrapped,
-            frameId: topLayerFrame ? topLayerFrame.id : null,
-            renderEnvironment: this.app.renderEnvironment,
-          });
-          acc.push(element);
-          currentY += element.height + LINE_GAP;
-        } else {
-          const prevLine = lines[idx - 1]?.trim();
-          // add paragraph only if previous line was not empty, IOW don't add
-          // more than one empty line
-          if (prevLine) {
-            currentY +=
-              getLineHeightInPx(textElementProps.fontSize, lineHeight) +
-              LINE_GAP;
-          }
-        }
-
-        return acc;
-      }, []);
-    };
-
-    // long texts wrap as a typed one does; wrapped to fit the view, all of
-    // it is brought in view, too — by moving it there (as far as the view
-    // would have to scroll), not the view
-    const pasteWithin = (offsets: Required<Offsets>) => {
-      const textElements = createTextElements(
-        this.app.text.getMaxTextWidth(offsets),
-      );
-      const scroll =
-        textElements.length && textElements.some((el) => !el.autoResize)
-          ? scrollBoundsIntoView({
-              bounds: getCommonBounds(textElements),
-              appState: this.app.state,
-              offsets,
-            })
-          : null;
-      if (!scroll) {
-        return textElements;
-      }
-      const dx = scroll.scrollX - this.app.state.scrollX;
-      const dy = scroll.scrollY - this.app.state.scrollY;
-      return textElements.map((element) => {
-        const nextX = element.x + dx;
-        const nextY = element.y + dy;
-        // at the point it's pasted at: its center
-        const topLayerFrame = this.app.getTopLayerFrameAtSceneCoords({
-          x: nextX + element.width / 2,
-          y: nextY + element.height / 2,
-        });
-        return newElementWith(element, {
-          x: nextX,
-          y: nextY,
-          frameId: topLayerFrame ? topLayerFrame.id : null,
-        });
-      });
-    };
+    const pasteWithin = (offsets: Required<Offsets>) => createPastedTextElements(
+      text, isPlainPaste, { x, y }, this.app.state, offsets,
+      (point) => this.app.getTopLayerFrameAtSceneCoords(point), this.app.renderEnvironment,
+    );
     // laid out as if the stats panel weren't there, to see where it lands:
     // it counts only beside it
     const offsets = this.app.text.getTextViewportOffsets();
