@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Empty bound-caption WYSIWYG seed — 2026-12-12
+
+- New bound-caption editing uses the same original caption layout in an isolated empty draft before the first character, including arrow/sticky/rotated-container position. Empty drafts remain outside the durable scene and history; the existing submit path still deletes/ignores empty text. Initial caret positioning invokes the shared viewport-following routine after focus.
+- Added source-level empty-caption regression coverage. Browser/build/typecheck acceptance not executed.
+
 ## Original embeddable URL paste — 2026-12-12
 
 - Extracted the original provider recognition and intrinsic embed construction, used by both hosts. Native pastes supported URLs/recognized snippets horizontally, with original grid, intrinsic dimensions and current styles, as one history entry. Existing native HTTPS/allowlist and explicit activation restrictions are preserved; mixed prose remains text.

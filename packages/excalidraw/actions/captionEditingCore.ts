@@ -60,13 +60,23 @@ export function getEditableCaption(document: CoreEditorDocumentLike, note: Excal
  * the original element core. Insertion and deletion go through the same
  * action transaction guards as the other native document commands. */
 export function editDocumentCaption<TDoc extends CoreEditorDocumentLike>(document: TDoc, id: string, value: string, state: AppState): TDoc {
+  return stageDocumentCaption(document, id, value, state, false);
+}
+
+/** Isolated, empty WYSIWYG seed: used only to compute a new caption's
+ * actual text position before typing. Never submit this draft document. */
+export function previewEmptyDocumentCaption<TDoc extends CoreEditorDocumentLike>(document: TDoc, id: string, state: AppState): TDoc {
+  return stageDocumentCaption(document, id, "", state, true);
+}
+
+function stageDocumentCaption<TDoc extends CoreEditorDocumentLike>(document: TDoc, id: string, value: string, state: AppState, previewEmpty: boolean): TDoc {
   const note = document.elements.find(el => el.id === id);
   if (!note || !isValidTextContainer(note)) return document;
   const label = getEditableCaption(document, note);
   if (label === undefined) return document;
   const normalized = normalizeText(value);
   const originalText = normalized.trim() ? normalized : "";
-  if ((!label && !originalText) || label?.originalText === originalText) return document;
+  if (previewEmpty ? label !== null : ((!label && !originalText) || label?.originalText === originalText)) return document;
   const tx = new DocumentActionTransaction(document.elements, state);
   // redrawTextBoundingBox also maintains a React WYSIWYG container cache.
   // A speculative document transaction must not publish that host-side data.
@@ -82,7 +92,7 @@ export function editDocumentCaption<TDoc extends CoreEditorDocumentLike>(documen
       core.mutateElement(text, { isDeleted: true });
       core.mutateElement(owner, { boundElements: owner.boundElements?.filter(ref => ref.id !== text!.id) ?? null });
       if (owner.type === "stickynote") updateStickyNoteLayout(owner, core, { text: null });
-    } else if (originalText) {
+    } else if (originalText || previewEmpty) {
       if (!text) {
         const fontSize = owner.type === "stickynote" ? normalizeStickyNoteFontSize(state.currentItemFontSize) : state.currentItemFontSize;
         const created = newTextElement({

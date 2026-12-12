@@ -25,3 +25,21 @@ describe("native live caption staging", () => {
     } finally { delete originalContainerCache[owner.id]; }
   });
 });
+
+
+it("lays out an empty new caption before typing without committing a label", () => {
+  const owner = createShape("rectangle", { x: 10, y: 10 }, { x: 250, y: 170 });
+  const scene = { ...blankScene(), elements: [owner] };
+  const state = { ...getDefaultAppState(), width: 800, height: 600, offsetTop: 0, offsetLeft: 0 };
+  const empty = previewNativeCaption(scene, owner.id, "", state);
+  expect(empty?.document).toBe(scene);
+  expect(empty?.hiddenId).toBeNull();
+  expect(empty?.label).toMatchObject({ containerId: owner.id, originalText: "", text: "" });
+  expect(Number.isFinite(empty?.label?.x)).toBe(true);
+  expect(Number.isFinite(empty?.label?.y)).toBe(true);
+  expect(empty?.label?.height).toBeGreaterThan(0);
+  expect(scene.elements).toEqual([owner]);
+  const typed = previewNativeCaption(scene, owner.id, "Caption", state);
+  expect(typed?.document).not.toBe(scene);
+  expect(typed?.label?.originalText).toBe("Caption");
+});

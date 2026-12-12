@@ -1,4 +1,4 @@
-import { getEditableCaption, editDocumentCaption } from "@excalidraw/excalidraw/headless";
+import { getEditableCaption, editDocumentCaption, previewEmptyDocumentCaption } from "@excalidraw/excalidraw/headless";
 import type { AppState } from "@excalidraw/excalidraw/types";
 import { getTextElementWithAccuratePosition } from "@excalidraw/element";
 import type { ElementsMap, ExcalidrawElement } from "@excalidraw/element/types";
@@ -22,7 +22,10 @@ export function previewNativeCaption(document: SceneFile, id: string, value: str
   if (!owner) return null;
   const before = getEditableCaption(document, owner);
   if (before === undefined) return null;
-  const next = editDocumentCaption(document, id, value, state);
+  const emptyDraft = !before && !value.trim();
+  const next = emptyDraft
+    ? previewEmptyDocumentCaption(document, id, state)
+    : editDocumentCaption(document, id, value, state);
   const nextOwner = next.elements.find(el => el.id === id);
   if (!nextOwner) return null;
   const after = getEditableCaption(next, nextOwner);
@@ -32,5 +35,11 @@ export function previewNativeCaption(document: SceneFile, id: string, value: str
   const label = after ?? before;
   const positioned = label ? getTextElementWithAccuratePosition(label,
     new Map((after ? next : document).elements.map(el => [el.id, el])) as ElementsMap) : null;
-  return { source: document, document: next, value, label: positioned, hiddenId: after?.id ?? before?.id ?? null };
+  return {
+    source: document,
+    // Empty new labels have a real layout but no document/history entry.
+    document: emptyDraft ? document : next,
+    value, label: positioned,
+    hiddenId: emptyDraft ? null : after?.id ?? before?.id ?? null,
+  };
 }

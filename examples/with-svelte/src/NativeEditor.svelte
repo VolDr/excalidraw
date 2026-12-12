@@ -2023,6 +2023,7 @@
       if (index !== null) textInput.setSelectionRange(index, index);
       else textInput.select();
     } else textInput?.select();
+    void followNativeCaret();
   }
 
   function finishText() {
