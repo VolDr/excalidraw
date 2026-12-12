@@ -5,7 +5,7 @@
   import NativeModal from "./NativeModal.svelte";
   import NativePasteChartDialog from "./NativePasteChartDialog.svelte";
   import { convertToExcalidrawElements, type ExcalidrawElementSkeleton } from "@excalidraw/element";
-  import { parseMermaidClipboard, isMaybeMermaidDefinition, tryParseSpreadsheet, type Spreadsheet } from "@excalidraw/excalidraw/headless";
+  import { parseMermaidClipboard, isMaybeMermaidDefinition, tryParseSpreadsheet, getPastedEmbeddableURLs, createPastedEmbeddable, type Spreadsheet } from "@excalidraw/excalidraw/headless";
   import NativeContextMenu from "./NativeContextMenu.svelte";
   import { canEditNativeEmbed, canActivateNativeEmbed, getNativeActiveEmbedElement, nativeEmbedClip, commitNativeEmbed, resolveNativeEmbed } from "./native/embeds";
   import type { ExcalidrawEmbeddableElement } from "@excalidraw/element/types";
@@ -1584,6 +1584,34 @@
             setTool("selection");
             return;
           }
+        }
+      }
+      if (!isPlainPaste) {
+        const links = getPastedEmbeddableURLs(pastedText).map(link => resolveNativeEmbed(link));
+        // Retain native HTTPS/provider admission; no pasted link activates a frame.
+        if (links.length && links.every(link => !!link)) {
+          const source = durableScene;
+          const state = coreController.getAppState();
+          const tx = new DocumentActionTransaction(source.elements, state);
+          try {
+            const elements: ExcalidrawEmbeddableElement[] = [];
+            for (const resolved of links) {
+              if (!resolved) continue;
+              const previous = elements.at(-1);
+              const [x, y] = getGridPoint(previous ? previous.x + previous.width + 20 : cursor.x,
+                cursor.y, state.gridModeEnabled ? state.gridSize as NullableGridSize : null);
+              elements.push(createPastedEmbeddable(x, y, resolved.link, resolved.data, state));
+            }
+            insertElementsWithFrameOrder(tx.scene, elements);
+            const adopted = tx.adopt("finalize", {
+              elements: tx.scene.getElementsIncludingDeleted(), captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+            });
+            if (elements.every(el => adopted.some(item => item.id === el.id && !item.isDeleted))) {
+              commitWithSelection(source, { ...source, elements: [...adopted] }, elements.map(el => el.id));
+              setTool("selection");
+            }
+          } finally { tx.destroy(); }
+          return;
         }
       }
       try {

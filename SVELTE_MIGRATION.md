@@ -1,5 +1,10 @@
 # Svelte 5 migration strategy
 
+## Original embeddable URL paste — 2026-12-12
+
+- Extracted the original provider recognition and intrinsic embed construction, used by both hosts. Native pastes supported URLs/recognized snippets horizontally, with original grid, intrinsic dimensions and current styles, as one history entry. Existing native HTTPS/allowlist and explicit activation restrictions are preserved; mixed prose remains text.
+- Added source-level provider and geometry coverage. Passive embed rendering, original iframe overlay parity and browser/build/typecheck acceptance remain open.
+
 ## Spreadsheet and Mermaid paste — 2026-12-12
 
 - Native paste now uses the original spreadsheet parser, chart renderers and SVG previews with a Svelte chart-choice modal (bar/line/radar/plain text, original color-seed reshuffle). Chart insertion uses the original centered placement path. Mermaid clipboard parsing/conversion is shared with React and retains the original text fallback. Programmatic clipboard skeletons use the original converter.

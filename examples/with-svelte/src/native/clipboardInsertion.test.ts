@@ -45,3 +45,19 @@ it("uses the original spreadsheet parsing and chart geometry", async () => {
   expect(isMaybeMermaidDefinition("flowchart TD\nA-->B")).toBe(true);
   expect(isMaybeMermaidDefinition("plain text")).toBe(false);
 });
+
+
+it("shares the original embed URL admission without interpreting mixed prose as embeds", async () => {
+  const { getPastedEmbeddableURLs, createPastedEmbeddable } = await import("@excalidraw/excalidraw/headless");
+  const { getEmbedLink } = await import("@excalidraw/element");
+  const url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  expect(getPastedEmbeddableURLs(url)).toEqual([url]);
+  expect(getPastedEmbeddableURLs(url + "\nordinary prose")).toEqual([]);
+  const data = getEmbedLink(url);
+  if (!data) throw Error("Expected supported provider");
+  const session = new CoreEditorSession(blankScene());
+  try {
+    const element = createPastedEmbeddable(20, 40, url, data, session.controller.getAppState());
+    expect(element).toMatchObject({ type: "embeddable", x: 20, y: 40, link: url, width: data.intrinsicSize.w, height: data.intrinsicSize.h });
+  } finally { session.destroy(); }
+});

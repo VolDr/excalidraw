@@ -78,7 +78,7 @@ export type { SnapHost, SnapLine } from "./snapping";
 
 export { prepareElementsForExport, exportCanvas } from "./data/index";
 export { copyTextToSystemClipboard, probablySupportsClipboardBlob, probablySupportsClipboardWriteText, parseDataTransferEvent, parseClipboard } from "./clipboard";
-export { createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent } from "./clipboardInsertionCore";
+export { createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent, getPastedEmbeddableURLs, createPastedEmbeddable } from "./clipboardInsertionCore";
 
 export { actionConvertIndependentShapeCore, canConvertIndependentShape } from "./actions/shapeConversionCore";
 export { actionLinkCore, isSafeNativeLink } from "./actions/hyperlinkCore";

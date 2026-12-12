@@ -327,6 +327,7 @@ import {
 } from "../data/blob";
 
 import { prepareImageFile, normalizeSVGDataURL } from "../data/imageFileCore";
+import { createPastedEmbeddable } from "../clipboardInsertionCore";
 import { fileOpen } from "../data/filesystem";
 import {
   showHyperlinkTooltip,
@@ -8284,23 +8285,7 @@ class App extends React.Component<AppProps, AppState> {
       });
     }
 
-    const element = newEmbeddableElement({
-      type: "embeddable",
-      x: gridX,
-      y: gridY,
-      strokeColor: "transparent",
-      backgroundColor: "transparent",
-      fillStyle: this.state.currentItemFillStyle,
-      strokeWidth: this.getCurrentItemStrokeWidth("embeddable"),
-      strokeStyle: this.state.currentItemStrokeStyle,
-      roughness: this.state.currentItemRoughness,
-      roundness: this.getCurrentItemRoundness("embeddable"),
-      opacity: this.state.currentItemOpacity,
-      locked: false,
-      width: embedLink.intrinsicSize.w,
-      height: embedLink.intrinsicSize.h,
-      link,
-    });
+    const element = createPastedEmbeddable(gridX, gridY, link, embedLink, this.state);
 
     this.insertNewElement(element);
 

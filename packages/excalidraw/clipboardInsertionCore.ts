@@ -1,7 +1,7 @@
-import { DEFAULT_TEXT_ALIGN, DEFAULT_VERTICAL_ALIGN, getFontString, getLineHeight, getStrokeWidthByKey } from "@excalidraw/common";
-import { getCommonBounds, getLineHeightInPx, measureText, newElementWith, newTextElement, normalizeText, wrapText } from "@excalidraw/element";
+import { DEFAULT_TEXT_ALIGN, DEFAULT_VERTICAL_ALIGN, ROUNDNESS, getFontString, getLineHeight, getStrokeWidthByKey, normalizeEOL } from "@excalidraw/common";
+import { embeddableURLValidator, getEmbedLink, maybeParseEmbedSrc, newEmbeddableElement, isUsingAdaptiveRadius, getCommonBounds, getLineHeightInPx, measureText, newElementWith, newTextElement, normalizeText, wrapText } from "@excalidraw/element";
 import type { ExcalidrawFrameLikeElement, ExcalidrawTextElement } from "@excalidraw/element/types";
-import type { AppState, Offsets } from "./types";
+import type { AppState, ExcalidrawProps, Offsets } from "./types";
 import { scrollBoundsIntoView } from "./viewport";
 import { getTextMaxWrapWidth } from "./wysiwyg/textViewport";
 import { ImageURLToFile, SVGStringToFile } from "./data/blob";
@@ -177,4 +177,53 @@ export async function resolvePastedMixedContent(
     };
   }
   return { files: [], text: mixedContent.filter(node => node.type === "text").map(node => node.value).join("\n\n") };
+}
+
+
+/** Original clipboard provider recognition. Mixed text remains text. */
+export function getPastedEmbeddableURLs(text: string, validateEmbeddable?: ExcalidrawProps["validateEmbeddable"]): string[] {
+  const nonEmptyLines = normalizeEOL(text)
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    // some embed codes (e.g. Instagram) put the provider's loader <script>
+    // on a separate line, which isn't an embed by itself
+    .filter(
+      (s) =>
+        !/^<script\b[^>]*>\s*<\/script\b[^>]*>\s*$/i.test(s) ||
+        maybeParseEmbedSrc(s) !== s,
+    );
+  const embbeddableUrls = nonEmptyLines
+    .map((str) => maybeParseEmbedSrc(str))
+    .filter(
+      (string) =>
+        embeddableURLValidator(string, validateEmbeddable) &&
+        (/^(http|https):\/\/[^\s/$.?#].[^\s]*$/.test(string) ||
+          getEmbedLink(string)?.type === "video"),
+    );
+  return embbeddableUrls.length > 0 && embbeddableUrls.length === nonEmptyLines.length ? embbeddableUrls : [];
+}
+
+/** Original intrinsic embed geometry and current-item styles. The host
+ * retains control of validation, grid origin, insertion and activation. */
+export function createPastedEmbeddable(
+  gridX: number, gridY: number, link: string, embedLink: NonNullable<ReturnType<typeof getEmbedLink>>, state: AppState,
+) {
+  return newEmbeddableElement({
+    type: "embeddable",
+    x: gridX,
+    y: gridY,
+    strokeColor: "transparent",
+    backgroundColor: "transparent",
+    fillStyle: state.currentItemFillStyle,
+    strokeWidth: getStrokeWidthByKey("embeddable", state.currentItemStrokeWidthKey),
+    strokeStyle: state.currentItemStrokeStyle,
+    roughness: state.currentItemRoughness,
+    roundness: state.currentItemRoundness === "round" ? { type: isUsingAdaptiveRadius("embeddable") ? ROUNDNESS.ADAPTIVE_RADIUS : ROUNDNESS.PROPORTIONAL_RADIUS } : null,
+    opacity: state.currentItemOpacity,
+    locked: false,
+    width: embedLink.intrinsicSize.w,
+    height: embedLink.intrinsicSize.h,
+    link,
+  });
 }

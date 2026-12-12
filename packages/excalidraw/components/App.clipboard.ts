@@ -2,18 +2,14 @@ import { flushSync } from "react-dom";
 
 import {
   isWritableElement,
-  normalizeEOL,
   normalizeLink,
   viewportCoordsToSceneCoords,
 } from "@excalidraw/common";
 
 import {
   convertToExcalidrawElements,
-  embeddableURLValidator,
   getCommonBounds,
-  getEmbedLink,
   makeNextSelectedElementIds,
-  maybeParseEmbedSrc,
   newElementWith,
 } from "@excalidraw/element";
 
@@ -27,7 +23,7 @@ import type {
 import { actionCopy, actionCut } from "../actions";
 import { tryParseSpreadsheet } from "../charts";
 import { parseClipboard, parseDataTransferEvent } from "../clipboard";
-import { createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent } from "../clipboardInsertionCore";
+import { createPastedTextElements, getPastedSVGFile, resolvePastedMixedContent, getPastedEmbeddableURLs } from "../clipboardInsertionCore";
 import { t } from "../i18n";
 import { parseMermaidClipboard } from "../mermaid";
 import { withBatchedUpdates } from "../reactUtils";
@@ -202,33 +198,10 @@ export class AppClipboard {
     }
 
     // ------------------- Pure embeddable URLs -------------------
-    const nonEmptyLines = normalizeEOL(data.text)
-      .split(/\n+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      // some embed codes (e.g. Instagram) put the provider's loader <script>
-      // on a separate line, which isn't an embed by itself
-      .filter(
-        (s) =>
-          !/^<script\b[^>]*>\s*<\/script\b[^>]*>\s*$/i.test(s) ||
-          maybeParseEmbedSrc(s) !== s,
-      );
-    const embbeddableUrls = nonEmptyLines
-      .map((str) => maybeParseEmbedSrc(str))
-      .filter(
-        (string) =>
-          embeddableURLValidator(string, this.app.props.validateEmbeddable) &&
-          (/^(http|https):\/\/[^\s/$.?#].[^\s]*$/.test(string) ||
-            getEmbedLink(string)?.type === "video"),
-      );
-
-    if (
-      !isPlainPaste &&
-      embbeddableUrls.length > 0 &&
-      embbeddableUrls.length === nonEmptyLines.length
-    ) {
+    const embeddableUrls = isPlainPaste ? [] : getPastedEmbeddableURLs(data.text, this.app.props.validateEmbeddable);
+    if (embeddableUrls.length) {
       const embeddables: NonDeleted<ExcalidrawEmbeddableElement>[] = [];
-      for (const url of embbeddableUrls) {
+      for (const url of embeddableUrls) {
         const prevEmbeddable: ExcalidrawEmbeddableElement | undefined =
           embeddables[embeddables.length - 1];
         const embeddable = this.app.insertEmbeddableElement({
